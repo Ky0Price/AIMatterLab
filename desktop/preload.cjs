@@ -1,13 +1,13 @@
 const {contextBridge,ipcRenderer}=require('electron');
-const methods=new Set(['diagnostics.saveWorkbenchImage','task.stage.artifacts','task.stage.adoptArtifact','task.consumerStage.inspect','task.consumerStage.propose','task.consumerStage.save','task.consumerTarget.inspect','task.consumerTarget.confirm','task.consumerTarget.status','task.stage.inspect','task.stage.save','task.localReview.inspect','task.localReview.read','task.localReview.confirm','task.localReview.status','customCv.read','customCv.saveSpec','customCv.approveFormula','customCv.approveCode','customCv.sharing','customCv.validate','customCv.status','customCv.attach','customCv.reuse','task.pygas.importAsset','sources.diagnose','materials.status','materials.key','materials.search','materials.import','sources.list','state','task.deployment.save','task.deployment.draft','task.deployment.context','task.deployment.open','task.deployment.createProject','task.deployment.prepare','task.create','task.list','task.read','task.input.read','task.pygas.read','task.pygas.initialize','task.pygas.save','task.pygas.normalize','task.edit','task.execute','task.linkRun','conversation.delete','conversation.list','conversation.select','conversation.remember','conversation.rename','conversation.groups','conversation.createGroup','conversation.deleteGroup','conversation.organize','workspace.list','workspace.create','workspace.select','workspace.keepDraft','workspace.import','workspace.attach','cluster.download','ssh.existing','ssh.import','agent.bindProject','settings','compute.setup','worker.connect','worker.status','worker.restore','task.authoring.bindWorker','worker.request',
+const methods=new Set(['diagnostics.saveWorkbenchImage','task.stage.artifacts','task.stage.adoptArtifact','task.consumerStage.inspect','task.consumerStage.propose','task.consumerStage.save','task.consumerTarget.inspect','task.consumerTarget.confirm','task.consumerTarget.status','task.stage.inspect','task.stage.save','task.localReview.inspect','task.localReview.read','task.localReview.confirm','task.localReview.status','customCv.read','customCv.saveSpec','customCv.approveFormula','customCv.approveCode','customCv.sharing','customCv.validate','customCv.status','customCv.attach','customCv.reuse','task.pygas.importAsset','sources.diagnose','materials.status','materials.key','materials.search','materials.import','sources.list','state','task.deployment.save','task.deployment.draft','task.deployment.context','task.deployment.open','task.deployment.prepare','task.create','task.list','task.read','task.input.read','task.pygas.read','task.pygas.initialize','task.pygas.save','task.pygas.normalize','task.edit','task.execute','task.linkRun','conversation.delete','conversation.list','conversation.select','conversation.remember','conversation.approvalMode.read','conversation.approvalMode.save','conversation.clusterFiles.skill','conversation.clusterFiles.browse','conversation.clusterFiles.download','conversation.workspace.ensure','conversation.run.prepare','conversation.rename','conversation.groups','conversation.createGroup','conversation.deleteGroup','conversation.organize','workspace.list','workspace.projectStatus','workspace.recoverProject','workspace.create','workspace.select','workspace.keepDraft','workspace.import','workspace.attach','cluster.download','ssh.existing','ssh.import','agent.bindProject','settings','compute.setup','worker.status','worker.restore','task.authoring.bindWorker','worker.request',
   'workflow.list','workflow.save','agent.tools','agent.connect','agent.disconnect','agent.rpc','agent.queue','agent.recover','agent.respond','agent.configure','agent.account','agent.login','agent.login.cancel','agent.logout','agent.testConnection','agent.login.open','skills.catalog','scientific.skills','file.open','file.save','file.choose',
-  'sharedTerminal.list','sharedTerminal.open','sharedTerminal.read','sharedTerminal.input','sharedTerminal.resize','sharedTerminal.owner','sharedTerminal.close','window','export','compute.profiles.list','compute.profiles.read','compute.profiles.save','compute.profiles.inventory','compute.connection.plan','compute.connection.status','compute.connection.connect','compute.connection.cancel','ssh.auth.plan','ssh.auth.start','ssh.auth.read','ssh.auth.input','ssh.auth.resize','ssh.auth.finish','ssh.auth.closed','ssh.tunnel.plan','ssh.tunnel.start','ssh.tunnel.status','ssh.tunnel.close']);
+  'sharedTerminal.list','sharedTerminal.open','sharedTerminal.read','sharedTerminal.input','sharedTerminal.resize','sharedTerminal.owner','sharedTerminal.close','window','export','compute.profiles.list','compute.profiles.read','compute.profiles.save','compute.profiles.inventory','ssh.auth.plan','ssh.auth.start','ssh.auth.read','ssh.auth.input','ssh.auth.resize','ssh.auth.finish','ssh.auth.closed','ssh.tunnel.plan','ssh.tunnel.start','ssh.tunnel.status','ssh.tunnel.close']);
 for(const name of [
  'conversation.activity.list','conversation.activity.markRead',
  'chat.evidence.stage','chat.evidence.compare','chat.evidence.remember',
  'codex.envImport.pending','codex.envImport.decide',
  'compute.managed.snapshot','compute.managed.observeToolRun','compute.managed.refresh','compute.managed.publish','compute.managed.configureService','compute.managed.projectAccess','compute.managed.scheduleDetails','compute.managed.stopSchedule','compute.managed.acknowledgeNotice','compute.managed.observeOnce',
- 'compute.console.snapshot','compute.console.refresh','compute.console.release','compute.console.disconnectSsh','compute.console.attachLocal','compute.console.detachLocal','compute.console.projectAccess',
+ 'compute.console.snapshot','compute.console.refresh','compute.console.release','compute.console.disconnectSsh','compute.console.projectAccess',
  'onboarding.progress','onboarding.openDirectory','onboarding.resetPreferences',
  'compute.workspace.setup',
  'compute.resourceWorkspace.read','compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.resourceWorkspace.reviewMigration','compute.resourceWorkspace.migrate','compute.resourceWorkspace.migrationHistory','compute.resourceWorkspace.cancel','compute.resourceWorkspace.session',
@@ -15,15 +15,16 @@ for(const name of [
  'compute.managed.useForWorkflow',
  'compute.managed.runRecords','compute.managed.readRun',
  'compute.terminalApproval.pending','compute.terminalApproval.decide',
- 'conversation.approvals','conversation.revokeApproval',
+ 'conversation.setPlanning','conversation.approvals','conversation.revokeApproval',
  'updates.status','updates.check','updates.download','updates.install','updates.run','updates.accessStatus','updates.setAccess',
  'agent.attachments.import','agent.attachments.preview',
  'agent.cli.inspect','agent.cli.choose','agent.cli.install','agent.cli.cancel',
  'models.profiles.list','models.profiles.save','models.profiles.remove','models.profiles.discover','models.profiles.test',
- 'diagnostics.performance','diagnostics.frontendError',
+ 'diagnostics.performance','diagnostics.frontendError','diagnostics.create','diagnostics.read',
+ 'presetOverlay.read','presetOverlay.edit','presetOverlay.validate','presetOverlay.reset',
  'frontendFsm.read','frontendFsm.edit','frontendFsm.activate',
  'conversation.history.page','conversation.history.directory','conversation.history.locate','conversation.history.detail','conversation.history.inputs','conversation.history.search','conversation.history.archive',
- 'task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.evidence',
+ 'task.toolDisplay','task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.evidence',
  'compute.profiles.remove',
  'compute.sshService.connect','compute.sshService.reviewUpdate','compute.sshService.status','compute.sshService.disconnect',
  'compute.sshService.scheduler','compute.sshService.registration','compute.sshService.check',
@@ -35,7 +36,7 @@ for(const name of [
  'tools.aimlab.choose','tools.aimlab.sources.inspect','tools.aimlab.sources.register','tools.aimlab.sources.update','tools.aimlab.sources.list','tools.aimlab.sources.read','tools.magus.environment',
  'tools.packages.choose','tools.packages.inspect','tools.packages.register','tools.packages.update','tools.packages.relocate','tools.packages.read','tools.packages.list',
  'tools.groups.compile','tools.groups.save','tools.groups.read','tools.groups.list',
- 'tools.configurations.context','tools.configurations.list','tools.configurations.createProject','tools.configurations.plan','tools.configurations.execute','tools.configurations.status','tools.configurations.activate','tools.configurations.read','tools.configurations.bind','tools.configurations.grant'
+ 'tools.configurations.context','tools.configurations.list','tools.configurations.plan','tools.configurations.execute','tools.configurations.status','tools.configurations.activate','tools.configurations.read','tools.configurations.bind','tools.configurations.grant'
 ])methods.add(name);
 
 let pendingComposerPastes=0, composerPaste, keyboardPasteTarget=null;
@@ -122,6 +123,7 @@ if (globalThis.window && window===window.top) window.addEventListener('contextme
 });
 contextBridge.exposeInMainWorld('studio',{
   conversationHistory:true,
+  sourceDev:typeof process!=='undefined'&&process.argv.includes('--aimatterlab-dev-title'),
   invoke:(method,data)=>{
     if(!methods.has(method)) return Promise.reject(new Error('Unsupported method'));
     return ipcRenderer.invoke('studio:'+method,data);

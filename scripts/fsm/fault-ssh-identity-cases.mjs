@@ -127,7 +127,7 @@ function checkSsh(check,out,name,run){
 export async function faultSshIdentityCases({check,out}){
   await checkSsh(check,out,'exact-missing-shell-does-not-open-another',async page=>{
     await fixture(page,'exact-missing');await gated(page,'listing');await panel(page).getByText('正在打开终端…',{exact:true}).waitFor();
-    await exerciseFault(page,'c-41879eda735225bdd1',async()=>{
+    await exerciseFault(page,'c-14ba7d0fb2eda00949',async()=>{
       await release(page,'listing');await panel(page).getByText('原终端当前不可用，请核对连接。',{exact:true}).waitFor();
       assert.equal(await region(page).count(),0);assert.deepEqual(await calls(page,'compute.sshConnection.open'),[]);
       assert.deepEqual(await calls(page,'compute.sshConnection.openShell'),[]);
@@ -138,7 +138,7 @@ export async function faultSshIdentityCases({check,out}){
     await fixture(page,'open-unknown');await gated(page,'open');
     await release(page,'open',{error:'terminal_open_unknown'});await status(page).getByText('等待登录回执',{exact:true}).waitFor();
     const prior=(await calls(page,'compute.sshConnection.open'))[0];
-    await exerciseFault(page,'c-f5d5321d30ef95f653',async()=>{
+    await exerciseFault(page,'c-5d35a6795eec762394',async()=>{
       await page.getByTestId('ssh-login-retry').click();await gated(page,'open');
       assert.deepEqual(await calls(page,'compute.sshConnection.open'),[prior,prior]);
       assert.equal(prior.profileId,original.profileId);assert.equal(prior.profileVersion,original.profileVersion);
@@ -230,13 +230,13 @@ export async function faultSshIdentityCases({check,out}){
       assert.equal(await status(page).getAttribute('data-state'),'authenticated');assert.equal(firstOpen.connectionId,original.connectionId);
     });
     const closeShell=await menu(page,'ssh-shell-close');await closeShell.click();await gated(page,'close-shell');
-    await exerciseFault(page,'c-8a21634c1ca432e3e4',async()=>{
+    await exerciseFault(page,'c-8d863e231107adc6d2',async()=>{
       await release(page,'close-shell');await issue(page,'SSH 连接需要核对').waitFor();await output(page).waitFor();
       assert.deepEqual(await calls(page,'sharedTerminal.close'),[{sessionId:shellId}]);
       assert.equal(await status(page).getAttribute('data-state'),'authenticated');
     });
     const close=await menu(page,'ssh-connection-close');await close.click();await page.getByTestId('ssh-connection-close-confirm').click();await gated(page,'close-connection');
-    await exerciseFault(page,'c-55dc6ffa942fd7282d',async()=>{
+    await exerciseFault(page,'c-21f74ea8c35b0810a3',async()=>{
       await release(page,'close-connection');await panel(page).getByText('连接关闭尚未确认，请刷新原连接。',{exact:true}).waitFor();
       await output(page).waitFor();assert.deepEqual(await calls(page,'compute.sshConnection.close'),[{connectionId:original.connectionId}]);
       assert.deepEqual(await calls(page,'compute.sshConnection.open'),[]);

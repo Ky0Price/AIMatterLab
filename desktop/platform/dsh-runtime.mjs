@@ -34,10 +34,11 @@ export function resolveDshRuntime({resourcesPath=packagedResources,projectRoot=a
   if(pkg.name!=='@deepseek-ai/dsh'||pkg.version!==DSH_VERSION)throw Error('官方 DeepSeek Harness 版本不匹配；请重新配置 AIMatterLab 的模型运行组件');
   const entry=executable||(root===staged?stagedEntry(root,Boolean(resourcesPath)):path.join(projectRoot,DSH_RUNTIME_LAYOUT.cliEntry));
   if(!fs.existsSync(entry))continue;
-  const mcpModule=path.join(modules,'@deepseek-ai','dsh-mcp-client','lib','index.js');let toolsModule;
+  const mcpModule=path.join(modules,'@deepseek-ai','dsh-mcp-client','lib','index.js');let toolsModule,subagentModule=null;
   try{toolsModule=createRequire(fs.realpathSync(mcpModule)).resolve('@deepseek-ai/dsh-tools');}catch{throw Error('官方 DeepSeek Harness 组件不完整；请重新配置模型运行组件');}
   if(!fs.existsSync(mcpModule)||!fs.existsSync(toolsModule))throw Error('官方 DeepSeek Harness 组件不完整；请重新配置模型运行组件');
-  return {file:process.execPath,args:['--expose-internals',entry],version:pkg.version,modules,mcpModule:pathToFileURL(mcpModule).href,toolsModule:pathToFileURL(toolsModule).href,policyPath:resourcesPath?path.join(resourcesPath,'studio-dsh','agent','providers','dsh-policy.mjs'):sourcePolicyPath};
+  try{const candidate=createRequire(fs.realpathSync(mcpModule)).resolve('@deepseek-ai/dsh-subagent');if(fs.existsSync(candidate))subagentModule=pathToFileURL(candidate).href;}catch{const fallback=path.join(modules,'@deepseek-ai','dsh-subagent','lib','index.js');if(fs.existsSync(fallback))subagentModule=pathToFileURL(fallback).href;}
+  return {file:process.execPath,args:['--expose-internals',entry],version:pkg.version,modules,mcpModule:pathToFileURL(mcpModule).href,toolsModule:pathToFileURL(toolsModule).href,subagentModule,policyPath:resourcesPath?path.join(resourcesPath,'studio-dsh','agent','providers','dsh-policy.mjs'):sourcePolicyPath};
  }
  throw Error('尚未配置官方 DeepSeek Harness；请运行 AIMatterLab 配置或重新安装包含模型运行组件的完整包');
 }
@@ -57,12 +58,19 @@ const kernel=[
  ['llm-deepseek','dsh-llm-deepseek-api-key',{apiKeyEnv:'DEEPSEEK_API_KEY'}],
  ['sandbox','dsh-sandbox-local'],['filesystem','dsh-fs-local'],
  ['working-directory','dsh-working-directory'],['session-projection','dsh-session-projection'],
- ['token-meter','dsh-token-meter'],['compaction-basic','dsh-compaction-basic'],
+ ['token-meter','dsh-token-meter'],['compaction-basic','dsh-compaction-basic'],['tool-result-pruner','dsh-compaction-tool-result-pruner',{thresholdChars:8192,headChars:4096,tailChars:1024}],
  ['timer','@deepseek-ai/cordis-plugin-timer'],['llm','dsh-llm'],['session','dsh-session'],
  ['system-prompt','dsh-system-prompt',{includeHarnessIdentity:false,includeRuntimeContext:false}],
  ['tools','dsh-tools'],['tool-executor-native','dsh-tool-executor-native'],
  ['agent','dsh-agent'],['llm-retry','dsh-llm-retry'],['agent-loop','dsh-agent-loop',{agents:[]}],
  ['session-checkpoint-policy','dsh-session-checkpoint-policy']
+];
+const subagentKernel=[
+ ['subagent','dsh-subagent',{maxDepth:1,maxActiveSubagents:4}],
+ ['subagent-spawn-in-process','dsh-subagent-spawn-in-process',{providerName:'spawn'}],
+ ['subagent-fork-in-process','dsh-subagent-fork-in-process',{providerName:'fork'}],
+ ['tool-subagent','dsh-tool-subagent',{provider:'spawn',toolName:'subagent',maxDepth:1}],
+ ['tool-subagent-control','dsh-tool-subagent-control']
 ];
 export function prepareApiDshProfile(root,runtime,worker,instructions,selection){
  if(typeof selection?.profile?.id!=='string'||!/^[a-z][a-z0-9-]{0,63}$/.test(selection.profile.id)||!['qwen','compatible'].includes(selection.provider))throw Error('Invalid API runtime provider identity');
@@ -86,11 +94,13 @@ export function prepareApiDshProfile(root,runtime,worker,instructions,selection)
   if(selection.profile.baseUrl!=='https://api.deepseek.com/anthropic'||selection.profile.api!=='anthropic-messages'||selection.provider!=='compatible')throw Error('Invalid DeepSeek account profile');
   entries.push({id:'models',name:path.join(appRoot,'agent/providers/dsh-account-adapter.mjs'),inject:['llm'],config:{route,displayName:selection.profile.name,baseUrl:selection.profile.baseUrl,models:selection.profile.models,module:path.join(runtime.modules,'@deepseek-ai/dsh-llm-deepseek/lib/index.js')}});
  }else entries.push({id:'models',name:adapterPath,config:{providers:{[route]:adapterProfile}}});
- const interactiveQuestions=selection.interactiveQuestions!==false;
+ const interactiveQuestions=selection.interactiveQuestions!==false&&!selection.subagentMode;
+ const enableSubagents=!selection.disableSubagents&&!selection.subagentMode&&Boolean(runtime.subagentModule&&(scoped||interactiveQuestions));
  if(interactiveQuestions)entries.push({id:'user-questions',name:'@deepseek-ai/dsh-user-questions'});
  entries.push(attachments);
  entries.push({id:'sessions',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:sessions,compression:'none'}});
- entries.push({id:'studio-policy',name:runtime.policyPath||sourcePolicyPath,inject:['tools','systemPrompt','appReady','llm','agents','sessionPersistence',...interactiveQuestions?['userQuestions']:[]],config:{interactiveQuestions,mcpModule:runtime.mcpModule,toolsModule:runtime.toolsModule,workerUrl:scoped?.url||null,workflow:!!scoped?.context.taskId,taskId:scoped?.context.taskId||null,projectId:scoped?.context.projectId||null,modelProvider:route,models:selection.profile.models.map(v=>v.id),instructions}});
+ if(enableSubagents)entries.push(...subagentKernel.map(([id,name,config])=>({id,name:'@deepseek-ai/'+name,...config?{config}:{}})));
+ entries.push({id:'studio-policy',name:runtime.policyPath||sourcePolicyPath,inject:['tools','systemPrompt','appReady','llm','agents','sessionPersistence',...interactiveQuestions?['userQuestions']:[]],config:{interactiveQuestions,subagentMode:Boolean(selection.subagentMode),mcpModule:runtime.mcpModule,toolsModule:runtime.toolsModule,subagentModule:enableSubagents?runtime.subagentModule:null,subagents:enableSubagents,workerUrl:scoped?.url||null,workflow:!!scoped?.context.taskId,taskId:scoped?.context.taskId||null,projectId:scoped?.context.projectId||null,modelProvider:route,models:selection.profile.models.map(v=>v.id),instructions}});
  fs.writeFileSync(path.join(home,'cordis.patch.yml'),'[]\n');fs.writeFileSync(path.join(profile,'package.json'),JSON.stringify({name:'studio-model-profile',private:true,type:'module',dsh:{profile:{bundles:[]}}}));fs.writeFileSync(path.join(profile,'cordis.patch.yml'),JSON.stringify([{insert:entries}],null,2));
  const env={...agentEnvironment(null),DSH_HOME:home,STUDIO_MODEL_API_KEY:apiKey,GSS_MCP_TOKEN:scoped?.token||'',ELECTRON_RUN_AS_NODE:'1'};
  return {home,cwd,args:['--profile','studio'],env,route};
@@ -117,7 +127,7 @@ function dshDirectories(base,sessionProfileId){
  return {home,profile:path.join(home,'profiles','studio'),cwd:path.join(base,'workspace'),sessions:path.join(base,'sessions'),attachments};
 }
 
-/** An affirmative plugin list excludes all shell, file, skill, web and subagent producers. */
+/** An affirmative plugin list excludes all shell, file, skill and web producers; in-process subagents are guarded by studio-policy. */
 export function prepareDshProfile(root,runtime,worker,instructions,selection={}){
  if(!object(runtime)||typeof runtime.mcpModule!=='string'||typeof runtime.toolsModule!=='string'||typeof instructions!=='string')throw Error('Invalid DSH runtime configuration');
  const scoped=scopedDshWorker(worker),{home,profile,cwd,sessions,attachments}=dshDirectories(path.join(path.resolve(root),'deepseek-dsh-v1'),selection.sessionProfileId);
@@ -125,11 +135,14 @@ export function prepareDshProfile(root,runtime,worker,instructions,selection={})
  // The home-level overlay is owned by AIMatterLab as well. No user profile is loaded.
  fs.writeFileSync(path.join(home,'cordis.patch.yml'),'[]\n');
  fs.writeFileSync(path.join(profile,'package.json'),JSON.stringify({name:'studio-deepseek-profile',private:true,type:'module',dsh:{profile:{bundles:[]}}},null,2));
+ const interactiveQuestions=selection.interactiveQuestions!==false&&!selection.subagentMode;
+ const enableSubagents=!selection.disableSubagents&&!selection.subagentMode&&Boolean(runtime.subagentModule);
  const entries=kernel.map(([id,name,config])=>({id,name:name.startsWith('@')?name:'@deepseek-ai/'+name,...config?{config}:{}}));
- entries.push({id:'user-questions',name:'@deepseek-ai/dsh-user-questions'});
+ if(enableSubagents)entries.push(...subagentKernel.map(([id,name,config])=>({id,name:'@deepseek-ai/'+name,...config?{config}:{}})));
+ if(interactiveQuestions)entries.push({id:'user-questions',name:'@deepseek-ai/dsh-user-questions'});
  entries.push(attachments);
  entries.push({id:'sessions',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:sessions,compression:'none'}});
- entries.push({id:'studio-policy',name:runtime.policyPath||sourcePolicyPath,inject:['tools','systemPrompt','appReady','llm','agents','userQuestions','sessionPersistence'],config:{mcpModule:runtime.mcpModule,toolsModule:runtime.toolsModule,workerUrl:scoped?.url||null,workflow:!!scoped?.context.taskId,taskId:scoped?.context.taskId||null,projectId:scoped?.context.projectId||null,models:selection.models||[],instructions,interactiveQuestions:true}});
+ entries.push({id:'studio-policy',name:runtime.policyPath||sourcePolicyPath,inject:['tools','systemPrompt','appReady','llm','agents',...interactiveQuestions?['userQuestions']:[],'sessionPersistence'],config:{mcpModule:runtime.mcpModule,toolsModule:runtime.toolsModule,subagentModule:enableSubagents?runtime.subagentModule:null,subagents:enableSubagents,subagentMode:Boolean(selection.subagentMode),workerUrl:scoped?.url||null,workflow:!!scoped?.context.taskId,taskId:scoped?.context.taskId||null,projectId:scoped?.context.projectId||null,models:selection.models||[],instructions,interactiveQuestions}});
  fs.writeFileSync(path.join(profile,'cordis.patch.yml'),JSON.stringify([{insert:entries}],null,2));
  const env=agentEnvironment('deepseek',{overrides:{DSH_HOME:home,DEEPSEEK_API_KEY:'',DEEPSEEK_BASE_URL:'https://api.deepseek.com/anthropic',GSS_MCP_TOKEN:scoped?.token||'',ELECTRON_RUN_AS_NODE:'1'}});
  return {home,cwd,args:['--profile','studio'],env};

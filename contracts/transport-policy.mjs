@@ -13,11 +13,12 @@ export function assertWorkerRoute(method, path) {
       '/api/templates/bias','/api/workflows','/api/assets','/api/workspace/read','/api/workspace/write','/api/workspace/materialize','/api/studio-workspace/copy-inputs','/api/run/validate','/api/run/submit',
       '/api/run/environment-identity','/api/run/cancel','/api/run/reconcile','/api/run/status','/api/run/log','/api/run/file','/api/run/collect','/api/run/resume','/api/run/export','/api/run/revise','/api/run/input']
   };
-  routes.POST.push('/api/tool-package/register','/api/tool-configuration/project/create','/api/tool-configuration/plan','/api/tool-configuration/execute','/api/tool-configuration/status','/api/tool-configuration/activate','/api/tool-execution-skill/read','/api/tool-guidance/state');
+  routes.POST.push('/api/tool-package/register','/api/tool-configuration/plan','/api/tool-configuration/execute','/api/tool-configuration/status','/api/tool-configuration/activate','/api/tool-execution-skill/read','/api/tool-guidance/state');
   routes.POST.push('/api/workflow/tool-group/create','/api/workflow/prepare-step','/api/workflow/execute-step','/api/workflow/status','/api/workflow/read');
   routes.POST.push(...['preview','confirm','list','status','snapshot'].map(action=>'/api/workflow/roadmap/'+action));
   routes.POST.push('/api/ssh-service/scheduler','/api/tool-magus/environment');
   routes.POST.push('/api/studio-workspace/upload-input');
+  routes.POST.push('/api/desktop/deployment-scope/read','/api/desktop/cluster-files/browse','/api/desktop/cluster-files/skill');
   routes.POST.push(...['register','session','allocate'].map(action=>'/api/resource-workspace/'+action));
   routes.POST.push(...['upsert','stop','status','list','snapshot','pump','ack','observe-once'].map(action=>'/api/managed-schedules/'+action));
   const target = new URL(path, 'http://127.0.0.1');
@@ -31,6 +32,7 @@ export function assertRendererWorkerRoute(method, path) {
   const target=new URL(path,'http://127.0.0.1');
   if(target.hash||path!==target.pathname+target.search)throw Error('Ambiguous worker path refused');
   assertWorkerRoute(method,path);
+  if(target.pathname.startsWith('/api/desktop/'))throw Error('Use the main-owned conversation execution scope');
   if(target.pathname.startsWith('/api/maintenance/'))throw Error('Use the typed worker maintenance action');
   if(target.pathname.startsWith('/api/tool-'))throw Error('Use the typed human tool configuration interface');
   if(target.pathname.startsWith('/api/workflow/'))throw Error('Use the typed human tool-group workflow interface');

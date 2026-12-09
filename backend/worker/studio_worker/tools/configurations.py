@@ -285,22 +285,29 @@ class ToolConfigurations:
             self.store.put_many([('tool-execution-skill', skill), ('tool-activation', activation), ('tool-configuration', record)])
             return self.read({'configuration_id': record['id']})
 
-    def read(self, data):
+    def read(self, data, *, for_execution=False):
         with self.service.tool_configuration_lock:
-            record = self.status(data)
+            record = self._get(data) if for_execution else self.status(data)
             package = self._package(record)
             from studio_worker.tools.archive_guard import archived_resources
             alias = self.store.get('tool-package-alias', package['id'])
             facts = {'package_id': record['package_id'], 'package_version': record['package_version'], 'manifest_sha256': record['manifest_sha256'], 'source_commit': package['source_commit'], 'functions': copy.deepcopy(package['manifest']['functions']), 'target': record['target'], 'environment_sha256': record['environment_sha256'], 'archive_revision': alias.get('revision', 1), 'archived_resources': [item for item in archived_resources(self.service) if item['configuration_id'] == record['id']]}
             if not record.get('execution_skill_id'): return {'schema_version': 1, 'status': record['status'], 'configuration_id': record['id'], 'revision': record['revision'], **facts, 'reason': record.get('reason', 'No saved execution skill'), 'scope': SCOPE}
-            project, environment = self._target(record)
+            if for_execution:
+                environment = self.store.get('environment',record['target']['environment_id'])
+                authorization = record['authorization_sha256']
+            else:
+                project, environment = self._target(record)
+                authorization = sha(encoded(project['policy']))
             self._installed(record)
             current_environment = fingerprint(environment)
             current_python = python_identity(environment)
+            if for_execution and (record['status']!='active' or current_environment!=record['environment_sha256'] or current_python!=record['python']):
+                raise ValueError('Review the changed installation or environment before using it in this workflow')
             if current_environment == record['environment_sha256'] and current_python != record['python']:
                 raise ValueError('Installed interpreter content changed without a new registered environment identity')
             activation = self.store.get('tool-activation', record['id'])
             skill = self.store.get('tool-execution-skill', activation['execution_skill_id'])
             if skill['id'] != record['execution_skill_id'] or sha(skill['body'].encode('utf-8')) != skill['sha256'] or activation['environment_sha256'] != record['environment_sha256']: raise ValueError('Execution snapshot identity changed')
             findings = ([{'status':'warning','code':'stale_configuration_evidence','message':record.get('reason','Configuration evidence changed')} ] if record['status'] != 'active' else [])
-            return {'schema_version': 1, 'status': record['status'], 'configuration_id': record['id'], 'revision': record['revision'], **facts, 'execution_skill': copy.deepcopy(skill), 'current_environment_sha256':current_environment, 'current_authorization_sha256':sha(encoded(project['policy'])), 'current_python':current_python, 'check_findings':findings, 'scope': SCOPE}
+            return {'schema_version': 1, 'status': record['status'], 'configuration_id': record['id'], 'revision': record['revision'], **facts, 'execution_skill': copy.deepcopy(skill), 'current_environment_sha256':current_environment, 'current_authorization_sha256':authorization, 'current_python':current_python, 'check_findings':findings, 'scope': SCOPE}

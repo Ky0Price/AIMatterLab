@@ -73,7 +73,7 @@ export function MaterialsProjectSearch({projectId,environments,onSaved,onReviewA
   {results&&<>
    {!!results.documents.length&&<p className="asset-check-scope">{t('数据库候选不代表势模型兼容或目标相已确认。')}</p>}
    <div className="asset-list">{results.documents.map((d:any)=><div className="asset-row" key={d.material_id}><div><strong>{d.formula} · {d.material_id}</strong><small>{d.symmetry?.symbol} · {d.n_atoms} atoms · Ehull {d.energy_above_hull??'?'} eV/atom</small></div>
-    <Button disabled={!canImport||busy} disabledReason={t(busy?'处理中…':!worker?'作业服务未连接':!projectId?'先选择或创建项目':'请选择计算环境。')} onClick={()=>void load(d.material_id)}>{t('导入并校验')}</Button></div>)}</div>
+    <Button disabled={!canImport||busy} disabledReason={t(busy?'处理中…':!worker?'作业服务未连接':!projectId?'请先打开会话工作区。':'请选择计算环境。')} onClick={()=>void load(d.material_id)}>{t('导入并校验')}</Button></div>)}</div>
    {!results.documents.length&&<EmptyState title="没有匹配结构" body="可更换化学式或核对 MP-ID。"/>}
   </>}
   {result&&<section className="asset-result">

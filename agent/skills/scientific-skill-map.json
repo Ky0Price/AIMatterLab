@@ -793,7 +793,7 @@
       "title": "Install, adopt and operate resource-specific tools",
       "engines": [],
       "skills": ["studio-compute-workflow"],
-      "tools": ["list_resource_tools", "discover_resource_tool_scripts", "plan_resource_tool_setup", "read_resource_tool_setup", "project_skill_catalog", "read_project_skill", "write_project_skill", "search_software_docs", "read_software_docs"],
+      "tools": ["list_resource_tools", "discover_resource_tool_scripts", "plan_resource_tool_setup", "start_resource_tool_setup", "read_resource_tool_setup", "project_skill_catalog", "read_project_skill", "write_project_skill", "search_software_docs", "read_software_docs"],
       "status": "resource_scoped_tool_configuration",
       "phase": "workspace",
       "reference_files": {"studio-compute-workflow": ["references/resource-tools.md", "references/connection-recovery.md"]}

@@ -4,7 +4,8 @@ import {MaterialsProjectSettings} from "../assets/MaterialsProject";
 import DeveloperComputeOptions from './DeveloperComputeOptions';
 import {configuredApprovalMode} from './approval-options';
 import {useEffect,useRef,useState} from 'react';
-import {PanelsTopLeft,Palette,Languages,Brain,Server,BookOpen,Save,RefreshCw,MousePointer2,FlaskConical} from 'lucide-react';
+import {PanelsTopLeft,Palette,Languages,Brain,Server,BookOpen,Save,RefreshCw,MousePointer2,FlaskConical,Search} from 'lucide-react';
+import {shortcutLabel} from '../../app/workspace-shortcuts';
 import {markOperationError,operationErrorMessage} from '../../api/operation-diagnostics';
 import {invoke} from '../../api/studio';
 import type {StudioResponse} from '../../../contracts/dto/ipc';
@@ -20,25 +21,23 @@ import CustomFsmSettings from '../ui-customization/CustomFsmSettings';
 import type {FrontendFsmClient} from '../ui-customization/useFrontendFsm';
 import './settings-page.css';
 import './typography-preview.css';
-const categories=[['appearance','外观',Palette],['layout','工作区布局',PanelsTopLeft],['customization','自定义按钮',MousePointer2],['language','语言',Languages],['agent','Agent',Brain],['connections','计算连接',Server],['permissions','计算权限',Server],['science','科学资源与技能',BookOpen],['data','数据源',Server],['updates','软件更新',RefreshCw],['developer','开发者选项',FlaskConical]] as const;
+const categories=[['appearance','外观',Palette],['layout','工作区布局',PanelsTopLeft],['customization','自定义按钮',MousePointer2],['language','语言',Languages],['agent','Agent',Brain],['connections','计算连接',Server],['science','科学资源与技能',BookOpen],['data','数据源',Server],['updates','软件更新',RefreshCw],['developer','开发者选项',FlaskConical]] as const;
 const num=(value:string)=>value===''?undefined:Number(value);
 // Keep the raw edit text until blur so clearing does not reinsert a display default.
 function NumberSettingInput({value,min,max,onChange,testId,id,errorId,descriptionId}:{errorId?:string;value:number|undefined;min:number;max:number;onChange:(value:number|undefined)=>void;testId?:string;id?:string;descriptionId?:string}){
  const [draft,setDraft]=useState<string|null>(null);
  return <input id={id} aria-invalid={errorId?true:undefined} aria-describedby={[descriptionId,errorId].filter(Boolean).join(' ')||undefined} data-testid={testId} type="number" min={min} max={max} value={draft??value??''} onFocus={()=>setDraft(value===undefined?'':String(value))} onChange={event=>{setDraft(event.target.value);onChange(num(event.target.value));}} onBlur={()=>setDraft(null)}/>;
 }
-function validPort(value:number){return Number.isInteger(value)&&value>=1024&&value<=65535;}
 function fit(value:number|undefined,min:number,max:number){return typeof value==='number'&&Number.isFinite(value)?Math.min(max,Math.max(min,value)):undefined;}
-export default function SettingsPage({updates,settings,onPreferencesReset,layoutKey='agentLayout',initialCategory='appearance',frontendFsm,onAskFsmRepair,onChange,onClose,onSaved,onSavingChange,onError,onOpenSkills,onOpenComputeResources,onOpenLocalCompute,onOpenSshCompute,onOpenProjects}:{onPreferencesReset:(result:StudioResponse<'onboarding.resetPreferences'>)=>void;layoutKey?:'agentLayout'|'overviewAgentLayout';initialCategory?:'appearance'|'customization';frontendFsm?:FrontendFsmClient;onAskFsmRepair?:()=>void;updates?:ReturnType<typeof useWorkspaceUpdate>;onOpenComputeResources?:()=>void;onOpenLocalCompute?:()=>void;onOpenSshCompute?:()=>void;onOpenProjects?:()=>void;onOpenSkills?:()=>void;settings:Settings;onChange:(s:Settings)=>void;onClose:()=>void;onSaved?:(s:Settings)=>void;onSavingChange?:(saving:boolean)=>void;onError:(e:unknown)=>void}){
+export default function SettingsPage({updates,settings,onPreferencesReset,layoutKey='agentLayout',initialCategory='appearance',frontendFsm,onAskFsmRepair,onChange,onClose,onSaved,onSavingChange,onError,onOpenSkills,onOpenComputeResources,onOpenCommands,onOpenSshCompute}:{onPreferencesReset:(result:StudioResponse<'onboarding.resetPreferences'>)=>void;layoutKey?:'agentLayout'|'overviewAgentLayout';initialCategory?:'appearance'|'customization';frontendFsm?:FrontendFsmClient;onAskFsmRepair?:()=>void;updates?:ReturnType<typeof useWorkspaceUpdate>;onOpenComputeResources?:()=>void;onOpenCommands?:()=>void;onOpenSshCompute?:()=>void;onOpenSkills?:()=>void;settings:Settings;onChange:(s:Settings)=>void;onClose:()=>void;onSaved?:(s:Settings)=>void;onSavingChange?:(saving:boolean)=>void;onError:(e:unknown)=>void}){
  const chatCentered=settings[layoutKey]==='center';
  const layoutLabel=t(layoutKey==='agentLayout'?'会话与计算流程':'工具、资源与运行记录');
  const [category,setCategory]=useState<string>(initialCategory),[saving,setSaving]=useState(false);
  const {show,dismiss}=useToast();
  const savedToast=useRef<number|null>(null);
- const [portDraft,setPortDraft]=useState<number|''|null>(null);
  const [confirmReset,setConfirmReset]=useState(false),[resetError,setResetError]=useState('');
  const returnResetFocus=useRef(false);
- const [invalid,setInvalid]=useState<{field:'port'|'idle'|'approval'}|null>(null);
+ const [invalid,setInvalid]=useState<{field:'idle'|'approval'}|null>(null);
  const content=useRef<HTMLDivElement>(null);
  useEffect(()=>{
   if(!invalid)return;
@@ -47,19 +46,12 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
   for(let details=field.closest('details');details;details=details.parentElement?.closest('details')??null)details.open=true;
   field.focus();
  },[invalid]);
- const portInvalid=invalid?.field==='port';
  const approvalMode=configuredApprovalMode(settings);
  const savedSettings=useRef(settings);
- const port=portDraft===''?undefined:portDraft??settings.workerPort;
- const dirty=portDraft!==null||JSON.stringify(settings)!==JSON.stringify(savedSettings.current);
+ const dirty=JSON.stringify(settings)!==JSON.stringify(savedSettings.current);
  const mounted=useRef(false),saveSequence=useRef(0),savingRef=useRef(false),revision=useRef(0),settingsRef=useRef(settings);settingsRef.current=settings;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;saveSequence.current++;};},[]);
  function patch(changes:Partial<Settings>){revision.current++;if(changes.language)setLanguage(changes.language);onChange({...settings,...changes});}
- function editPort(value:number|undefined){
-  if(portInvalid)setInvalid(null);
-  if(value!==undefined&&validPort(value)){setPortDraft(null);patch({workerPort:value});return;}
-  setPortDraft(value??'');revision.current++;
- }
  async function resetPreferences(){
   if(!confirmReset||savingRef.current||!mounted.current)return;
   savingRef.current=true;onSavingChange?.(true);setSaving(true);setResetError('');
@@ -81,10 +73,11 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
  }
  async function save(){
   if(savingRef.current||!mounted.current)return;
-  if(port===undefined||!validPort(port)){setInvalid({field:'port'});setCategory('connections');return;}
   if(approvalMode==='full'&&!settings.developerComputeWorkspaceId){setInvalid({field:'approval'});setCategory('agent');return;}
   if(settings.terminalIdleMinutes!==undefined&&(!Number.isInteger(settings.terminalIdleMinutes)||settings.terminalIdleMinutes<1||settings.terminalIdleMinutes>1440)){setInvalid({field:'idle'});setCategory('connections');return;}
-  const next:Settings={...settings,fontSize:fit(settings.fontSize,12,24),editorFontSize:fit(settings.editorFontSize,10,28),terminalFontSize:fit(settings.terminalFontSize,10,24),minimumFontSize:fit(settings.minimumFontSize,11,18),chatFontSize:fit(settings.chatFontSize,12,28)};
+  // Keep historical source settings in storage, not in renderer updates.
+  const {distribution,workerRoot,workerPort,autoDiscoverCompute,...editable}=settings;
+  const next={...editable,fontSize:fit(settings.fontSize,12,24),editorFontSize:fit(settings.editorFontSize,10,28),terminalFontSize:fit(settings.terminalFontSize,10,24),minimumFontSize:fit(settings.minimumFontSize,11,18),chatFontSize:fit(settings.chatFontSize,12,28)};
   const sequence=++saveSequence.current,submittedRevision=revision.current,submittedSettings=settings;
   savingRef.current=true;onSavingChange?.(true);setSaving(true);
   try{
@@ -106,7 +99,9 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
   <nav className="settings-nav" aria-label={t('设置')}>{categories.filter(([id])=>id!=='customization'||!!frontendFsm).map(([id,label,Icon])=>
    <button key={id} data-control="navigation" className={category===id?'active':''} aria-current={category===id?'page':undefined} data-testid={id==='customization'?'settings-custom-buttons':id==='developer'?'settings-developer':undefined} disabled={confirmReset&&saving} onClick={()=>{setConfirmReset(false);setResetError('');setCategory(id);}}>
     <Icon size={17} aria-hidden="true"/><span>{t(label)}</span>
-   </button>)}</nav>
+   </button>)}
+    {onOpenCommands&&<button type="button" data-control="navigation" className="settings-commands" data-testid="settings-search-commands" aria-label={t('搜索与命令')} aria-keyshortcuts="Control+K" aria-haspopup="dialog" disabled={saving} onClick={onOpenCommands}><Search size={17} aria-hidden="true"/><span>{t('搜索与命令')}</span><kbd aria-hidden="true">{shortcutLabel('search')}</kbd></button>}
+   </nav>
   <div className="settings-content" ref={content}>
    <div className="settings-section">
     <div className="settings-heading"><h2>{t(categories.find(c=>c[0]===category)?.[1]||'设置')}</h2></div>
@@ -166,10 +161,11 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
      <select id="settings-language" value={settings.language||'zh-CN'} onChange={e=>patch({language:e.target.value as Settings['language']})}><option value="zh-CN">简体中文</option><option value="en">English</option></select>
     </div>}
     {category==='agent'&&<>
+     <p className="settings-note">{t('这些是会话审批的默认设置。可在每个会话的输入框旁单独调整。')}</p>
      <DeveloperComputeOptions mode={approvalMode} workspaceId={settings.developerComputeWorkspaceId} invalid={invalid?.field==='approval'} disabled={saving}
       onModeChange={agentApprovalMode=>{if(invalid?.field==='approval')setInvalid(null);patch({agentApprovalMode,developerComputeWorkspaceId:agentApprovalMode==='full'?settings.developerComputeWorkspaceId:null});}}
       onWorkspaceChange={developerComputeWorkspaceId=>{if(invalid?.field==='approval')setInvalid(null);patch({developerComputeWorkspaceId});}}/>
-     <Notice>{t('普通聊天可在项目授权范围内提交你明确委托的独立作业。多步工作流可在参数面板审阅和执行。')}</Notice>
+     <Notice>{t('普通聊天可使用本会话获准的资源查询工具、配置环境和提交你委托的独立作业。多步工作流可在参数面板审阅和执行。')}</Notice>
      <Disclosure className="settings-advanced" variant="detail" summary={t('服务商高级配置')}>
       <div className="settings-form-grid">
        <label>{t('Codex 可执行路径')}<input value={settings.codexPath} onChange={e=>patch({codexPath:e.target.value})}/></label>
@@ -180,35 +176,14 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
       <p className="settings-note">{t('Kimi 使用本地 CLI 和设备登录。当前 Qwen 使用「账号与 API」中的 API 配置。')}</p>
      </Disclosure>
     </>}
-    {category==='permissions'&&<div className="settings-action-line">
-     <p className="settings-note">{t('管理计算项目可用的资源与运行限额。')}</p>
-     <button className="button" data-testid="settings-project-management" disabled={saving||!onOpenProjects} onClick={onOpenProjects}>{t('计算项目')}</button>
-    </div>}
     {category==='connections'&&<>
      <button className="button" data-testid="settings-connect-resources" disabled={saving||!onOpenComputeResources} onClick={onOpenComputeResources}>{t('管理计算资源')}</button>
      <div className="settings-field"><label htmlFor="settings-terminal-idle">{t('会话终端空闲时长（分钟）')}</label>
       <NumberSettingInput id="settings-terminal-idle" testId="terminal-idle-minutes" min={1} max={1440} errorId={invalid?.field==='idle'?'settings-idle-error':undefined} value={settings.terminalIdleMinutes??60} onChange={value=>{if(invalid?.field==='idle')setInvalid(null);patch({terminalIdleMinutes:value});}}/>
       {invalid?.field==='idle'&&<span id="settings-idle-error" className="field-error" role="alert">{t('终端空闲时长须为 1 到 1440 分钟。')}</span>}
      </div>
-     <Disclosure className="settings-advanced" variant="section" summary={t('默认本地服务与已有集群')} forceOpen={portInvalid}>
-      <div className="button-row">
-       <button className="button" data-testid="settings-connect-local" disabled={saving||!onOpenLocalCompute} onClick={onOpenLocalCompute}>{t('本地 WSL')}</button>
-       <button className="button" data-testid="settings-connect-ssh" disabled={saving||!onOpenSshCompute} onClick={onOpenSshCompute}>{t('SSH 手动配置')}</button>
-      </div>
-      <label className="check-label"><input type="checkbox" checked={settings.autoDiscoverCompute!==false} onChange={e=>patch({autoDiscoverCompute:e.target.checked})}/>{t('连接时自动发现并登记已有本地环境')}</label>
-      <p className="settings-note">{t('复用现有解释器与源码，记录 CUDA 观察结果；不安装软件、不更改项目授权或提交任务。')}</p>
-      <label className="settings-field">{t('WSL 发行版')}<input value={settings.distribution} onChange={e=>patch({distribution:e.target.value})}/></label>
-      <Disclosure className="settings-advanced" variant="detail" summary={t('作业服务高级配置')} forceOpen={portInvalid}>
-       <div className="settings-form-grid">
-        <label>{t('作业服务目录')}<input value={settings.workerRoot} onChange={e=>patch({workerRoot:e.target.value})}/></label>
-        <div className="settings-field">
-         <label htmlFor="settings-worker-port">{t('作业服务端口')}</label>
-         <NumberSettingInput id="settings-worker-port" testId="worker-port" errorId={portInvalid?'settings-port-error':undefined} min={1024} max={65535} value={port} onChange={editPort}/>
-         {portInvalid&&<span id="settings-port-error" className="field-error" role="alert">{t('作业服务端口须为 1024 到 65535 的整数。')}</span>}
-        </div>
-       </div>
-       <p className="settings-note">{t('保存后重新连接 WSL 以应用设置。引擎路径在计算环境中登记。')}</p>
-      </Disclosure>
+     <Disclosure className="settings-advanced" variant="section" summary={t('已有集群与高级设置')}>
+      <button className="button" data-testid="settings-connect-ssh" disabled={saving||!onOpenSshCompute} onClick={onOpenSshCompute}>{t('SSH 手动配置')}</button>
      </Disclosure>
     </>}
     {category==='data'&&<MaterialsProjectSettings onError={onError}/>}

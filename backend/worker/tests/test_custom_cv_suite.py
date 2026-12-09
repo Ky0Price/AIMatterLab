@@ -555,5 +555,32 @@ class OpesNumericalContract(unittest.TestCase):
         self.assertEqual(fd.call_args.args[3]['atom_selection'], list(range(32)))
         self.assertIn('sampled finite differences', result['scope'])
 
+    def test_aoti_reports_only_the_checks_that_ran(self):
+        for engine in ROUTES:
+            for mode in ('static', 'metad'):
+                with self.subTest(engine=engine, mode=mode):
+                    adapter = Adapter(engine)
+                    run = spec(engine, mode)
+                    run['parameters']['bias_file'] = 'bias.pt2'
+                    run['inputs']['bias.pt2'] = run['inputs'].pop('bias.pt')
+                    probe = {'scope': {'engine': engine}, 'executable': sys.executable, 'pydyn_sampling': True}
+                    with (
+                        _s4_patch.object(adapter, 'runtime_check', return_value={'status': 'not_run'}),
+                        _s4_patch.object(adapter, 'input_contract'),
+                        _s4_patch.object(adapter, 'bias_command', return_value=['serialized-abi-fixture']),
+                        _s4_patch('studio_worker.adapters.subprocess.run', return_value=CompletedProcess([], 0, 'fixture ABI', '')) as loader,
+                        _s4_patch('studio_worker.adapters.run_json', side_effect=AssertionError('unexpected numerical check')) as fd,
+                        _s4_patch('studio_worker.science_checks.check_gascfg'),
+                    ):
+                        receipt = adapter.validate(run, ENV, ROOT, probe_report=probe)
+                    loader.assert_called_once()
+                    fd.assert_not_called()
+                    self.assertEqual(receipt['artifact_status'], 'passed')
+                    self.assertEqual(receipt['scientific_status'], 'not_run')
+                    self.assertEqual(receipt['derivatives']['status'], 'not_run')
+                    self.assertIn('AOTI', receipt['derivatives']['reason'])
+                    self.assertIn('finite differences not_run', receipt['scope'])
+                    self.assertNotIn('sampled finite differences', receipt['scope'])
+
 if __name__ == '__main__':
     unittest.main()

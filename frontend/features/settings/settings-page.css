@@ -40,6 +40,17 @@
     background: var(--fill-hover);
   }
 
+  .settings-layout .settings-nav .settings-commands {
+    flex-wrap: wrap;
+  }
+
+  .settings-commands kbd {
+    margin-inline-start: auto;
+    color: var(--muted);
+    font-size: var(--font-caption);
+    white-space: nowrap;
+  }
+
   .settings-layout .settings-nav button.active {
     background: var(--fill-active);
     color: var(--accent);

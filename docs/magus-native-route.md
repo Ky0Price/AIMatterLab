@@ -6,7 +6,8 @@
 
 ## 从工作台创建作业
 
-- **本地 WSL**：打开高级原生计算草稿，选择 `magus.calculate` 或 `magus.search`，勾选「全部原生插件 → 使用原生配置入口」。选择计算器或连接器、CPU／单张 CUDA GPU。计算操作另选单点计算 / single-point calculation（SCF）或结构弛豫 / structural relaxation。
+- **0.3.7 离线模板**：在工作区首页打开 MAGUS，选择计算或搜索，然后选择「全部原生插件」。JSON 可导出；此处不启动计算。执行请走下一条 SSH 路径。
+- **旧版（≤0.3.5）本地 WSL**：打开高级原生计算草稿，选择 `magus.calculate` 或 `magus.search`，勾选「全部原生插件 → 使用原生配置入口」。选择计算器或连接器、CPU／单张 CUDA GPU。计算操作另选单点计算 / single-point calculation（SCF）或结构弛豫 / structural relaxation。
 - **独立授权 SSH**：在资源工具中选择 `MAGUS · native calculate/search · CPU/CUDA`，沿用原有配置、项目授权、审阅和提交。配置示例使用 LJ，只检查共用路线，不证明其他计算器或 GPU 算子已经可用。科学项目可通过原生选项和自己的项目清单更换插件，不沿用配置示例的数据。
 - 两条路线都需要资源登记 `bwrap`。需要外部程序时，在同一资源登记对应程序；需要 Python 插件时，在选定的 MAGUS 环境独立安装。工作台不自动安装软件或下载模型。
 

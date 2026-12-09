@@ -188,7 +188,7 @@
     color: var(--warn);
   }
 
-  .compute-console-status[data-status=lost] {
+  .compute-console-status:is([data-status=lost],[data-status=startup_failed]) {
     color: var(--danger);
   }
 

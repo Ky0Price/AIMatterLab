@@ -65,7 +65,40 @@ async function isolatedCheck(check) {
   }
 }
 
+async function checkOfflineToolWorkflows({Service, map, documents, bundledRoot, studioRoot, releaseToolSources}) {
+  const service = new Service({map, bundledRoot, studioRoot, releaseToolSources, sources: () => [], settings: () => ({})});
+  const scope = {provider: 'deepseek'};
+  const read = args => service.call('read_scientific_skill', args, scope);
+  const startup = fs.readFileSync(path.join(studioRoot, prompt), 'utf8');
+  const receipts = [];
+  for (const line of startup.split('\n')) {
+    const references = [...line.matchAll(/`(studio-[\w-]+\/references\/[^`\s]+)`/g)];
+    if (!references.length) continue;
+    const function_id = /`([a-z-]+\.[a-z-]+)`/.exec(line)?.[1];
+    assert(function_id, 'Missing scientific function next to ' + references[0][1]);
+    const entry = await read({function_id});
+    assert.equal(entry.status, 'passed', 'Startup workflow unavailable offline: ' + function_id);
+    for (const [, document_id] of references) {
+      assert(entry.document_ids.includes(document_id) && !entry.attachments.some(item => item.name === document_id),
+        'Startup workflow reference must be offered on demand: ' + document_id);
+      const result = await read({function_id, document_id});
+      const expected = documents.get(document_id);
+      const [attachment] = result.attachments;
+      assert(result.status === 'passed' && result.function_id === function_id && result.document_id === document_id &&
+        result.attachments.length === 1 && attachment.source === 'studio' && attachment.name === document_id &&
+        expected && attachment.bytes === expected.bytes && attachment.sha256 === expected.sha256 && result.text === expected.text,
+        'Cannot read startup workflow reference offline: ' + document_id);
+      receipts.push({function_id, document_id, sha256: attachment.sha256});
+    }
+  }
+  assert(receipts.length, 'Missing offline startup workflow references');
+  const setupGuide = await read({function_id: 'cluster.connection-setup'});
+  assert(setupGuide.status === 'passed' && setupGuide.attachments.length > 0, 'Bundled SSH setup guidance must remain readable on demand offline');
+  return receipts;
+}
+
 async function readBundledRoutes({Service, map, documents, bundledRoot, studioRoot, workerSource, temporary, releaseToolSources, packaged = false}) {
+  const offlineToolWorkflows = await checkOfflineToolWorkflows({Service, map, documents, bundledRoot, studioRoot, releaseToolSources});
   // Mixed routes require provider sharing for upstream material. A route can
   // explicitly offer a bundled-only ordinary read. Use only public test entries.
   const bundled = new Set(map.skills.filter(skill => skill.source === 'studio').map(skill => skill.id));
@@ -141,7 +174,7 @@ async function readBundledRoutes({Service, map, documents, bundledRoot, studioRo
   }
   assert.deepEqual([...observed].sort(), [...documents.keys()].sort(), 'Bundled files missing from scientific skill read receipts');
   const manifest = [...observed].sort().map(name => [name, documents.get(name).sha256]);
-  return {routes: routes.length, mixedRoutes: mixed.length, documents: observed.size, skillInventorySha256: sha256(JSON.stringify(manifest))};
+  return {routes: routes.length, mixedRoutes: mixed.length, documents: observed.size, skillInventorySha256: sha256(JSON.stringify(manifest)), offlineToolWorkflows};
 }
 
 async function checkUserInterfaceGuide(root, version) {
@@ -162,7 +195,22 @@ async function checkUserInterfaceGuide(root, version) {
   return {revision: result.source.revision, frontendRevision: frontend.revision, indexSha256: digest};
 }
 
+async function checkDshToolVisibility(root) {
+  const {dshToolAllowed} = await import(pathToFileURL(path.join(root, 'agent/providers/dsh-policy.mjs')).href);
+  const {managedComputeCapabilities, subagentReadOnlyTools, workflowDraftToolName} = await import(pathToFileURL(path.join(root, 'contracts/agent/managed-compute-capabilities.mjs')).href);
+  // This is the scoped tool catalog, not permission to submit a job. A call still goes through the conversation's worker and grant checks.
+  for (const workflow of [false, true]) {
+    for (const tool of [...managedComputeCapabilities.dshVisible, 'submit_compute_run', 'submit_run', 'lookup_user_interface_guide', 'read_frontend_customization', 'edit_frontend_customization']) {
+      assert(dshToolAllowed(tool, workflow), 'Expected scoped DSH capability: ' + tool);
+    }
+    for (const tool of ['bash', 'unknown_writer']) assert(!dshToolAllowed(tool, workflow), 'Unexpected DSH capability: ' + tool);
+  }
+  assert(dshToolAllowed(workflowDraftToolName, false) && !dshToolAllowed(workflowDraftToolName, true), 'First-draft tool must apply only to an unbound chat');
+  for (const tool of ['submit_compute_run', 'submit_run', 'write_project_input']) assert(!subagentReadOnlyTools.includes(tool), 'Unexpected read-only subagent capability: ' + tool);
+}
+
 export async function verifyGuidanceSource(projectDir = projectRoot) {
+  await checkDshToolVisibility(projectDir);
   const bundledRoot = path.join(projectDir, 'agent/builtin-skills');
   const documents = inventory(bundledRoot);
   const map = JSON.parse(fs.readFileSync(path.join(projectDir, mapPath), 'utf8'));
@@ -190,11 +238,7 @@ export async function verifyBundledGuidance({projectDir = projectRoot, appOutDir
   for (const [file, shipped] of [['installation/tool-sources.json', 'tool-sources.json'], ['agent/providers/dsh-policy.mjs', 'studio-dsh/agent/providers/dsh-policy.mjs'], ['contracts/agent/managed-compute-capabilities.mjs', 'studio-dsh/contracts/agent/managed-compute-capabilities.mjs'], ['scripts/localize-skill.mjs', 'studio-tools/localize-skill.mjs']]) {
     assert(fs.readFileSync(path.join(projectDir, file)).equals(fs.readFileSync(path.join(resources, shipped))), 'Different packaged file: ' + shipped);
   }
-  const {dshToolAllowed} = await import(pathToFileURL(path.join(resources, 'studio-dsh/agent/providers/dsh-policy.mjs')).href);
-  assert(dshToolAllowed('submit_compute_run', false) && !dshToolAllowed('submit_run', false), 'Standalone DSH compute visibility differs from the desktop contract');
-  assert(dshToolAllowed('lookup_user_interface_guide', false), 'Ordinary DSH chat cannot look up UI help');
-  assert(dshToolAllowed('read_frontend_customization', false) && dshToolAllowed('edit_frontend_customization', false),
-    'Ordinary DSH chat cannot maintain user frontend customization');
+  await checkDshToolVisibility(path.join(resources, 'studio-dsh'));
   return isolatedCheck(async temporary => {
     const studioRoot = path.join(temporary, 'app');
     // Node outside Electron cannot import ASAR modules. Load the exact extracted

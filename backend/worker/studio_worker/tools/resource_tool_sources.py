@@ -1,4 +1,5 @@
 """Bounded release acquisition and read-only discovery on an authenticated resource."""
+import codecs
 import hashlib
 import http.client
 import ipaddress
@@ -14,6 +15,7 @@ import time
 from urllib.parse import urljoin, urlunsplit
 import zipfile
 
+from studio_worker.infrastructure.util import read_bounded_unlinked
 from studio_worker.tools.resource_tool_manifest import absolute_path, file_receipt, fingerprint, public_url
 
 
@@ -23,6 +25,8 @@ MAX_EXTRACTED = 4 * MAX_PACKAGE
 MAX_ARCHIVE_ENTRIES = 25000
 MAX_SCAN_ENTRIES = 2500
 MAX_SCRIPT = 96 * 1024
+MAX_SCAN_DEPTH = 4
+SCAN_SECONDS = 8
 SUFFIXES = ('.sh', '.slurm', '.sbatch', '.lsf', '.pbs', '.bash', '.job', '.py')
 TOOLS = re.compile(r'(?<![A-Za-z0-9_.-])(gpumd|lmp(?:_[A-Za-z0-9_-]+)?|lammps|pydyn|pygas|plumed|torchnep|nep|deepmd|dp|vasp(?:_[A-Za-z0-9_-]+)?)(?=\s|$)')
 ACTIVATE = re.compile(r'^\s*(?:module\s+(?:load|add|switch)\s+([^#;]+)|(?:conda|mamba)\s+activate\s+([A-Za-z0-9_.+-]+)|source\s+([^\s;#]+/bin/activate))')
@@ -53,38 +57,93 @@ def script_class(body):
     return ', '.join(sorted(entrypoints)[:8]) or 'unclassified', scheduler, tuple(modules)
 
 
+def oversized_extensionless_script(path):
+    """Look for script evidence within the scan budget without hashing a partial file."""
+    if path.resolve(strict=True) != path:
+        raise ValueError('Script changed during the scan')
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+    descriptor = os.open(path, flags)
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or before.st_size <= MAX_SCRIPT:
+            raise ValueError('Script changed during the scan')
+        with os.fdopen(descriptor, 'rb', closefd=False) as stream:
+            raw = stream.read(MAX_SCRIPT)
+        after = os.fstat(descriptor)
+        current = path.lstat()
+        def identity(info):
+            return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
+        if (len(raw) != MAX_SCRIPT or identity(before) != identity(after) or identity(after) != identity(current)
+                or path.resolve(strict=True) != path):
+            raise ValueError('Script changed during the scan')
+    finally:
+        os.close(descriptor)
+    if b'\0' in raw:
+        return False
+    # The prefix boundary may bisect a valid UTF-8 character.
+    body = codecs.getincrementaldecoder('utf-8')().decode(raw, final=False)
+    return body.startswith('#!') or any(line.lstrip().startswith(('#SBATCH ', '#BSUB ')) for line in body.splitlines())
+
+
 def discover(directory):
     root = absolute_path(directory).resolve(strict=True)
     if not root.is_dir():
         raise ValueError('Select a script directory on this SSH resource')
-    candidates, count, truncated = {}, 0, False
-    for current, directories, names in os.walk(root, followlinks=False):
-        directories[:] = sorted(name for name in directories if not name.startswith('.') and
-                                len(Path(current).relative_to(root).parts) < 4 and not (Path(current) / name).is_symlink())
-        count += len(directories) + len(names)
-        if count > MAX_SCAN_ENTRIES:
-            truncated = True
-        for name in sorted(names)[:max(0, MAX_SCAN_ENTRIES - count + len(names))]:
-            path = Path(current) / name
-            if name.startswith('.') or path.is_symlink() or not path.is_file() or path.suffix.lower() not in SUFFIXES:
+    candidates, limits, count = {}, set(), 0
+    pending = [(root, 0)]
+    deadline = time.monotonic() + SCAN_SECONDS
+    while pending:
+        current, depth = pending.pop()
+        children, files = [], []
+        try:
+            with os.scandir(current) as entries:
+                for item in entries:
+                    if count >= MAX_SCAN_ENTRIES or time.monotonic() >= deadline:
+                        limits.add('entry_limit' if count >= MAX_SCAN_ENTRIES else 'scan_time')
+                        break
+                    count += 1
+                    if item.name.startswith('.') or item.is_symlink():
+                        continue
+                    if item.is_dir(follow_symlinks=False):
+                        if depth < MAX_SCAN_DEPTH:
+                            children.append(Path(item.path))
+                        else:
+                            limits.add('directory_depth')
+                    elif item.is_file(follow_symlinks=False):
+                        files.append(Path(item.path))
+        except OSError:
+            if current == root:
+                raise
+            limits.add('unreadable_entry')
+        for path in sorted(files):
+            if time.monotonic() >= deadline:
+                limits.add('scan_time')
+                break
+            suffix = path.suffix.lower()
+            if suffix and suffix not in SUFFIXES:
                 continue
             try:
                 if path.stat().st_size > MAX_SCRIPT:
+                    if suffix in SUFFIXES or oversized_extensionless_script(path):
+                        limits.add('script_size')
                     continue
-                with path.open('rb') as stream:
-                    raw = stream.read(MAX_SCRIPT + 1)
-                if len(raw) > MAX_SCRIPT or b'\0' in raw:
+                raw = read_bounded_unlinked(path,MAX_SCRIPT,scope_error='Script grew beyond the scan limit',
+                                            changed_error='Script changed during the scan')
+                if b'\0' in raw:
                     continue
                 body = raw.decode('utf-8')
-            except (OSError, UnicodeDecodeError):
+            except UnicodeDecodeError:
+                continue
+            except (OSError,ValueError):
+                limits.add('unreadable_entry')
                 continue
             kind = script_class(body)
             tool, scheduler, activation = kind
-            if scheduler == 'direct' and tool == 'unclassified' and not body.startswith('#!'):
+            if not suffix and scheduler == 'direct' and not body.startswith('#!'):
                 continue
             if kind not in candidates:
                 if len(candidates) == 64:
-                    truncated = True
+                    limits.add('group_limit')
                     continue
                 candidates[kind] = {'id': fingerprint(kind)[:24], 'path': str(path), 'tool':tool, 'scheduler':scheduler,
                                     'environment':list(activation), 'sha256':hashlib.sha256(raw).hexdigest(), 'count':0,
@@ -95,9 +154,13 @@ def discover(directory):
             group['count'] += 1
             if len(group['examples']) < 8:
                 group['examples'].append(str(path))
-        if count > MAX_SCAN_ENTRIES:
+        if 'entry_limit' in limits or 'scan_time' in limits:
             break
-    return {'directory':str(root), 'candidates':list(candidates.values()), 'truncated':truncated}
+        pending.extend((child, depth+1) for child in sorted(children, reverse=True))
+    return {'directory':str(root), 'candidates':list(candidates.values()), 'truncated':bool(limits),
+            'scan_scope':{'max_directory_depth':MAX_SCAN_DEPTH,'max_entries':MAX_SCAN_ENTRIES,'max_script_bytes':MAX_SCRIPT,
+                          'max_seconds':SCAN_SECONDS,'extensions':list(SUFFIXES),'extensionless':'shebang_or_scheduler_directive',
+                          'hidden_entries':False,'follow_symlinks':False},'limits_reached':sorted(limits)}
 
 
 def public_addresses(host):

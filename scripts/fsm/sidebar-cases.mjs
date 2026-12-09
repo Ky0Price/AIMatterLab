@@ -25,37 +25,26 @@ export async function sidebarFsmCases({check}){
     await step('chat.options.importing','chat.options.import','目录请求成功',async()=>{await p.evaluate(()=>window.acceptImport());await choose.waitFor();assert(await choose.locator('option').filter({hasText:'模拟会话目录'}).count());});
     await step('chat.options.import','chat.options.open','收起会话导入',async()=>{await start.click();await choose.waitFor({state:'hidden'});});
   });
-  await check('fsm-chat-workspace-and-approval-receipts',async p=>{
+  await check('fsm-chat-conversation-approval-receipts',async p=>{
     await p.evaluate(async()=>{
       const {default:Approvals}=await import('/frontend/features/conversations/ConversationApprovals.tsx');
-      const {default:Workspace}=await import('/frontend/features/conversations/SessionWorkspace.tsx');
       const invoke=window.studio.invoke;
       const grant={id:'test-grant',operation:'读取项目文件',lifetime:'conversation',resource:'本机测试工作区',approvedAt:1700000000000,paths:['/fixture/input']};
       window.studio.invoke=(m,d)=>{
         if(m==='conversation.approvals')return new Promise(resolve=>{window.finishApprovalRead=()=>resolve([grant]);});
         if(m==='conversation.revokeApproval')return new Promise(resolve=>{window.finishRevoke=()=>resolve([{...grant,revokedAt:1700000001000}]);});
-        if(m==='compute.resourceWorkspace.session')return new Promise((resolve,reject)=>{
-          window.finishWorkspace=()=>resolve({status:'verified',profileId:'test-profile',resourceId:'fixture',workspaceId:'test',path:'/fixture/project-a',checkedAt:1700000000000});
-          window.failWorkspace=()=>reject(Error('Synthetic workspace read failed'));
-        });
         return invoke(m,d);
       };
       const h=window.React.createElement;
-      window.renderWithProviders(h('section',{className:'page'},h(Approvals,{provider:'codex',threadId:'review-thread'}),h(Workspace,{owner:'review-thread',profileId:'test-profile',active:true,busy:false,isCurrent:()=>true})));
+      window.renderWithProviders(h('section',{className:'page'},h(Approvals,{provider:'codex',threadId:'review-thread'})));
     });
-    const approvals=p.getByTestId('conversation-approvals'),workspace=p.getByTestId('agent-session-workspace');
+    const approvals=p.getByTestId('conversation-approvals');
     const run=(from,to,button,action)=>captureTransition(p,{from,to,button,action,description:'使用真实会话控件和隔离回执。'});
     await approvals.locator('summary').click();await approvals.getByText('正在读取…',{exact:true}).waitFor();
     const revoke=approvals.getByRole('button',{name:'撤销审批',exact:true});
     await run('chat.approvals.loading','chat.approvals.open','读取审批记录',async()=>{await p.evaluate(()=>window.finishApprovalRead());await revoke.waitFor();});
     await run('chat.approvals.open','chat.approvals.revoking','撤销审批',async()=>{await revoke.click();await p.waitForFunction(()=>typeof window.finishRevoke==='function');assert(await revoke.isDisabled());});
     await run('chat.approvals.revoking','chat.approvals.open','撤销回执成功',async()=>{await p.evaluate(()=>window.finishRevoke());await approvals.getByText(/已撤销/).waitFor();});
-    const summary=workspace.locator('summary'),wait=workspace.getByText('正在核对…',{exact:true}),path=workspace.getByTestId('session-workspace-path');
-    await run('chat.workspace.closed','chat.workspace.loading','本次计算文件在哪？',async()=>{await summary.click();await wait.waitFor();});
-    await run('chat.workspace.loading','chat.workspace.error','目录读取失败',async()=>{await p.evaluate(()=>window.failWorkspace());await workspace.getByText('工作目录核对失败',{exact:true}).waitFor();});
-    await run('chat.workspace.error','chat.workspace.loading','刷新状态',async()=>{await workspace.getByRole('button',{name:'刷新状态',exact:true}).click();await wait.waitFor();});
-    await run('chat.workspace.loading','chat.workspace.open','目录状态回执',async()=>{await p.evaluate(()=>window.finishWorkspace());await path.getByText('/fixture/project-a',{exact:true}).waitFor();});
-    await run('chat.workspace.open','chat.workspace.closed','本次计算文件在哪？',async()=>{await summary.click();await path.waitFor({state:'hidden'});});
   });
   await check('fsm-sidebar-menu-rename-move-delete',async p=>{
     await p.evaluate(()=>{

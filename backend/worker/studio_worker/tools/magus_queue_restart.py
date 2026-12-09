@@ -29,7 +29,7 @@ def resume(service, parent, workspace):
     bound = parent['bound_invocation']; owner = bound['owner']
     if str(Path(__file__).with_name('magus_restart_log.py').resolve()) not in tool['version']['files']:
         raise ValueError('The original search activation has no reviewed restart support')
-    if parent['max_seconds'] > project['policy']['max_seconds']:
+    if (project['policy'].get('max_seconds') is not None and (parent['max_seconds'] is None or parent['max_seconds'] > project['policy']['max_seconds'])):
         raise PermissionError('Original duration exceeds current project authorization')
     # One reviewable recovery per interruption. A second interruption belongs to the child, not this parent.
     key = 'magus-restart:' + parent['id']
@@ -64,6 +64,7 @@ def resume(service, parent, workspace):
     allocation = {k:parent['resources'][k] for k in ('cpus','gpus','memory_mb')}
     if parent.get('queue_target_snapshot'): allocation['queue_target_id'] = parent['queue_target_snapshot']['id']
     spec = {k:parent[k] for k in ('engine','project_id','cluster_id','parameters','max_seconds')}
+    spec['max_seconds'] = parent.get('user_max_seconds', parent['max_seconds'])
     spec.update(resources=allocation, name=original['name'][:110]+' → restart', idempotency_key=key)
     return clusters.prepare_bound(spec, argv=[*tool['argv'],'--restart',parent['id']], version=tool['version'],
                                   inputs=inputs, output_root=bound['root'], owner={**owner,'restart':state})

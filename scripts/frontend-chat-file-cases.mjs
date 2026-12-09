@@ -90,7 +90,6 @@ export async function frontendChatFileCases({check}){
    const conversation={id:'codex:terminal-draft-owner',provider:'codex',threadId:'terminal-draft-owner',name:'Local terminal',projectId:null,taskId:null};
    const file={id:'8ccf769f-f724-4c1e-8f7d-64fbac28c344',name:'notes.txt',kind:'text',mimeType:'text/plain',size:18};
    let session={sessionId:'local-shell',name:'Local fixture',kind:'local',mode:'interactive',owner:'human',ownerEpoch:1,alive:true,status:'running',sequence:0};
-   let opened=false;
    window.studio.invoke=async(method,data)=>{
     if(method==='agent.attachments.import'){fixture.upload=data;return [file];}
     if(method==='agent.attachments.preview'){
@@ -99,8 +98,9 @@ export async function frontendChatFileCases({check}){
     }
     if(method==='compute.sshService.status')return {status:'disconnected',workflowReady:false};
     if(method==='compute.resource.status')return {schemaVersion:1,selectionId:null,kind:null,status:'none'};
-    if(method==='sharedTerminal.open'){opened=true;return session;}
-    if(method==='sharedTerminal.list')return {sessions:opened?[session]:[]};
+    if(method==='sharedTerminal.open')throw Error('Viewing an existing terminal must not open one');
+    if(method==='compute.sshConnection.list')return {connections:[]};
+    if(method==='sharedTerminal.list')return {sessions:[session]};
     if(method==='sharedTerminal.read')return {...session,output:'',cursor:0,dropped:false};
     if(method==='sharedTerminal.resize')return {accepted:true};
     if(method==='sharedTerminal.owner'){
@@ -119,9 +119,9 @@ export async function frontendChatFileCases({check}){
   await composer.fill('Unsent terminal instructions');
   await page.getByTestId('chat-file-picker').setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('Original draft\n')});
   await page.getByTestId('chat-file-chip').waitFor();
-  const open=page.getByRole('button',{name:'本地终端',exact:true});
-  if(!await open.isVisible())await page.getByTestId('toggle-bottom-panel').click();
-  await open.click();
+  const toggle=page.getByTestId('toggle-bottom-panel');
+  if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+  await page.getByRole('tab',{name:/^Local fixture/}).click();
   await page.getByTestId('shared-terminal-handoff').click();
   await page.getByTestId('shared-terminal-handoff').filter({hasText:'我来操作'}).waitFor();
   await page.waitForFunction(()=>localStorage.getItem('studio.conversation')==='codex:terminal-draft-owner');

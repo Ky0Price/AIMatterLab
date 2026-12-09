@@ -6,45 +6,13 @@ AIMatterLab 继承 GPU Sampling Studio 1.0.1 确立的前端、后端主进程�
 
 ## 源码入口
 
-```text
-frontend/
-  app/                    React 入口、工作台装配和导航
-  features/               会话、流程、工具、计算、工作区、运行和专业编辑界面
-  api/                    renderer 的类型化 IPC/worker 客户端
-  ui/                     通用组件、文本、主题和展示辅助
-backend/
-  main/
-    tools/                工具包、Git 版本、流程定义和来源
-    compute/              连接、配置、执行协调、终端和 worker 传输
-    workspace/            桌面索引、草稿、资产、审阅及流程实例协调
-  worker/
-    studio_worker/
-      tools/              引擎适配、测试判据和工具操作
-      compute/            环境登记、运行与调度生命周期
-      workspace/          输入快照、文件布局、产物与流程事实
-      transport/          HTTP/MCP 的认证、路由和序列化
-      infrastructure/     Store、文件、进程及独立资源清单
-    tests/                worker 工程测试
-agent/
-  providers/              模型服务适配
-  sessions/               会话、请求生命周期和后端事实到会话的组合
-  context/                模型上下文装配
-  skills/                 指导选择、受限读取和封存策略
-  tools/                  对后端和共享终端的受限调用
-  builtin-skills/         AIMatterLab 自带公共指导
-contracts/                DTO、schema 与无特权的跨边界验证规则
-desktop/                  main/preload 启动和桥接
-  platform/               原生进程、凭据、对话框和系统适配
-developer/                外部作者的独立接入 skill 与交付说明
-installation/             安装与环境就绪检查
-tests/                    frontend/backend/agent/contracts/integration 工程检查
-```
+从[前端入口](../frontend/app/main.tsx)和[桌面主进程](../desktop/main.mjs)追踪界面请求，从 [worker](../backend/worker/studio_worker/) 追踪实际执行。模型会话与技能路由在 [agent](../agent/)，两端共用的类型和 schema 在 [contracts](../contracts/)。[模块边界测试](../tests/integration/architecture-boundaries.test.mjs)遍历 renderer 的导入，并检查后端工作区和计算模块的直接依赖。
 
 旧 `src`、`shared` 和一次性内部转发入口已由实际消费者替换。Python 保留 `studio_worker` 包名及必要的旧模块/CLI 入口；它们转发同一实现和模块命名空间，避免破坏独立服务、既有进程协议及测试注入。
 
 ## 请求与状态归属
 
-0.1.13 中，`ConversationAgentHub` 按服务商和会话管理活动轮次与可撤回的工具租约。主进程的 `createManagedComputeResources` 持有已认证资源及各会话的子终端。Windows 原生 OpenSSH 使用原连接及远端 relay，WSL/Linux 使用已核验的 OpenSSH master。下文关于控制 socket 的实现对应 WSL/Linux 路径。普通终端与显式交接仍有各自的入口。[会话所有者](../agent/providers/conversation-agent-hub.mjs) · [资源所有者](../backend/main/compute/managed-compute-resources.mjs) · [Windows 原生通道](../desktop/platform/terminal-service/native-ssh.mjs)
+`ConversationAgentHub` 按服务商和会话管理活动轮次与可撤回的工具租约。主进程的 `createManagedComputeResources` 持有已认证资源及各会话的子终端。Windows 原生 OpenSSH 使用原连接及远端 relay，WSL/Linux 使用已核验的 OpenSSH master。下文关于控制 socket 的实现对应 WSL/Linux 路径。普通终端与显式交接仍有各自的入口。[会话所有者](../agent/providers/conversation-agent-hub.mjs) · [资源所有者](../backend/main/compute/managed-compute-resources.mjs) · [Windows 原生通道](../desktop/platform/terminal-service/native-ssh.mjs)
 
 有限次计划由 worker 持久保存，桌面保存带来源和观察时间的索引。桌面定时器通过原服务检查到期轮次，worker 原子记账并调度。人工离线停止可以排队，Agent 停止要在原会话的受限通道内完成。原会话的唤醒另存投递回执。工作台进入托盘后可以继续派发，明确退出时停止派发。[桌面计划索引](../backend/main/compute/managed-schedules.mjs) · [worker 计划](../backend/worker/studio_worker/compute/managed_schedules.py) · [唤醒投递](../agent/sessions/wake-delivery.mjs)
 
@@ -74,7 +42,7 @@ Windows 可执行运行缓存存于独立的用户本地执行缓存，配置与
 
 资源引用的 schema 2 保存 profile/version/connectionId，不把可独立开关的 shell ID 放入连接授权身份。旧 schema 1 记录保留；用户明确选择已核验新连接时，保存版本化迁移历史，不从旧终端缓存提升认证或租约。连接配置的不可变版本快照保存实际曾存储的内容；既有记录只回填当前真实版本，不虚构缺失历史。新登录核对最新版本，已有已认证连接继续绑定原快照。环境配方单独更新时，以 broker 的确切连接修订锁和回执完成同步；保存配方不等同活跃连接已采用新版本，未知提交不重发。
 
-`backend/main/compute/ssh-connection-service.mjs` 按连接保存服务实例、登记及未知尝试，选中的连接只挂接一个本地科学 MCP 代理；切换资源保留后台连接与服务。Terminal MCP 与服务代理按工具检查分别核验 shell 输入权、服务调用权和当前 provider/thread/task/project/environment/inputRoot；收回或切换上下文永久作废旧租约和迟到回复。文件访问明确按现有项目范围核验；认证、服务登记、项目授权和科学执行批准互不替代。
+`backend/main/compute/ssh-connection-service.mjs` 按连接保存服务实例、登记及未知尝试，选中的连接只挂接一个本地科学 MCP 代理；切换资源保留后台连接与服务。Terminal MCP 与服务代理按工具检查分别核验 shell 输入权、服务调用权和当前 provider/thread/task/project/environment/inputRoot；收回或切换上下文永久作废旧租约和迟到回复。文件访问按会话在该资源上的有效范围核验，历史作业沿用原绑定和限额。桌面分别核对认证、服务登记、会话权限和实际执行委托。
 
 `agent/sessions/terminal-handoff.mjs` 与 `service-handoff.mjs` 分别协调 shell 输入权和服务调用权：没有真实 thread 时调用既有会话入口创建空会话，不发送模型消息。主进程校验 provider、连接与能力实例、终端 epoch 或服务尝试、资源及会话修订；前端采用返回的真实会话并保留未发送草稿。终端节点及 PTY 在面板切换时保留。宽屏首页与普通会话不再强制隐藏内容栏。
 
@@ -86,17 +54,19 @@ Windows 可执行运行缓存存于独立的用户本地执行缓存，配置与
 
 DSH 在公开事件与历史读取时，将显示条目标识按会话、轮次、条目类型和原始标识组合；原生 SDK 调用／回复及审批标识独立保留。历史归一化作用于读取副本，避免重用的轮内计数覆盖旧消息，不重写既有历史文件或重放模型请求。
 
-DSH 发布资源使用 `studio-sdk-v2` 依赖投影：保留官方 CLI／profile-boot、插件实现、包声明及许可证原字节，仅对精确审计版本的 CLI 与 SDK app 两个 bundle carrier 选择 AIMatterLab 所启用配置的依赖；其它实现包继续验证完整必需依赖、peer、目标平台 optional 与文件哈希。未启用的独立 Web、Office、语音及实验 profile 不属于 AIMatterLab 的模型服务入口。manifest 记录投影身份，变更投影会重新 staging，升级 carrier 版本须重新审计；开发审计仍可显式请求完整闭包。真实 SDK 启动、MCP 权限、恢复和取消按原链路执行。
+DSH 发布资源使用 `studio-sdk-v2` 依赖投影：保留官方 CLI／profile-boot、插件实现、包声明及许可证原字节，并在投影内启用进程内受控子代理包（`dsh-subagent*`、`dsh-tool-subagent*`）与工具结果裁剪（`dsh-compaction-tool-result-pruner`），继续排除独立的 Web、Office、语音及实验 profile。Codex 与 Kimi 通过主进程托管的统一 MCP 子代理网关复用当前会话模型执行同等委派。所有子代理均严格继承父会话在自动放行基线内的工具子集，高危越界操作统一交回父会话与用户审批。
 
-科学指导统一走 `ScientificSkills`／`ScientificSkillRouter` 与渐进读取策略。旧的、应用已无消费者的 pyGAS eager-attachment 实现已移除；当前服务仍保留明确 provider 同意、读取上限、链接拒绝、撤销再验证和已归档资源禁读。桌面 Catalog 在每个数据库实例复用固定 SQL 语句，绑定参数与事务／损坏记录保全语义保持一致。随包 worker 指纹在首次需要真实服务版本比较时求值并固定，不在未连接桌面首屏扫描源树。
+科学指导统一走 `ScientificSkills`／`ScientificSkillRouter` 与渐进读取策略，允许 Agent 在排查与安装/修复场景按需直接读取相关技能（仍保留链接拒绝、凭据脱敏与已归档资源禁读）。主进程与 worker 实施统一的**两级权限守卫**：工作区外只读、工作区内自由读写执行（含定向编辑与预设覆盖层编辑）、工作区外已绑定工具与主要产出在工作区内的外部命令自动放行（附带外部调度日志、spool 与运行时缓存不阻断）；明确向工作区外写入或逃逸修改标记 `riskLevel: 'high'` 并触发红色「高危操作审批」。主进程同时维护**结构化诊断附件存储**，用于全局「交给 Agent 诊断修复」按钮在后台递交完整错误上下文而不污染用户输入框。桌面 Catalog 在每个数据库实例复用固定 SQL 语句；随包 worker 指纹在首次需要版本比较时求值并固定。
 
-Agent 从后端取得结构化事实，再生成模型上下文。MCP 和模型回复不能修改授权，也不能将计划、安装说明或推断变成真实运行结果。执行依据已有项目授权、准确的输入快照和实际运行条件；AI/人工复核记录是独立证据，用户明确要求审阅后执行时仍按该委托边界处理。
+Agent 从后端取得结构化事实，再生成模型上下文。MCP 和模型回复不能修改授权，也不能将计划、安装说明或推断变成真实运行结果。执行依据当前会话在所选资源上的权限、准确的输入快照和实际运行条件。AI/人工复核记录是独立证据，用户明确要求审阅后执行时仍按该委托边界处理。
 
 外部 Agent CLI 的版本探测、能力检查、隔离初始化、正式启动及登录使用统一环境白名单，保留系统、用户目录、语言、代理及证书配置；服务商配置和当前 MCP token 只通过该服务商的显式字段传入。Codex 保留已有登录目录。任意宿主环境变量、其他服务商密钥和代码加载开关不再隐式继承；此行为不改写已保存凭据或登录文件。
 
 ## 工具、配置与流程
 
-0.2.15 的流程草稿保留具名文件端口，步骤可以另行声明成功前置条件和同次运行所用的组件。界面和 worker 都沿数据边及成功前置条件追溯目标。worker 在冻结时选择原生适配器或该资源已验证的私有工具入口，固定命令、环境、端口及实际输入。已保存的工具组还会核对函数的登记来源。每个输出单独记录观察结果，下游按自己使用的端口核对生产者。消费回执不匹配会阻断相关交接。[图契约](../contracts/workflows/roadmap.schema.json) · [调用绑定](../backend/worker/studio_worker/workspace/roadmap_invocation.py) · [端口采集](../backend/worker/studio_worker/workspace/roadmap_outputs.py)
+流程全面收敛为**独立作业**与**计算流程图（Roadmap）**两类执行载体，废除草稿 `workflow-plan`、v1 `workflow` 残留容器及仅限 `installation.check` 的工程工作流卡片。流程图草稿保留具名文件端口、成功前置条件和同进程组件，不再锁死于少数内置原型工具；普通对话可通过 `managed-compute-resources.mjs` 对齐获取 `workflow-scope-*` 运行的产物收集、读取、续算与草稿修订能力，并按授权读取流程图预览、缺项与节点状态；`runtime_projection.py` 向已授权当前会话开放排查所需的非敏感队列名与真实路径元数据（仍严禁泄露凭据与私钥）。
+
+**预设工作流与适配器覆盖层引擎（Workflow & Adapter Overlay Engine）。** 由 `contracts/workflows/` 定义覆盖层 Schema，主进程工作区覆盖存储负责版本化持久化、升级对账与一键恢复官方默认，并在派发/预览时同步到 worker（覆盖 `adapters.py`、`cluster.py`、`roadmap_tools.py`、`roadmap_invocation.py` 与输出解析规则）。每次冻结快照与回执均保存 `{baseVersion, overlayRevision, patchSha256}` 溯源信息。worker 按依赖和端口核对交接并记录消费证据。[图契约](../contracts/workflows/roadmap.schema.json) · [调用绑定](../backend/worker/studio_worker/workspace/roadmap_invocation.py) · [端口采集](../backend/worker/studio_worker/workspace/roadmap_outputs.py)
 
 在原服务派发普通聊天的独立作业之前，桌面记录本次提交身份。应答丢失后，恢复会话可以显示待核对事项，按原作业来源查询 worker。服务商通过共享的能力描述取得其协议支持的工具，主进程和 worker 在实际操作时复核当前授权。[托管能力描述](../contracts/agent/managed-compute-capabilities.mjs) · [提交尝试](../backend/main/compute/managed-compute-attempts.mjs)
 
@@ -138,12 +108,8 @@ worker 配对保存组合图和生成的构建脚本，并记录实际输入的�
 
 工程测试按实际变更层选择。`pnpm test` 递归发现 Node 工程测试，`node scripts/test-node.mjs --list` 只列清单；worker 测试从 `scripts/test-worker.mjs` 进入。原生验收与科学检查使用独立显式入口，保留 `passed / failed / blocked / not_run` 及原始证据，不将组件夹具或工程 CPU 进程当作科学验证。
 
-## 托管资源与历史终端交接
+## 托管资源与终端交接
 
-桌面托管已认证的 SSH 连接。Agent 在普通对话用用户明确指定或确认的资源取得独立租约，项目作业服务权限按操作单独核对。现有流程和独立作业使用实际来源与回执。[计算资源规范](software-specification.md#计算资源)
+桌面托管已认证的 SSH 连接。Agent 在普通对话用用户明确指定或确认的资源取得独立租约，作业服务按发起会话、原资源和实际动作核对其执行范围。现有流程和独立作业使用实际来源与回执。[计算资源规范](software-specification.md#计算资源)
 
-dev.18 的人工共享流程采用“登录 → 交给 Agent”。`agent/sessions/ssh-terminal-handoff.mjs` 组合可见终端交接和主进程服务控制，交接原 shell 或建立空对话后复用已登记的独立服务。收回操作撤销该次组合授权。服务准备失败时保留已交接的 shell。未知请求沿原身份核对。
-
-dev.19 把作业服务准备前移到交互登录完成后的原连接激活：主进程自动核验缓存、首次部署并登记或后续复用，不等待 Agent 交接。交接先等待同一连接已有准备请求结束，再建立真实对话并授予使用权，防止对话建立打断准备或重复启动。人类界面的尺寸调整是视图操作，不要求人工持有 shell 输入权；仍核对原 epoch，Agent 调用仍须匹配其 scope，协议占用锁保留。迟到的读／尺寸错误不覆盖新的交接状态。
-
-dev.21 的人工共享路径移除 dev.19 的登录激活自动准备钩子。它在原终端交接且对话确定后准备旧服务通道。授权后将临时路由切换到服务通道，工具绑定完成后释放保护。进度区分别显示连接状态、未知结果和工具就绪状态。
+用户在私有终端完成登录后，可把命名 SSH 连接交给桌面。普通会话选择该资源，按委托使用命令通道或作业服务。用户明确共享可见终端时，主进程把该终端交给指定会话。收回授权即停止后续派发；已经提交的作业继续由原服务或调度器管理。连接中断后沿原会话、连接、服务及作业身份恢复。

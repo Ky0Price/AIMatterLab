@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {isFieldKey,taskFieldDisplay} from '../contracts/workflows/task-fields.mjs';
 
 const defaultRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const sourceName='contracts/tools/engine-contracts.json';
@@ -13,6 +14,8 @@ function validMtpLevels(v){
  const ordered=a=>Array.isArray(a)&&a.length>=1&&a.length<=2&&a.every(l=>['Robust','Accurate'].includes(l))&&new Set(a).size===a.length;
  return keys.every(k=>/^[a-z][a-z-]*$/.test(k))&&new Set(keys).size===keys.length&&Object.values({...v.predictions,...v.evaluations}).every(ordered)&&Object.values(v.selection).every(s=>s==='Robust')&&Object.values(v.updates).every(s=>s==='updatedataset')&&Array.isArray(v.fit)&&v.fit.every(k=>keys.includes(k)&&!Object.hasOwn(v.evaluations,k))&&Object.entries(v.training_only).every(([k,a])=>v.fit.includes(k)&&JSON.stringify(a)==='["Robust","Accurate"]');
 }
+const displayName='contracts/tools/engine-parameter-display.json';
+const targetDisplay='backend/worker/studio_worker/engine_parameter_display.py';
 const resources=[
  {source:sourceName,resource:targetName,validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&Object.keys(value.engines).length},
  {source:'contracts/tools/magus-mtp-levels.json',resource:'backend/worker/studio_worker/tools/magus_mtp_actions.py',
@@ -25,6 +28,10 @@ const resources=[
   validate:v=>v.schema==='aimatterlab-magus-external-programs-v1'&&Array.isArray(v.programs)&&new Set(v.programs).size===v.programs.length&&v.programs.every(k=>/^[a-z][a-z0-9_]*$/.test(k))&&v.serial_calculate.every(k=>/^[a-z][a-z0-9-]*$/.test(k)&&v.programs.includes(v.calculator_programs[k]??k)&&Object.hasOwn(v.calculator_files,k))&&Object.keys(v.calculator_programs).every(k=>v.serial_calculate.includes(k))&&Object.entries(v.calculator_files).every(([k,ports])=>v.serial_calculate.includes(k)&&Object.entries(ports).every(([p,n])=>/^[a-z][a-z0-9-]*$/.test(p)&&/^inputFold\/[A-Za-z0-9_-]+\/[A-Za-z0-9][A-Za-z0-9_.+-]*$/.test(n))),
   render:b=>{const v=JSON.parse(b);return Buffer.from('# Generated from contracts/tools/magus-external-programs.json.\nPROGRAMS = '+JSON.stringify(v.programs)+'\nBACKENDS = '+JSON.stringify(v.serial_calculate)+'\nCALCULATOR_FILES = '+JSON.stringify(v.calculator_files)+'\nCALCULATOR_PROGRAMS = '+JSON.stringify(v.calculator_programs)+'\n');}},
  {source:sourceName,resource:'developer/skills/studio-tool-integration/references/engine-contracts.json',validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&Object.keys(value.engines).length},
+ {source:displayName,resource:targetDisplay,
+  validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&
+   Object.values(value.engines).every(fields=>fields&&!Array.isArray(fields)&&typeof fields==='object'&&Object.entries(fields).every(([key,display])=>isFieldKey(key)&&taskFieldDisplay(display))),
+  render:source=>Buffer.from("# Generated from contracts/tools/engine-parameter-display.json by sync-tool-contracts.mjs.\nimport json\n\nPARAMETER_DISPLAY = json.loads(r'''"+source.toString('utf8').replaceAll('\r\n','\n').trimEnd()+"''')\n")},
  {source:'contracts/tools/tool-package.schema.json',resource:'backend/worker/studio_worker/tool_package.schema.json',validate:value=>value?.$id==='studio.tool-package/1'&&value.type==='object'&&value.additionalProperties===false},
  {source:'contracts/tools/tool-package.schema.json',resource:'developer/skills/studio-tool-integration/references/tool-package.schema.json',validate:value=>value?.$id==='studio.tool-package/1'&&value.type==='object'},
  {source:'installation/examples/worker-smoke.py',resource:'developer/skills/studio-tool-integration/assets/worker-smoke.py',text:true,validate:value=>value.trim().length>0},

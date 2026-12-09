@@ -13,7 +13,7 @@
 | B1 | 已区分两种本地用途，用户如何选、旧项目如何解释、硬限额无法实施时怎么办仍需明确。 | 轻量测试由 Agent 在用户授权内选择方法，旧项目默认沿用原授权。正式本地算力由用户明确选择，按项目和本次请求实施 CPU、内存上限并核对所需 GPU、并发及时限。CPU 作业允许空 GPU 清单。 | [本地测试与正式算力](../software-specification.md#本地测试与正式算力) · [执行端资源约束](../../backend/worker/studio_worker/compute/local_resources.py) |
 | B2 | 主规格已区分来源，任务与 SSH 契约仍可能把完整科学验证读成所有提交的硬门槛。 | 独立脚本可直接委托，图节点按冻结流程记录归属。建议和科学结果随回执保留；缺失必需条件时暂停受影响的调用，修复后复核。确认未提交的本地图节点可显式重查原草稿，未知提交查原尝试。 | [弱校验](../software-specification.md#弱校验与-agent-自主性) · [作业状态](../contracts.md#run) · [集群启动检查](../ssh-cluster-management.md#资源与科学边界) |
 | B3 | 已列图中标签，仍需说明节点可派发、整图可以确认以及一次科学运行成功各要什么证据。 | 按节点及目标区分可派发、配置不足、适配未支持。可派发中另标是否有目标最小测试凭据。简单独立后处理可经同意在原托管 SSH 登记、测试、激活并绑定；同进程偏置须有适配和联合验证。 | [节点条件与临时工具](../software-specification.md#流程节点的执行条件) · [证据标记](../../frontend/features/workflows/roadmap-tool-evidence.ts) |
-| B4 | “改变格式时等待”与“升级后均能重开旧作业”没有给兼容更新和不兼容更新划清边界。 | 兼容升级后，新 worker 必须接管旧作业，无须清空队列。只有不兼容升级才免除接管义务，须先警示用户，在原服务确认在途作业、流程和计划结束，查清未知提交，并防止切换期间插入新提交。原记录和产物仍受保护。 | [worker 更新与旧作业](../software-specification.md#worker-更新与旧作业) · [更新检查](../../backend/worker/studio_worker/infrastructure/job_compatibility.py) · [集群使用说明](../ssh-cluster-management.md#托管-ssh-的日常用法) |
+| B4 | “改变格式时等待”与“升级后均能重开旧作业”没有给兼容更新和不兼容更新划清边界。 | 兼容升级后，新 worker 必须接管旧作业，无须清空队列。只有不兼容升级才免除接管义务，须先警示用户，在原服务确认在途作业、流程和计划结束，查清未知提交，并防止切换期间插入新提交。原记录和产物仍受保护。 | [服务更新与作业追踪](../software-specification.md#服务更新与作业追踪) · [更新检查](../../backend/worker/studio_worker/infrastructure/job_compatibility.py) · [集群使用说明](../ssh-cluster-management.md#托管-ssh-的日常用法) |
 
 B2 明确区分启动条件和交付条件。所选偏置产物须在目标环境加载，有限差分另按实际检查记录数值证据。用户把科学判据列为交付目标时，须有对应证据才能记为达成。B4 同步收紧了集群交接说明中关于“原运行仍可查回”的条件。[偏置契约](../contracts.md#bias) · [集群交接说明](cluster-resource-workflows.md#首次交接时选定总工作区)
 

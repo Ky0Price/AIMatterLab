@@ -23,6 +23,8 @@ const reviewSource=fs.readFileSync(new URL('../../frontend/features/workflows/us
 const reviewCompiled=ts.transpileModule(reviewSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const contextCompiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/workflows/useDeploymentContext.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const compiled=compileFixtureComponent(source);
+const sourceNotice={exports:{}};
+new Function('exports',compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/compute/desktop-task-source.ts',import.meta.url),'utf8')))(sourceNotice.exports);
 export function deploymentFixture(id='workflow-A'){
  const config={target:'local',projectId:'project',targetId:'env-A',inputSource:'local',directoryName:'run-'+id,maxSeconds:60,gpu:0,resources:{cpus:1,gpus:1,memory_mb:4096,queue:'',account:''}},run={id:'run-'+id,engine:'pydyn.md',status:'draft',snapshots:[{name:'run.py',sha256:'s'.repeat(64),size:42}]};
  const task={id,name:'Readable '+id,updatedAt:1,workflowVersion:2,parameterRevision:3,parameters:{engine:'pydyn.md'},review:{status:'ready',parameterRevision:3},artifacts:[{id:run.id,kind:'run'}],deployment:{revision:2,config,prepared:{artifactId:run.id,parameterRevision:3,deploymentRevision:2}}};task.deployment.prepared.inputIdentity=deployment.snapshotIdentity(task,run);return {task,run};
@@ -48,6 +50,7 @@ export function deploymentHarness({initial=deploymentFixture(),override,properti
  const operationDiagnostics=loadOperationDiagnostics(invoke);
  const require=name=>{
   if(name==='../../api/operation-diagnostics')return operationDiagnostics;
+  if(name==='../compute/desktop-task-source')return sourceNotice.exports;
   if(name==='../../ui/Notice')return {default:fixtureNotice};
   const control=fixtureControlModule(name);if(control)return control;
   if(name==='react')return {useState,useRef,useEffect,useMemo};

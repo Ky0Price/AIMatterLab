@@ -128,6 +128,33 @@ for(const engine of ['pygas.build','gpumd.sampling'])test(engine+' stage drafts 
  h.id(inspect).props.onClick();await h.flush();edit();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,true);const saved=calls.filter(call=>call.method.endsWith('.save')).length;h.id(discard).props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);assert.equal(calls.filter(call=>call.method.endsWith('.save')).length,saved);assert(store.readSessionDraft(key('unrelated','pygas.build')));h.unmount();p.unmount();
 });
 
+test('source-unavailable drafts retain stage input without borrowing the selected SSH service',async()=>{
+ const task=workflowTask(),calls=[],env=workflowExperienceEnvironment(async(method,value)=>{calls.push({method,value});throw Error('Unexpected IPC '+method);});
+ const {workerBinding,...authoring}=task.authoring;
+ const missingSource={...task,projectId:undefined,authoring};
+ const key=stageStore(env).stageDraftKey(task.id,'pygas.build'),store=sessionStore(env);
+ const retained={inspection:buildStage(),dirty:true,values:{cutoff:7}};
+ store.writeSessionDraft(key,retained);
+ const p=mountPage(env,missingSource,{projectSource:'other-fixture-ssh',onReconnect:()=>assert.fail('Must not switch sources')});
+ await p.flush();
+ const stage=()=>p.find(node=>node.type==='./TaskStageEditor').props;
+ const workspace=()=>p.find(node=>node.type==='./WorkspacePanel').props;
+ assert.match(p.text(p.id('workflow-offline')),/缺少已核对的原作业服务/);
+ assert.equal(stage().workerReady,false);
+ assert.equal(workspace().projectSource,undefined);
+ p.id('stage-draft-gate');
+ assert.deepEqual(store.readSessionDraft(key).value,retained);
+ assert.deepEqual(calls,[]);
+ // A saved v2 project can still enter PR19's explicit recovery check without an old binding.
+ p.props({task:{...missingSource,projectId:task.projectId},worker:false});
+ await p.flush();
+ assert.equal(workspace().projectSource,'other-fixture-ssh');
+ assert.equal(stage().workerReady,false);
+ assert.deepEqual(store.readSessionDraft(key).value,retained);
+ assert.deepEqual(calls,[]);
+ p.unmount();
+});
+
 test('discarding an uncertain stage save retains the task gate until a successful reread',async()=>{
  const env=workflowExperienceEnvironment(),p=mountPage(env),h=env.mount(build,{taskId:'task-A',revision:1,workerReady:true,api:{inspect:async()=>buildStage(),save:async()=>{throw Error('Reply lost');}},onSaved(){}});await readyPage(p);await h.flush();h.id('stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',7);await h.flush();h.id('stage-save').props.onClick();await h.flush();h.id('stage-discard').props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,true);assert.match(h.text(h.id('stage-draft-retained')),/保存结果尚待核对/);h.id('stage-inspect').props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);h.unmount();p.unmount();
 });

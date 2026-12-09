@@ -1,11 +1,10 @@
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import {deferred,memoryStorage} from "../helpers/agent-hooks.mjs";
-import {appWorkerHarness,completeComputeGuide} from "../helpers/app-worker-hooks.mjs";
+import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
 const test=(name,fn)=>nodeTest(name,{timeout:5000},fn);
 const footer=h=>h.text(h.find(node=>node.props?.className==='statusbar'));
-const queue=h=>h.text(h.find(node=>node.props?.className==='queue-empty'));
-const queueTab=h=>h.text(h.find(node=>node.props?.className==='bottom-tabs'));
+const jobs=h=>h.find(node=>node.type==='./JobsPage').props;
 const dependent=h=>h.calls.filter(call=>['worker.request','workspace.list','task.deployment.context','task.linkRun'].includes(call.method));
 const held=(h,method,data)=>{const calls=h.calls.filter(call=>call.method===method);assert.equal(calls.length,1,'deferred '+method+' must be actually invoked');if(data!==undefined)assert.deepEqual(calls[0].data,data);};
 const writes=h=>h.calls.filter(call=>['worker.connect','task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method.startsWith('agent.')||call.method==='worker.request'&&call.data.method!=='GET');
@@ -49,30 +48,27 @@ test('a first SSH workflow binding rechecks the current verified worker and unlo
  }finally{h.unmount();}
 });
 
-test('App reload observes the existing worker and derives idle queue only from successful current run reads',async()=>{
- const h=appWorkerHarness();assert(footer(h).includes('WSL 未连接'));assert(queue(h).includes('状态未知'));assert(queueTab(h).includes('运行队列?'));await h.flush();assert(footer(h).includes('WSL 已连接'));assert(queue(h).includes('队列空闲'));assert(queueTab(h).includes('运行队列0'));assert.deepEqual(h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data),[{scope:'global'}]);assert(!h.calls.some(call=>call.method==='worker.status'));assert(h.calls.some(call=>call.method==='worker.request'&&call.data.target==='/api/runs'));assert.deepEqual(writes(h),[]);h.unmount();
+test('App reload observes the existing worker and loads run records without opening the terminal',async()=>{
+ const h=appWorkerHarness();assert(footer(h).includes('作业服务未连接'));assert.equal(h.find(node=>node.props?.['data-testid']==='toggle-bottom-panel').props['aria-expanded'],false);await h.flush();assert(footer(h).includes('作业服务已连接'));assert.equal(jobs(h).observations.local.loaded,true);assert.deepEqual(h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data),[{scope:'global'}]);assert(!h.calls.some(call=>call.method==='worker.status'));assert(h.calls.some(call=>call.method==='worker.request'&&call.data.target==='/api/runs'));assert.deepEqual(writes(h),[]);h.unmount();
 });
-test('App health verification alone cannot display idle or queue zero when run reads fail',async()=>{
- const h=appWorkerHarness({override:(method,data,standard)=>{if(method==='worker.request'&&data.target==='/api/runs')throw Error('run status unavailable');return standard(method,data);}});await h.flush();assert(queue(h).includes('状态未知'));assert(!queue(h).includes('队列空闲'));assert(queueTab(h).includes('运行队列?'));assert(footer(h).includes('状态未知'));assert.deepEqual(writes(h),[]);h.unmount();
+test('App health verification alone does not confirm run records when reads fail',async()=>{
+ const h=appWorkerHarness({override:(method,data,standard)=>{if(method==='worker.request'&&data.target==='/api/runs')throw Error('run status unavailable');return standard(method,data);}});await h.flush();assert.equal(jobs(h).observations.local.loaded,false);assert.deepEqual(writes(h),[]);h.unmount();
 });
 for(const status of ['disconnected','unknown','rejected'])test('App '+status+' existing worker observation remains disconnected without starting anything',async()=>{
- const h=appWorkerHarness({override:(method,data,standard)=>{if(method==='worker.restore'&&data.scope==='global'){if(status==='rejected')throw Error('unavailable');return {status,scope:'global',checkedAt:1};}return standard(method,data);}});await h.flush();held(h,'worker.restore',{scope:'global'});assert(footer(h).includes('WSL 未连接'));assert(queue(h).includes('状态未知'));assert.deepEqual(writes(h),[]);assert(!h.calls.some(call=>call.method==='worker.request'));h.unmount();
+ const h=appWorkerHarness({override:(method,data,standard)=>{if(method==='worker.restore'&&data.scope==='global'){if(status==='rejected')throw Error('unavailable');return {status,scope:'global',checkedAt:1};}return standard(method,data);}});await h.flush();held(h,'worker.restore',{scope:'global'});assert(footer(h).includes('作业服务未连接'));assert.deepEqual(writes(h),[]);assert(!h.calls.some(call=>call.method==='worker.request'));h.unmount();
 });
 test('App late failed observation cannot overwrite a newer successful connection event',async()=>{
- const pending=deferred();const h=appWorkerHarness({override:(method,data,standard)=>method==='worker.restore'&&data.scope==='global'?pending.promise:standard(method,data)});await h.flush();held(h,'worker.restore',{scope:'global'});assert.deepEqual(dependent(h),[]);h.emit({method:'studio/workerConnected',params:{}});await h.flush();assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(footer(h).includes('WSL 已连接'));pending.resolve({status:'unknown',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert(queue(h).includes('队列空闲'));assert.deepEqual(writes(h),[]);h.unmount();
+ const pending=deferred();const h=appWorkerHarness({override:(method,data,standard)=>method==='worker.restore'&&data.scope==='global'?pending.promise:standard(method,data)});await h.flush();held(h,'worker.restore',{scope:'global'});assert.deepEqual(dependent(h),[]);h.emit({method:'studio/workerConnected',params:{}});await h.flush();assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(footer(h).includes('作业服务已连接'));pending.resolve({status:'unknown',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('作业服务已连接'));assert.deepEqual(writes(h),[]);h.unmount();
 });
-test('App completed guide health failure invalidates late hydration and a later explicit recovery works',async()=>{
- const pending=deferred();let fail=true;const h=appWorkerHarness({override:(method,data,standard)=>{if(method==='worker.restore'&&data.scope==='global')return pending.promise;if(method==='worker.status')return {status:fail?'disconnected':'connected',checkedAt:1};return standard(method,data);}});
- await h.flush();held(h,'worker.restore',{scope:'global'});assert.deepEqual(dependent(h),[]);h.connect();await h.flush();assert(!h.calls.some(call=>call.method==='worker.status'));await completeComputeGuide(h,true);assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert.deepEqual(dependent(h),[]);
- pending.resolve({status:'connected',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 未连接'));assert(queue(h).includes('状态未知'));assert.deepEqual(dependent(h),[]);
- fail=false;h.connect();await h.flush();await completeComputeGuide(h,true);assert.equal(h.calls.filter(call=>call.method==='worker.status').length,2);assert(footer(h).includes('WSL 已连接'));assert(queue(h).includes('队列空闲'));assert.equal(h.calls.filter(call=>call.method==='worker.connect').length,0);assert(!h.calls.some(call=>['task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method==='agent.rpc'));h.unmount();
+test('closing the SSH chooser leaves pending read-only restoration valid and does not open a connection',async()=>{
+ const pending=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='worker.restore'&&data.scope==='global'?pending.promise:standard(method,data)});
+ try{
+  await h.flush();h.connect();await h.flush();h.find(node=>node.type==='./ComputeConnectionChooser').props.onClose();await h.flush();
+  assert(!h.calls.some(call=>call.method==='worker.status'||call.method==='worker.connect'||call.method==='compute.sshConnection.open'));
+  pending.resolve({status:'connected',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('作业服务已连接'));assert.deepEqual(writes(h),[]);
+ }finally{h.unmount();}
 });
 
-test('App cancelled guide leaves pending read-only restoration valid and performs no implicit connection',async()=>{const pending=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='worker.restore'&&data.scope==='global'?pending.promise:standard(method,data)});await h.flush();h.connect();await h.flush();await completeComputeGuide(h,false);assert(!h.calls.some(call=>call.method==='worker.status'||call.method==='worker.connect'));pending.resolve({status:'connected',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert(queue(h).includes('队列空闲'));assert.deepEqual(writes(h),[]);h.unmount();});
-
-test('App target settings edit invalidates a late successful worker observation',async()=>{
- const pending=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='worker.restore'&&data.scope==='global'?pending.promise:standard(method,data)});await h.flush();held(h,'worker.restore',{scope:'global'});assert.deepEqual(dependent(h),[]);const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'New chosen Ubuntu'});await h.flush();pending.resolve({status:'connected',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 未连接'));assert.equal(h.openSettings().settings.distribution,'New chosen Ubuntu');assert.deepEqual(dependent(h),[]);assert.deepEqual(writes(h),[]);h.unmount();
-});
 test('App old initial settings response cannot overwrite settings edited before it arrived',async()=>{
  const pending=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='state'?pending.promise:standard(method,data)});await h.flush();held(h,'state');assert.deepEqual(dependent(h),[]);assert(!h.calls.some(call=>call.method==='worker.restore'));const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'User chosen Ubuntu'});await h.flush();pending.resolve({settings:{...h.settings,distribution:'Old saved Ubuntu'}});await h.flush();assert.equal(h.openSettings().settings.distribution,'User chosen Ubuntu');assert(!h.calls.some(call=>call.method==='worker.status'||call.method==='worker.restore'));assert.deepEqual(dependent(h),[]);assert.deepEqual(writes(h),[]);h.unmount();
 });
@@ -80,10 +76,10 @@ test('App old observation is ignored after unmount',async()=>{const pending=defe
 test('App late saved settings still restore after a newer worker connection event without downgrading that connection',async()=>{
  const state=deferred(),global=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='state'?state.promise:method==='worker.restore'&&data.scope==='global'?global.promise:standard(method,data)});
  await h.flush();held(h,'state');assert.deepEqual(dependent(h),[]);h.emit({method:'studio/workerConnected',params:{}});await h.flush();assert(!h.calls.some(call=>call.method==='worker.restore'||call.method==='worker.request'));
- state.resolve({settings:{...h.settings,distribution:'Preserved saved distribution',theme:'light',language:'en'}});await h.flush();assert.deepEqual(h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data),[{scope:'global'}]);assert(!h.calls.some(call=>call.method==='worker.request'));assert(footer(h).includes('WSL 未连接'));
+ state.resolve({settings:{...h.settings,distribution:'Preserved saved distribution',theme:'light',language:'en'}});await h.flush();assert.deepEqual(h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data),[{scope:'global'}]);assert(!h.calls.some(call=>call.method==='worker.request'));assert(footer(h).includes('作业服务未连接'));
  // A newer verified event epoch wins over the still-pending global startup observation.
- h.emit({method:'studio/workerConnected',params:{}});await h.flush();assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(footer(h).includes('WSL 已连接'));assert(queue(h).includes('队列空闲'));const currentReads=h.calls.filter(call=>call.method==='worker.request').length;
- global.resolve({status:'unknown',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert(queue(h).includes('队列空闲'));assert.equal(h.calls.filter(call=>call.method==='worker.request').length,currentReads);
+ h.emit({method:'studio/workerConnected',params:{}});await h.flush();assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(footer(h).includes('作业服务已连接'));const currentReads=h.calls.filter(call=>call.method==='worker.request').length;
+ global.resolve({status:'unknown',scope:'global',checkedAt:1});await h.flush();assert(footer(h).includes('作业服务已连接'));assert.equal(h.calls.filter(call=>call.method==='worker.request').length,currentReads);
  const restored=h.openSettings().settings;assert.equal(restored.distribution,'Preserved saved distribution');assert.equal(restored.theme,'light');assert.equal(restored.language,'en');assert.deepEqual(writes(h),[]);h.unmount();
 });
 
@@ -91,5 +87,5 @@ test('App observed connection preserves the restored conversation, 310 K workflo
  const restore=deferred(),storage=memoryStorage(),selected={id:'codex:kept',provider:'codex',threadId:'kept',name:'Existing chat',projectId:'chosen-project',taskId:'kept-flow'},task={id:'kept-flow',provider:'codex',threadId:'kept',projectId:'chosen-project',name:'310 K task',parameters:{temperature:310},artifacts:[],steps:[]};storage.setItem('studio.conversation',selected.id);
  const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [selected];if(method==='conversation.select')return selected;if(method==='task.list')return [task];if(method==='worker.restore'&&data.taskId==='kept-flow')return restore.promise;if(method==='worker.request'&&data.target==='/api/projects')return [{id:'first-other-project',name:'Other',policy:{gpus:[]}},{id:'chosen-project',name:'Chosen',policy:{gpus:[]}}];return standard(method,data);}});
  await h.flush();held(h,'worker.restore',{taskId:'kept-flow'});assert.deepEqual(dependent(h),[]);const before=h.find(node=>node.type==='./Agent').props;assert.equal(before.projectId,'chosen-project');assert.equal(before.sessionSelection,undefined);assert.equal(h.find(node=>node.type==='./AgentTaskPage').props.worker,false);
- restore.resolve({status:'connected',taskId:'kept-flow',checkedAt:1});await h.flush();const after=h.find(node=>node.type==='./Agent').props;assert.equal(after.projectId,'chosen-project');assert.equal(after.sessionSelection.conversation.id,selected.id);assert.equal(after.sessionSelection.conversation.taskId,'kept-flow');assert.equal(task.parameters.temperature,310);assert(footer(h).includes('WSL 已连接'));assert(dependent(h).some(call=>call.data?.target==='/api/runs'));assert(!h.calls.some(call=>call.method==='worker.status'));assert.deepEqual(writes(h),[]);h.unmount();
+ restore.resolve({status:'connected',taskId:'kept-flow',checkedAt:1});await h.flush();const after=h.find(node=>node.type==='./Agent').props;assert.equal(after.projectId,'chosen-project');assert.equal(after.sessionSelection.conversation.id,selected.id);assert.equal(after.sessionSelection.conversation.taskId,'kept-flow');assert.equal(task.parameters.temperature,310);assert(footer(h).includes('作业服务已连接'));assert(dependent(h).some(call=>call.data?.target==='/api/runs'));assert(!h.calls.some(call=>call.method==='worker.status'));assert.deepEqual(writes(h),[]);h.unmount();
 });

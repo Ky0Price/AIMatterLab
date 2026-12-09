@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import {useState} from 'react';
 import {t} from '../../ui/i18n';
 import type {MagusSeedUse} from '../../../contracts/dto/runs';
@@ -11,10 +12,10 @@ export function seedPorts(names:string[]):Record<string,{filename:string}>{
 export function seedNamesFromPorts(keys:string[]){return keys.flatMap(k=>{const m=/^seed-(traj|xdatcar)-([1-9][0-9]?|100)$/.exec(k);return m?[path(Number(m[2]),m[1] as Format)]:[];});}
 export function SeedEditor({names,change,manifest=false}:{names:string[];change:(s:string[])=>void;manifest?:boolean}){
  const [n,setN]=useState('1'),[f,setF]=useState<Format>('traj');const generation=Number(n),name=path(generation,f);
- return <details><summary>{t('按代加入种子结构')}</summary><p>{t('种子附加到该代的随机或遗传结构中。同一代先读 XDATCAR，再读 ASE 轨迹。')}</p>
+ return <Disclosure summary={<> {t('按代加入种子结构')}</>}><p>{t('种子附加到该代的随机或遗传结构中。同一代先读 XDATCAR，再读 ASE 轨迹。')}</p>
  {manifest?<small>{t('在项目清单中添加种子的原生文件名。')} <code>Seeds/POSCARS_1</code> · <code>Seeds/seeds_2.traj</code></small>:<><label>{t('引入代数')}<input type="number" min={1} max={100} step={1} value={n} onChange={e=>setN(e.target.value)}/></label><label>{t('种子文件格式')}<select value={f} onChange={e=>setF(e.target.value as Format)}><option value="traj">ASE trajectory</option><option value="xdatcar">VASP XDATCAR</option></select></label><button type="button" disabled={!Number.isInteger(generation)||generation<1||generation>100||names.includes(name)} onClick={()=>change([...names,name])}>{t('添加种子文件')}</button>
  {names.map(k=><p key={k}><code>{k}</code> <button type="button" onClick={()=>change(names.filter(x=>x!==k))}>{t('移除')}</button></p>)}</>}
- </details>;
+ </Disclosure>;
 }
 export function SeedResults({rows,check}:{rows:MagusSeedUse[];check?:boolean}){
  if(!rows.length)return null;

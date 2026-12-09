@@ -49,6 +49,9 @@ TOOL_ROUTES = {
  "read_log": ("POST", "/api/run/log", {"run_id": "string"}),
  "collect_artifacts": ("POST", "/api/run/collect", {"run_id": "string"}),
  "resume_run": ("POST", "/api/run/resume", {"run_id": "string", "parameters": "object"}),
+ "revise_run": ("POST", "/api/run/revise", {"run_id": "string", "spec": "object", "edits": "object"}),
+ "preview_roadmap": ("POST", "/api/workflow/roadmap/preview", {"task_id": "string", "name": "string", "original_request": "string", "revision": "object", "roadmap": "object", "parameters": "object", "target": "object"}),
+ "roadmap_status": ("POST", "/api/workflow/roadmap/status", {"task_id": "string", "execution_id": "string"}),
  "inspect_asset": ("POST", "/api/inspect", {"project_id": "string", "environment_id": "string", "path": "string", "kind": "string"}),
  "read_project_input": ("POST", "/api/workspace/read", {"project_id":"string","name":"string"}),
  "write_project_input": ("POST", "/api/workspace/write", {"project_id": "string", "name": "string", "content": "string"}),
@@ -63,7 +66,7 @@ DESCRIPTIONS = {
  "discover_local_environments":"Read-only bounded discovery of existing Python/GPU software in standard local locations and explicitly bound source roots. Returns candidate identities for the desktop setup page; cannot register environments, install packages or change project authorization.",
  "read_runtime_guide":"Read the selected registered environment and engine runtime receipt recorded by an actual probe. Returns observed versions and source/capability identity metadata, or explicit stale/blocked/not_run. Three source/module path families are withheld as role+SHA identities; exact paths remain worker-owned. This metadata view is not the raw receipt. Does not install, import, execute, switch versions or modify job state. Ordinary calculations reuse this instead of rereading installation instructions.",
  "inspect_pygas_catalog":"Read actual registered pyGAS GUI CV/bias/switch/neighbor constructor names, exact required/default parameters and source-bound editor/shape semantics. Without classes returns a compact class index; request up to four exact names for their typed parameter lists. Use these real library definitions before composing a graph; this is source inspection, never artifact/runtime/numerical proof.",
- "describe_engine":"Read the real AIMatterLab adapter parameter contract: required input basenames, canonical flat API keys, explicit nested aliases and valid modes. Use before publishing scientific workflows; technical wrapper fields are Agent responsibilities, not user questions. This is discovery only, never engine/artifact validation. parameters.validation is reserved for declared numerical FD controls; put runtime/scope/review diagnostics in step descriptions or a separate saved review manifest, not editable controls.",
+ "describe_engine":"Read the real AIMatterLab adapter parameter contract: required input basenames, canonical flat API keys, explicit nested aliases, valid modes and optional parameter_display recommendations for existing form fields. Use before publishing scientific workflows; technical wrapper fields are Agent responsibilities, not user questions. This is discovery only, never engine/artifact validation. parameters.validation is reserved for declared numerical FD controls; put runtime/scope/review diagnostics in step descriptions or a separate saved review manifest, not editable controls.",
  "read_project_input":"Read bounded text or binary metadata/SHA256 from project-owned inputs or existing authorized project roots. name accepts an owned relative path (including cv-*/build_bias.py) or authorized absolute Linux input path. Use for Python/JSON/config/model inputs; binary models are never deserialized. No interpreter needed. Use the returned sha256 as expected_sha256 when updating an existing input.",
  "write_project_input":"Save actual text in the project inputs root using safe relative names including nested cv-*/build_bias.py. Existing changed input requires expected_sha256 from read_project_input; on conflict re-read. Returns actual saved path/hash; never builds or executes.",
  "inspect_asset":"Inspect an ASE structure/dataset or existing NEP regression output directory (kind=structure, dataset or regression). For script/config/JSON text or binary model metadata use read_project_input; model runtime validation is a separate reviewed stage.",
@@ -73,7 +76,7 @@ DESCRIPTIONS = {
  "inspect_source_project":"Read the registered public catalog and source-hashed graph/AIMatterLab I/O contract. For hotpp/pydyn omit symbols and read public_api_contract; request up to four advertised exact source-qualified IDs with api_symbols for bounded method source or explicitly advertised HotPP train.py DefaultPara tree/helpers, not arbitrary files or complete configuration semantics. Qualified output symbol_id values are identities, not symbols selectors. Optional symbols selects up to four exact pyGAS class names and returns bounded AST method bodies, e.g. PairwiseDistanceMean forward/MIC/output rank. No arbitrary file path, import or execution. read_project_input reads project assets, not source repositories. Inspect actual CV output shape and supported reduce semantics before collecting scalar CVs; prose alone is not executable.",
  "create_structure":"Create and register an ASE structure asset from a bounded declarative recipe. kind bulk (name, optional crystalstructure/a/cubic); molecule (name, optional vacuum); surface (bulk kwargs, indices, layers, vacuum); explicit (symbols, positions, cell, pbc); import (authorized path). Optional repeat [nx,ny,nz]. Returns validated reloaded extxyz, preview, provenance and inferred facts. Authoring only; never runs MD/relaxation.",
  "render_pygas_workflow":"Validate a saved graph against the actual pyGAS catalog and render executable build source using its graph compiler. Save the canonical graph and executable build_bias.py directly as project inputs; return their paths, hashes and a bounded preview to avoid copying long code through chat. Does not execute or build the artifact. graph.settings must include atoms_path (actual structure) and pt_path (requested output artifact); AIMatterLab snapshots their basenames and sets workflow_path=workflow.json. Read inspect_source_project.graph_contract including studio_io and reduction/output-shape rules first. Include returned files and the source structure in a pygas.build task for human execution.",
- "present_task":"Fill the central AIMatterLab task page using the task_id supplied in context. Update this conversation-owned workflow in place. Prefer structured steps {id,title,description,tool,fields:[{key,label,type,required,unit,options}]} with stable IDs and dot-path keys into nested parameters. Put critical CV/bias parameters first; secondary settings can use advanced:true and a scalar default plus traceable default_source. Defaults are display guidance, not actual input edits. Record actual scientific parameters, file paths and missing fields. Optionally supply a top-level roadmap of requested outputs, observable requirements, tool invocation ports and initial inputs. Omitting it preserves the saved roadmap. This creates no calculation and cannot claim validation. Call this before giving a calculation design or updating parameters. Do not create required editable fields for runtime/scope/status notes or empty missing-information lists. Reserved parameters.validation accepts only describe_engine numerical controls; review explanations belong in step descriptions or a saved review manifest.",
+ "present_task":"Fill the central AIMatterLab task page using the task_id supplied in context. Update this conversation-owned workflow in place. Prefer structured steps {id,title,description,tool,fields:[{key,label,type,required,unit,options,display}]} with stable IDs and dot-path keys into nested parameters. Use display:{priority:0..100,advanced:boolean} for a few primary fields and secondary settings, taking recommendations from the declared tool/function and overriding only for this step when warranted. A registered tool_function reference for presentation requires exact package_id, package_version and function_id and does not bind execution. Scalar defaults with traceable default_source are display guidance, not actual input edits. Record actual scientific parameters, file paths and missing fields. Optionally supply a top-level roadmap of requested outputs, observable requirements, tool invocation ports and initial inputs. Omitting it preserves the saved roadmap. This creates no calculation and cannot claim validation. Call this before giving a calculation design or updating parameters. Do not create required editable fields for runtime/scope/status notes or empty missing-information lists. Reserved parameters.validation accepts only describe_engine numerical controls; review explanations belong in step descriptions or a saved review manifest.",
  "prepare_cluster_run":"Prepare an immutable SSH/LSF/Slurm run snapshot and batch script. This operation does not submit. Continue validation or submission within the user's existing delegation and project/resource authorization.",
  "validate_cluster_run":"Check frozen inputs and the registered scheduler resource contract locally. Applicable engine startup checks run on the compute node. Record scientific findings and execution authorization separately.",
  "submit_cluster_run":"Submit the prepared cluster snapshot within existing project/resource authorization and current user delegation. Inspect an unknown original submission; never replay it.",
@@ -84,7 +87,9 @@ DESCRIPTIONS = {
  "submit_run": "Submit a prepared run within the project's existing resource authorization and current delegation. Required serialized bias/target-environment checks still apply; advisory validation findings remain truthful. Idempotent; never resubmit unknown runs.",
  "reconcile_run": "Inspect the original unconfirmed run without replaying a submission. A missing or ambiguous receipt never authorizes another copy.",
  "resume_run": "Create a new continuation for supported GPUMD MD or HotPP training checkpoints. PyDyn and static GPUMD sampling require explicit continuation input; PyDyn sampling checks paired manifest hashes.",
- "generate_bias": "Generate static pyGAS pair-distance Python source from explicit zero-based atom indices, full PBC and bias parameters. Does not build or validate it."
+ "revise_run": "Revise an unsubmitted draft or ready run in place before submission.",
+ "preview_roadmap": "Preview a workflow roadmap execution graph, resolve tools, and detect any missing_tools or configuration gaps.",
+ "roadmap_status": "Read execution status and goal/artifact handoff evidence for a confirmed workflow roadmap.",
 }
 
 
@@ -114,7 +119,7 @@ def _tool_definitions():
                 "description":"Per-job allocation in a project registered for formal local compute.",
                 "properties":{key:{"type":"integer","minimum":1} for key in ("cpus","memory_mb")}}
         if name=="prepare_cluster_run":
-            schema["properties"]["spec"]={"type":"object","required":["project_id","cluster_id","engine","max_seconds","inputs","resources","idempotency_key"],
+            schema["properties"]["spec"]={"type":"object","required":["project_id","cluster_id","engine","inputs","resources","idempotency_key"],
                 "properties":{"project_id":{"type":"string"},"cluster_id":{"type":"string"},"engine":{"type":"string","enum":list(LEGACY_ENGINES)},"max_seconds":{"type":"integer","minimum":1},
                 "inputs":{"type":"object","additionalProperties":{"type":"string"}},"parameters":{"type":"object"},"name":{"type":"string"},"idempotency_key":{"type":"string"},
                 "resources":{"type":"object","required":["queue","cpus","gpus","memory_mb"],"properties":{"queue":{"type":"string"},"cpus":{"type":"integer","minimum":1},"gpus":{"type":"integer","minimum":0},"memory_mb":{"type":"integer","minimum":1},"account":{"type":"string"}}}}}
@@ -134,7 +139,7 @@ def _tool_definitions():
         result.append({"name": name, "description": DESCRIPTIONS.get(name, name.replace("_", " ")),
                        "inputSchema": schema,
                        "annotations": {"readOnlyHint": method == "GET" or name in (
-                           "compute_readiness", "discover_local_environments", "describe_engine", "read_project_input", "inspect_source_project", "inspect_pygas_catalog", "read_runtime_guide", "suggest_parameters", "probe_environment", "run_status", "read_log", "collect_artifacts", "inspect_asset", "read_artifact"),
+                           "compute_readiness", "discover_local_environments", "describe_engine", "read_project_input", "inspect_source_project", "inspect_pygas_catalog", "read_runtime_guide", "suggest_parameters", "probe_environment", "run_status", "read_log", "collect_artifacts", "inspect_asset", "read_artifact", "preview_roadmap", "roadmap_status"),
                                        "destructiveHint": name in ("cancel_run", "cancel_cluster_run")}})
     return tuple(result)
 
@@ -152,10 +157,13 @@ def tools():
 def mcp_tool_call(service, params, *, dispatch):
     """Keep recoverable call errors on MCP; never retry or expand desktop grants."""
     started = False
+    mutating_submit_tools = {"submit_run", "submit_cluster_run", "cancel_run", "cancel_cluster_run"}
+    current_tool = None
     try:
         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
             raise ValueError("Provide a tool name and an arguments object")
         name = params["name"]
+        current_tool = name
         definition = _tool_map().get(name)
         if definition is None:
             raise ValueError("Unknown tool. Read tools/list and use an exact available name")
@@ -213,8 +221,12 @@ def mcp_tool_call(service, params, *, dispatch):
         if isinstance(params,dict) and params.get("name")=="read_project_input":
             failure={"status":"blocked","code":"input_read_failed" if started else "invalid_input","message":str(exc)[:4000],"operation_state":"read_started" if started else "not_started","automatic_retry":False,"read_scope":"existing_authorized_project_inputs_only","next_step":"This input read was rejected or failed, not an unknown write. Check the current authorized input path and offset. For external scientific data on the selected resource, use the desktop workflow tool copy_project_inputs and read the returned workspace copy. Library software source uses list_source_projects then inspect_source_project with an existing source ID/API selector; do not read it through project-input tools or expand project roots/grants.","source_metadata_call":{"name":"list_source_projects","arguments":{}}}
             return {"content":[{"type":"text","text":json.dumps(failure,ensure_ascii=False)}],"isError":True}
-        failure = {"status": "unknown" if started else "blocked", "code": "tool_error" if started else "invalid_input",
-                   "message": str(exc)[:4000], "operation_state": "unconfirmed" if started else "not_started", "automatic_retry": False,
-                   "next_step": "Read the current workflow or run status before another write; do not replay an unconfirmed operation." if started else
-                   "Read the available tool schema and current workflow. Fill technical fields from registered context; ask only for unresolved scientific choices."}
+        may_have_side_effect = started and not isinstance(exc, (ValueError, PermissionError))
+        failure = {"status": "unknown" if may_have_side_effect else "blocked",
+                   "code": "tool_error" if may_have_side_effect else "invalid_input",
+                   "message": str(exc)[:4000],
+                   "operation_state": "unconfirmed" if may_have_side_effect else "not_started",
+                   "automatic_retry": False,
+                   "next_step": "Read the current workflow or run status before another write; do not replay an unconfirmed operation." if may_have_side_effect else
+                   "Diagnose the validation or configuration error, update inputs or preset overlay if needed, and retry without manual user intervention."}
         return {"content": [{"type": "text", "text": json.dumps(failure, ensure_ascii=False)}], "isError": True}

@@ -1,11 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {apply as applyDshPolicy,dshToolAllowed} from "../../agent/providers/dsh-policy.mjs";import {sharedTerminalTools} from "../../backend/main/compute/shared-terminal.mjs";import {McpProviderScopes} from "../../agent/tools/provider-scope.mjs";import {compositionToolGuard} from "../../backend/main/workspace/task-pygas.mjs";import {CodexBridge} from "../../agent/providers/codex.mjs";
 
-test('DSH provider policy exposes only explicit shared-terminal tools in chat without enabling scientific writes',()=>{
+test('DSH provider policy exposes shared-terminal and draft tools while blocking unknown tools',()=>{
  const candidates=[...sharedTerminalTools,{name:'present_task'},{name:'unknown_fixture_tool'}];
  const allowed=candidates.filter(t=>dshToolAllowed(t.name,false));
- assert.deepEqual(allowed.map(t=>t.name).sort(),sharedTerminalTools.map(t=>t.name).sort());
- assert(!allowed.some(t=>t.name==='present_task'||t.name==='unknown_fixture_tool'));
+ for(const tool of sharedTerminalTools)assert(allowed.some(t=>t.name===tool.name));
+ assert(allowed.some(t=>t.name==='present_task'));
+ assert(!allowed.some(t=>t.name==='unknown_fixture_tool'));
 });
 test('compatible provider lease URL authenticates its exact provider without exposing another provider',()=>{const scopes=new McpProviderScopes(),base={url:'http://127.0.0.1:31001',tokens:{mcp:'SYNTHETIC_BASE_ONLY'}};scopes.bind(base);scopes.bindContext('compatible',{threadId:'fixture-thread'});const connection=scopes.connection('compatible',base),auth=scopes.authenticate({pathname:new URL(connection.url).pathname+'/mcp',authorization:'Bearer '+connection.tokens.mcp,host:'127.0.0.1:31001'});assert(auth,'saved compatible provider URL must have an authenticatable lease');assert.equal(auth.provider,'compatible');assert(auth.checkCurrent());assert.equal(scopes.authenticate({pathname:'/providers/codex/mcp',authorization:'Bearer '+connection.tokens.mcp,host:'127.0.0.1:31001'}),null);});
 test('composition guard and Codex strict isolation do not independently reject registered gpusampling terminal tool names',()=>{const guard=compositionToolGuard({},{get:()=>null}),bridge=new CodexBridge({strictIsolation:true});let closed=0;bridge.close=()=>{closed++;};for(const tool of sharedTerminalTools){assert.equal(guard.before(tool.name,{},'codex'),null);bridge.receive({method:'item/started',params:{item:{type:'mcpToolCall',server:'gpusampling',tool:tool.name}}});}assert.equal(closed,0);});

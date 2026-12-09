@@ -48,6 +48,8 @@ AimLab 内部工具不在 AIMatterLab 里再复制一份源码或单独维护交
 
 `aimlab-tools/` 的声明以随 skill 分发的 `references/engine-contracts.json` 为**唯一生产事实来源**。该副本由 AIMatterLab 生成并随 skill 同步，与 AIMatterLab 侧使用的引擎契约字节一致；不要手改副本，也不要为了写声明去读取 AIMatterLab 仓库源码。声明中的 `engine`、参数、生产 token 与默认值依据都从该副本的 `engines` 条目取得；本节说明声明侧必须遵守的语义。
 
+运行中的 AIMatterLab 可通过 `describe_engine` 返回内置表单的 `parameter_display` 建议。它与生产契约分开存放，只给准确字段路径排序，不改变生产契约的文件身份、必需参数、别名、默认值或生产 token。内部声明仍为每个入口填写 `display`，以实际操作频率为依据。
+
 ### 3.1 契约字段与声明要求
 
 | 字段 | 含义 | 声明侧要求 |

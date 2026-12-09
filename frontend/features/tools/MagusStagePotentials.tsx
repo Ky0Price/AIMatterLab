@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import type {MagusStagePotential} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 import contract from '../../../contracts/tools/magus-stage-chain.json';
@@ -28,5 +29,5 @@ export function collectedPotentials(text:string,run:Run,files:Asset[]):MagusStag
 }
 export default function StagePotentials({rows}:{rows:MagusStagePotential[]}){
  if(!Array.isArray(rows)||!rows.length||!rows.every(valid))return null;
- return <section data-testid="magus-stage-potentials"><h4>{t('各阶段的 QUIP 势')}</h4>{rows.map(p=><details key={p.stage}><summary>{p.stage} · {p.args_str} · {t('阶段调用批次')} {p.calls}</summary><p><code>{p.model}</code><br/>SHA-256 · <code>{p.model_sha256}</code><br/>{t('势初始化次数')} {p.loads} · cutoff {p.cutoff_A} Å</p></details>)}</section>;
+ return <section data-testid="magus-stage-potentials"><h4>{t('各阶段的 QUIP 势')}</h4>{rows.map(p=><Disclosure key={p.stage} summary={<> {p.stage} · {p.args_str} · {t('阶段调用批次')} {p.calls}</>}><p><code>{p.model}</code><br/>SHA-256 · <code>{p.model_sha256}</code><br/>{t('势初始化次数')} {p.loads} · cutoff {p.cutoff_A} Å</p></Disclosure>)}</section>;
 }

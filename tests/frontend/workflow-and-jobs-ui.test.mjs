@@ -17,7 +17,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import * as fieldsOwner2 from "../../frontend/features/conversations/workflow-intent.mjs";
 import {parameterDisplayLabel,parameterEditNotes} from "../../frontend/ui/parameter-label.mjs";
 import {stepMatchesQuery} from "../../frontend/features/workflows/task-step-search.mjs";
-import {keyWorkflowFields, workflowMissingTargets, workflowOutputLabels} from "../../frontend/features/workflows/workflow-entry-summary.mjs";
+import {workflowMissingTargets} from "../../frontend/features/workflows/task-module-fields.mjs";
 import {tools, tasks, createPlan, planPrompt} from "../../frontend/features/workflows/workflow-catalog.mjs";
 import {validatePlan} from "../../contracts/workflows/plan.mjs";
 
@@ -74,7 +74,7 @@ function harness(initial={}){
  render();return {render,find,select,change,byId,click,actions,text:()=>text(tree),nodeText:text,rows:()=>all(tree).filter(node=>node.props?.className==='job-record'),props};
 }
 test('status cards preserve location, time, text and project filters, including an empty intersection',()=>{
- const h=harness();h.change('计算位置筛选','cluster');h.change('任务时间筛选','1');h.change('搜索任务','Cluster');h.change('任务项目筛选','current');h.click('jobs-overview-running');assert.equal(h.select('计算位置筛选').props.value,'cluster');assert.equal(h.select('任务时间筛选').props.value,'1');assert.equal(h.select('搜索任务').props.value,'Cluster');assert.equal(h.select('任务项目筛选').props.value,'current');assert.equal(h.select('任务状态筛选').props.value,'running');assert.equal(h.rows().length,0);assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],true);h.click('jobs-overview-running');assert.equal(h.select('任务状态筛选').props.value,'all');assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],false);h.click('jobs-overview-queued');assert.deepEqual(h.rows().map(node=>node.props['data-job-key']),['cluster:cluster-queued']);assert.deepEqual(h.actions,[]);
+ const h=harness();h.change('计算位置筛选','cluster');h.change('任务时间筛选','1');h.change('搜索任务','Cluster');h.click('jobs-overview-running');assert.equal(h.select('计算位置筛选').props.value,'cluster');assert.equal(h.select('任务时间筛选').props.value,'1');assert.equal(h.select('搜索任务').props.value,'Cluster');assert.equal(h.select('任务状态筛选').props.value,'running');assert.equal(h.rows().length,0);assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],true);h.click('jobs-overview-running');assert.equal(h.select('任务状态筛选').props.value,'all');assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],false);h.click('jobs-overview-queued');assert.deepEqual(h.rows().map(node=>node.props['data-job-key']),['cluster:cluster-queued']);assert.deepEqual(h.actions,[]);
 });
 test('empty-result reset restores all read records and unknown remains an observed status',()=>{
  const h=harness();h.change('搜索任务','no match');assert.match(h.nodeText(h.byId('jobs-empty')),/没有匹配/);assert.match(h.nodeText(h.byId('jobs-filter-summary')),/no match/);h.find(node=>node.type==='button'&&h.nodeText(node)==='清除筛选，查看全部记录').props.onClick();h.render();assert.equal(h.rows().length,4);assert.match(h.nodeText(h.byId('jobs-filter-summary')),/未设置筛选/);h.click('jobs-overview-unknown');assert.deepEqual(h.rows().map(node=>node.props['data-job-key']),['cluster:cluster-unknown']);assert.match(h.text(),/上次记录 · 请核对原作业/);assert.equal(h.props.cluster[1].status,'unknown');assert.deepEqual(h.actions,[]);
@@ -202,7 +202,7 @@ test('file controls, required marker and arbitrary multilingual original labels 
  const field={key:'model_file',label:'模型 (原始) Δ / file',type:'file',required:true,description:'物理说明 αβ — do not rewrite'};const p=panel({model_file:'/owned/model.xyz'},{model_file:3},field);assert(p.nodes.some(n=>n.type==='button'&&p.text(n)==='更换文件'));assert(p.nodes.some(n=>n.props?.className==='aml-field-required'));assert(p.text(p.nodes.find(n=>n.type==='details'&&n.props.className.includes('parameter-notes'))).includes(field.description));assert.equal(parameterDisplayLabel(field),field.label);assert.equal(parameterEditNotes(field,{unrelated:3}),null);assert.deepEqual(parameterEditNotes(field,{model_file:3}),{key:'model_file',originalDescription:field.description});
 });
 test('actual task step explanation is closed recorded prose, not an inferred version or current state',()=>{
- const source=read('AgentTaskPage.tsx'),ast=ts.createSourceFile('view.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let node;function walk(n){if(ts.isJsxElement(n)&&n.openingElement.attributes.properties.some(a=>a.name?.getText(ast)==='className'&&a.initializer?.text==='workflow-planning-notes'))node=n;ts.forEachChild(n,walk);}walk(ast);assert(node,'recorded planning details required');const step={description:'当前未赋值 / unset；保持科学文义 E = hν (原文)'};const code=ts.transpileModule('return ('+node.getText(ast)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;const element=new Function('React','step','t','Disclosure',code)(React,step,x=>x,frontendComponentLoader()('frontend/ui/Disclosure.tsx').default);const html=renderToStaticMarkup(element);assert.match(html,/<details/);assert.doesNotMatch(html,/<details[^>]*open/);assert.match(html,/规划说明/);assert.equal(element.props.children.props.children,step.description);assert.doesNotMatch(html,/v1|v2|过期/);
+ const source=read('AgentTaskPage.tsx'),ast=ts.createSourceFile('view.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let node;function walk(n){if(ts.isJsxElement(n)&&n.openingElement.attributes.properties.some(a=>a.name?.getText(ast)==='className'&&a.initializer?.text==='workflow-planning-notes'))node=n;ts.forEachChild(n,walk);}walk(ast);assert(node,'recorded planning details required');const step={description:'当前未赋值 / unset；保持科学文义 E = hν (原文)'};const code=ts.transpileModule('return ('+node.getText(ast)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;const element=new Function('React','step','t','Disclosure',code)(React,step,x=>x,frontendComponentLoader()('frontend/ui/Disclosure.tsx').default);const html=renderToStaticMarkup(element);assert.match(html,/<details/);assert.doesNotMatch(html,/<details[^>]*open/);assert.match(html,/步骤条件与说明/);assert(html.includes(step.description));assert.doesNotMatch(html,/v1|v2|过期/);
 });
 });
 
@@ -217,26 +217,16 @@ test('file lists include every basename without mixing another step or the globa
 test('non-file values are never traversed or stringified',()=>{const guarded={toString(){throw Error('Private object was stringified');}};const values={notes:guarded,matrix:new Proxy([],{get(){throw Error('Matrix traversed');}}),files:[null,guarded,42,'/safe/run.in']};const step={title:'Safe step',fields:[field('notes','object'),field('matrix','list'),field('files','files')]};assert(stepMatchesQuery(step,values,'run.in'));assert(!stepMatchesQuery(step,values,'private'));});
 test('legacy absolute-path list fields normalized to files retain searchable owned basenames',()=>{const values={inputs:['/owned/a.xyz','C:\\owned\\b.xyz']},[step]=normalizeSteps([{id:'inputs',title:'Inputs',fields:[field('inputs','list')]}],values);assert.equal(step.fields[0].type,'files');assert(stepMatchesQuery(step,values,'b.xyz'));});
 
-const source=fs.readFileSync(process.env.STUDIO_STEP_SEARCH_SOURCE||new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),ast=ts.createSourceFile('AgentTaskPage.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let expression,summary;
-function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='visibleSteps')expression=node.initializer.getText(ast);if(ts.isFunctionDeclaration(node)&&node.name?.text==='fieldSummary')summary=node.getText(ast);node.forEachChild(visit);}visit(ast);assert(expression);assert(summary);
+const source=fs.readFileSync(process.env.STUDIO_STEP_SEARCH_SOURCE||new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),ast=ts.createSourceFile('AgentTaskPage.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let expression;
+function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='visibleSteps')expression=node.initializer.getText(ast);node.forEachChild(visit);}visit(ast);assert(expression);
 const filter=new Function('steps','parameters','query','onlyMissing','fieldMissing','stepMatchesQuery','return '+expression);
 test('actual AgentTaskPage filter finds the filename on only its owning step',()=>{assert.deepEqual(filter(steps,parameters,'run.in',false,fieldMissing,stepMatchesQuery).map(step=>step.id),['md']);});
 test('actual AgentTaskPage onlyMissing still intersects filename search and preserves stable step identity',()=>{assert.deepEqual(filter(steps,parameters,'run.in',true,fieldMissing,stepMatchesQuery),[]);assert.deepEqual(filter(steps,parameters,'',true,fieldMissing,stepMatchesQuery).map(step=>step.id),['missing']);assert.deepEqual(filter(steps,parameters,'empty',true,fieldMissing,stepMatchesQuery).map(step=>step.id),['missing']);});
-test('existing concise basename summaries remain unchanged',()=>{const code=ts.transpileModule(summary,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;const render=new Function('parameterValue','parameters','t',code+';return fieldSummary;')((p,key)=>key.split('.').reduce((v,k)=>v?.[k],p),parameters,value=>value);assert.equal(render(field('md.script')),'run.in');assert.equal(render(field('md.structure')),'MODEL.XYZ');assert.equal(render(field('training.files','files')),'3 个文件 · train.xyz , Validation Data.XYZ…');});
+test('module previews show only the owned basenames and trim legacy whitespace',async()=>{const {moduleFieldValue}=await import('../../frontend/features/workflows/task-module-fields.mjs');const render=field=>moduleFieldValue(field,parameters,value=>value);assert.equal(render(field('md.script')),'run.in');assert.equal(render(field('md.structure')),'MODEL.XYZ');assert.equal(render(field('training.files','files')),'3 个文件 · train.xyz, Validation Data.XYZ…');});
 });
 
-await __describe("workflow-entry-summary", async () => {
+await __describe("workflow-module-missing", async () => {
 const test = __node_test;
-test('summary prioritizes already recorded structure, elements, atom count, potential and sampling fields',()=>{
- const parameters={engine:'gpumd.sampling',seed:15,structure:{file:'/fixture/atoms.xyz',elements:['Cu','Ni'],atom_count:128},potential:{file:'/fixture/nep.txt'},dynamics:{temperature_K:300}};
- const steps=normalizeSteps([{id:'other',title:'Earlier controls',fields:[{key:'engine',label:'Engine',type:'text',required:true},{key:'seed',label:'Seed',type:'integer',required:true}]}],parameters);
- const before=structuredClone(parameters),selected=keyWorkflowFields(steps,parameters);
- assert.deepEqual(selected.map(item=>item.field.key),['structure.file','structure.elements','structure.atom_count','potential.file','dynamics.temperature_K']);
- assert.deepEqual(parameters,before);
- const uninspected={structure_file:'/owned/Cu128.xyz',atom_selection:[0,1,2]};
- const keys=keyWorkflowFields(normalizeSteps([],uninspected),uninspected).map(item=>item.field.key);
- assert(!keys.some(key=>/elements|symbols|atom_count/.test(key)));
-});
 
 test('missing links target only real normalized fields and keep required object drafts separate from review notes',()=>{
  const parameters={temperature:310},requirements=['Queue owner needs to confirm the target'];
@@ -246,11 +236,7 @@ test('missing links target only real normalized fields and keep required object 
  assert(!targets.some(({field})=>requirements.includes(field.key)));
 });
 
-test('goal labels only come from saved output references and preserve inference status',()=>{
- const roadmap={outputs:['traj','report','unlisted'],resources:[{id:'structure',label:'Input only'},{id:'traj',label:'Sampled trajectory',basis:'user'},{id:'report',label:'Temperature report',basis:'inferred'}]};
- assert.deepEqual(workflowOutputLabels(roadmap),[{id:'traj',label:'Sampled trajectory',inferred:false},{id:'report',label:'Temperature report',inferred:true}]);
- assert.deepEqual(workflowOutputLabels(undefined),[]);
-});
+
 });
 
 await __describe("workflows", async () => {

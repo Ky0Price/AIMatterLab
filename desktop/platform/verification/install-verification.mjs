@@ -1,6 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {redact} from '../../../agent/providers/contracts.mjs';
+import {providerId,redact} from '../../../agent/providers/contracts.mjs';
+
+// The installer config's worker and source-summary fields belong to separate target gates.
+export function installationProvider(config,currentProvider='codex'){
+ const requested=config?.desktop?.agent_provider;
+ return {provider:providerId(requested??currentProvider),explicit:requested!=null};
+}
+
+export function installationLauncherProfile(profile,verificationRoot){
+ if(!profile||!verificationRoot)return false;
+ try{
+  const canonical=path.join(fs.realpathSync(verificationRoot),'desktop-profile');
+  if(path.relative(canonical,path.resolve(profile))!=='')return false;
+  if(!fs.existsSync(canonical))return true;
+  return fs.lstatSync(canonical).isDirectory()&&path.relative(canonical,fs.realpathSync(canonical))==='';
+ }catch{return false;}
+}
+
+export function saveVerifiedInstallationProvider(catalog,selection,{profile,verificationRoot}){
+ if(!selection.explicit||!installationLauncherProfile(profile,verificationRoot))return;
+ const current=catalog.get('settings','main')||{};
+ if(current.agentProvider!==selection.provider)catalog.put('settings','main',{...current,agentProvider:selection.provider});
+}
 
 // Self-contained so the exact tested observer runs inside the isolated renderer.
 export function providerSentinelObserver(provider,threadId){
@@ -36,20 +58,24 @@ export async function verifyProviderAccess(provider,invoke,verifyTurn,stage=()=>
  return {provider,accountMetadata:metadata,modelCount:models.data.length,modelAccess:outcome.status==='passed'?'passed':outcome.status,...outcome};
 }
 
-export async function verifyDesktop(window,root,errors){
- const report={status:'blocked',scope:'Isolated profile: real desktop, worker and provider turn; no scientific jobs from this window',checks:{},errors};
+export async function verifyDesktop(window,root,errors,{startupDelayMs=800,turnTimeoutMs=90_000}={}){
+ const report={status:'blocked',scope:'Isolated desktop profile: sandboxed renderer, preload bridge, ordinary chat default and a real no-tool provider turn; no compute connection or scientific job checked here',
+  checks:{worker:{status:'not_run',reason:'verified_separately',gates:['target-probe','smoke']}},errors};
  const js=code=>window.webContents.executeJavaScript(code,true);
  const invoke=(method,data={})=>js('window.studio.invoke('+JSON.stringify(method)+','+JSON.stringify(data)+')');
  let stage='renderer';
  try{
-  await new Promise(r=>setTimeout(r,800));
-  report.checks.renderer=await js("({node:typeof require,bridge:typeof window.studio.invoke,planningDefault:document.querySelector('[data-testid=agent-planning-mode]')?.checked})");
-  if(report.checks.renderer.node!=='undefined'||report.checks.renderer.bridge!=='function'||report.checks.renderer.planningDefault!==false)throw Error('Desktop boundary or default chat failed');
-  stage='worker_connect';await invoke('worker.connect');report.checks.worker={status:'passed'};
-  stage='desktop_state';const state=await invoke('state'),provider=state.settings.agentProvider||'codex';
+  await new Promise(r=>setTimeout(r,startupDelayMs));
+  const preferences=window.webContents.getLastWebPreferences();
+  const renderer=await js("({node:typeof require,process:typeof process,bridge:typeof window.studio.invoke,events:typeof window.studio.onEvent,planningDefault:document.querySelector('[data-testid=agent-planning-mode]')?.checked})");
+  const boundary={sandbox:preferences?.sandbox===true,contextIsolation:preferences?.contextIsolation===true,nodeIntegrationDisabled:preferences?.nodeIntegration===false};
+  const rendererPassed=Object.values(boundary).every(Boolean)&&renderer?.node==='undefined'&&renderer.process==='undefined'&&renderer.bridge==='function'&&renderer.events==='function'&&renderer.planningDefault===false;
+  report.checks.renderer={...renderer,...boundary,status:rendererPassed?'passed':'failed'};
+  if(!rendererPassed)throw Error('Desktop sandbox, preload bridge or default chat failed');
+  stage='desktop_state';const state=await invoke('state'),provider=providerId(state.settings.agentProvider??'codex');
   report.checks.provider=await verifyProviderAccess(provider,invoke,async payload=>{
   const observe='('+providerSentinelObserver.toString()+')('+JSON.stringify(provider)+','+JSON.stringify(payload.params.threadId)+')';
-  return await js("new Promise(async(resolve)=>{const observe="+observe+";const timer=setTimeout(()=>{off();resolve({status:'blocked',reason:'Provider timeout'});},90000);const off=window.studio.onEvent(e=>{const outcome=observe(e);if(outcome){clearTimeout(timer);off();resolve(outcome);}});try{await window.studio.invoke('agent.rpc',"+JSON.stringify(payload)+");}catch{clearTimeout(timer);off();resolve({status:'blocked',reason:'Provider invocation failed'});}})");
+  return await js("new Promise(async(resolve)=>{const observe="+observe+";const timer=setTimeout(()=>{off();resolve({status:'blocked',reason:'Provider timeout'});},"+JSON.stringify(turnTimeoutMs)+");const off=window.studio.onEvent(e=>{const outcome=observe(e);if(outcome){clearTimeout(timer);off();resolve(outcome);}});try{await window.studio.invoke('agent.rpc',"+JSON.stringify(payload)+");}catch{clearTimeout(timer);off();resolve({status:'blocked',reason:'Provider invocation failed'});}})");
   },value=>{stage=value;});
   if(report.checks.provider.status!=='passed')throw Error('Provider call not verified');
   report.status='passed';

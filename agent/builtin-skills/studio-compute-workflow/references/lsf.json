@@ -29,6 +29,10 @@
       "以实际LSF bsub/bjobs/bqueues接口和核查过的提交模板为准。",
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
       "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
+      "流程确认后固定所选队列和请求资源。按会话委托使用付费队列，依据单价、计费资源量和同类任务耗时估价。用户明确不计价格时可按站点默认时限提交。",
+      "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。",
+      "手动单次核对以本次请求的回执判断是否已观测。并发查询更新的状态归当前快照，已核实的持久终态可直接读取。",
+      "计划子作业丢失提交回复时，按原轮次和提交身份核对。自动核对遵守该轮和原委托时限。获准的桌面可在到期后核对该子作业，沿用原轮次。",
       "MAGUS 搜索的生成子作业须与已核对的父作业同队列，并受审阅的并行数和总数上限约束。未知提交只核对原 Job ID。"
     ],
     "en": [
@@ -36,6 +40,10 @@
       "Preserve explicit SSH username and profile; never infer the local Windows username for a remote connection.",
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
       "Never embed credentials/endpoints into published skills/tutorials.",
+      "A confirmed workflow pins its queue and resources. Estimate authorized paid submissions from the unit rate, billable allocation and typical runtime. An explicit price waiver may use the normal scheduler time policy.",
+      "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt.",
+      "Use the manual observation receipt to establish whether that request verified the job. A concurrent check updates the current snapshot. A verified terminal state in persistent records remains available.",
+      "For a scheduled child with an unconfirmed submission, reconcile the original attempt in its recorded round. Automatic readback respects the round and delegation deadlines. An authorized desktop check can observe that child after expiry and retains the original round.",
       "MAGUS search generation children use the verified parent queue and reviewed concurrency/total limits; reconcile the original job after a lost receipt."
     ]
   },
@@ -48,17 +56,21 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-10-22T12:13:27.310726+00:00",
-    "rule_input_sha256": "1a45319fd2848cb967827ab8455178acaf97db7ab7d81d7f561fed73f41fb31a",
+    "observed_at": "2026-12-07T07:51:39.120Z",
+    "rule_input_sha256": "552c65a08f31d2c65cce450a9e54110597d4eda8647232256b65a03c76704013",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "cdb733749b4da1420ee3f4a422af369f0585ffe85b2b30a431199df2a5f0356a",
-        "bytes": 119392,
-        "observed_source": "Merged AIMatterLab v0.3.5 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
+        "sha256": "a218bf5b14f4ec54a288e71de9eaec408b3bf1a437a3a400a397adaa534571be",
+        "bytes": 127341,
+        "observed_source": "Merged AIMatterLab v0.3.7 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
+          [
+            218,
+            225
+          ],
           [
             274,
             305
@@ -68,68 +80,80 @@
             350
           ],
           [
-            454,
-            495
+            419,
+            427
           ],
           [
-            649,
+            455,
+            496
+          ],
+          [
+            500,
+            507
+          ],
+          [
+            540,
+            547
+          ],
+          [
+            640,
             753
           ],
           [
-            818,
-            859
+            810,
+            851
           ],
           [
-            1012,
-            1037
+            1002,
+            1027
           ],
           [
-            1072,
-            1080
+            1053,
+            1060
           ],
           [
-            1143,
-            1166
+            1062,
+            1070
           ],
           [
-            1193,
-            1230
+            1135,
+            1158
           ],
           [
-            1246,
-            1306
+            1185,
+            1219
           ],
           [
-            1307,
-            1466
+            1235,
+            1458
           ],
           [
-            1468,
-            1546
+            1460,
+            1549
           ],
           [
-            1548,
-            1612
+            1551,
+            1615
           ],
           [
-            1614,
-            1626
+            1617,
+            1629
           ],
           [
-            1628,
-            1763
+            1631,
+            1744
           ],
           [
-            1812,
-            1858
+            1746,
+            1806
           ],
           [
-            1885,
-            1913
+            1833,
+            1861
           ]
         ],
-        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Saved input and collected result previews verify the recorded size and digest in a single file observation.",
-        "observed_on": "2026-12-07"
+        "read_scope": "Reviewed registered queue limits, optional wall time, task-owned preparation and submission, compute-node preflight, scientific status, original job reconciliation and collection. Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Applying a managed child observation rechecks the current project grant and its owning schedule. Saved input and collected result previews verify the recorded size and digest in a single file observation. A recovered preflight receipt without a scientific result retains its original provenance.",
+        "observed_on": "2026-12-09"
       },
       {
         "source_id": "studio-worker",
@@ -166,54 +190,70 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/workspace/roadmap_cluster.py",
-        "sha256": "7df06906eb8b4a2daef2263eae9d60a3c8e58551d3bc90dd799b6222cb4fda51",
-        "bytes": 12333,
+        "sha256": "6ce9ca547eae2430e07f7fb74ae656b1657c8438a7cebe8563a2b69f8f2431bb",
+        "bytes": 12381,
         "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "confirmed_roadmap_scheduler_target",
         "line_ranges": [
           [
-            11,
-            15
-          ],
-          [
             18,
-            38
+            25
           ],
           [
-            41,
-            64
+            42,
+            49
           ],
           [
-            73,
-            99
+            53,
+            60
           ],
           [
-            116,
-            146
+            74,
+            81
           ],
           [
-            149,
-            205
+            117,
+            124
+          ],
+          [
+            150,
+            157
           ]
         ],
-        "read_scope": "Reviewed the missing-tools result carrying verified steps, original scheduler allocation, submission authorization and reconciliation of the original run.",
+        "read_scope": "Reviewed shared tool installation selection, queue and environment checks, original run ownership and per-step dispatch.",
         "observed_on": "2026-12-01"
       },
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/managed_schedules.py",
-        "sha256": "b2213df454dd43b8380e11b7f3783104d33e9c59d8a3de36a01056ef71fc5f21",
-        "bytes": 44326,
+        "sha256": "b957300e9c1676b87a987499cb4cf6506fe61f9c66104f49994830ceed49e3cb",
+        "bytes": 48795,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "manual_scheduler_observation_receipt",
         "line_ranges": [
           [
-            268,
+            269,
             357
+          ],
+          [
+            377,
+            521
+          ],
+          [
+            551,
+            577
+          ],
+          [
+            707,
+            747
+          ],
+          [
+            779,
+            804
           ]
         ],
-        "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts.",
-        "observed_on": "2026-12-04"
+        "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts. Scheduled child recovery follows the original attempt within the round and delegation deadlines. An authorized desktop inspection can recover the child without claiming another round.",
+        "observed_on": "2026-12-06"
       }
     ],
     "primary_references": [

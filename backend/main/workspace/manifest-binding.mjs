@@ -30,11 +30,13 @@ function noDeploymentDeclaration(value,depth=0,budget={count:0}){
 // A narrow correction for an optional provenance-definition path misidentified as
 // a deployment manifest. IO and the authoritative projection are trusted desktop
 // dependencies, never Agent-supplied callbacks or permissions.
-export async function manifestDefinitionCorrection(task,prior,next,parameters,readSnapshot,controlParameters){
+export async function manifestDefinitionCorrection(task,prior,next,parameters,readSnapshot,controlParameters,preparedProjectId){
  try{
   const config=task?.deployment?.config,binding=task?.inputBinding;
   if(config?.target!=='local'||config.inputSource==='remote'||task.parameters?.engine!=='gpumd.sampling'||binding?.contractVersion!==2||binding.semanticStatus!=='not_run'||!binding.artifactId||typeof readSnapshot!=='function'||typeof controlParameters!=='function')return null;
-  if(task.projectId!==config.projectId||prior?.project_id!==config.projectId||next?.project_id!==config.projectId||prior.engine!=='gpumd.sampling'||next.engine!==prior.engine||prior.environment_id!==config.targetId||next.environment_id!==config.targetId||binding.artifactId!==prior.id||!next.id||next.id===prior.id||!unstarted(prior)||!unstarted(next)||prior.validation?.status!=='failed'||prior.validation.message!=='Selected serialized bias does not match its manifest path and SHA256'||next.validation?.status!=='not_run')return null;
+  const priorArtifact=task.artifacts?.find(row=>row.id===binding.artifactId&&row.kind==='run'&&row.engine==='gpumd.sampling');
+  const originalProjectId=priorArtifact?.projectId||task.projectId,currentProjectId=preparedProjectId||config.projectId;
+  if(!priorArtifact||!originalProjectId||!currentProjectId||prior?.project_id!==originalProjectId||next?.project_id!==currentProjectId||prior.engine!=='gpumd.sampling'||next.engine!==prior.engine||prior.environment_id!==config.targetId||next.environment_id!==config.targetId||binding.artifactId!==prior.id||!next.id||next.id===prior.id||!unstarted(prior)||!unstarted(next)||prior.validation?.status!=='failed'||prior.validation.message!=='Selected serialized bias does not match its manifest path and SHA256'||next.validation?.status!=='not_run')return null;
   const before=snapshots(prior),after=snapshots(next);if(!before||!after||!isDeepStrictEqual(before,after)||!isDeepStrictEqual(binding.hashes,before.map(({name,sha256})=>({name,sha256})))||!isDeepStrictEqual(prior.inputs,next.inputs))return null;
   if(!isDeepStrictEqual(controlParameters(prior.parameters),controlParameters(binding.parameters))||!isDeepStrictEqual(controlParameters(next.parameters),controlParameters(parameters)))return null;
   const old=controlParameters(binding.parameters),current=controlParameters(parameters);

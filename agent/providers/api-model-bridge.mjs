@@ -28,7 +28,7 @@ export function readApiHistory(catalog,provider,id,{liveSession,secrets=[]}={}){
 }
 /** DSH owns protocol adaptation, reasoning dispatch and the native tool loop. */
 export class ApiModelBridge extends DshBridge{
- constructor({provider,profiles,interactiveQuestions=true,...options}){super(options);this.provider=provider;this.interactiveQuestions=interactiveQuestions;this.profiles=profiles;this.selection=null;this.boundCredentials=new Map();}
+ constructor({provider,profiles,interactiveQuestions=true,...options}){super(options);this.provider=provider;this.interactiveQuestions=Boolean(interactiveQuestions)&&!this.subagentMode;this.profiles=profiles;this.selection=null;this.boundCredentials=new Map();}
  transcriptSecrets(){return [...this.boundCredentials.values(),...super.transcriptSecrets()];}
  get historyKind(){return KIND;}
  choose(key){const selected=this.profiles.resolve(this.provider,key||this.model);if(this.selection&&this.selection.profile.id!==selected.profile.id)this.modelInfos=[];this.selection=selected;this.model=selected.key;return this.model;}
@@ -49,11 +49,11 @@ export class ApiModelBridge extends DshBridge{
   if(effort&&(!levels.length||!levels.includes(effort))&&!this.modelInfos?.find(v=>v.id===selected.model.id)?.reasoning?.efforts?.some(v=>v.id===effort))throw Error('此模型不支持所选推理等级');
   effort=effort||levels.find(v=>v==='off')||levels[0];
   const worker=this.toolWorker(disableWorkflow);
-  const contextKey=createHash('sha256').update(JSON.stringify([selected.key,effort,identity,worker?.url,worker?.tokens?.mcp,worker?.context,this.instructions])).digest('hex');
+  const contextKey=createHash('sha256').update(JSON.stringify([selected.key,effort,identity,worker?.url,worker?.tokens?.mcp,worker?.context,this.instructions,this.subagentMode,this.disableSubagents])).digest('hex');
   if(this.process&&this.contextKey===contextKey)return this.info;if(this.activeTurns.size)throw Error('请先停止当前回复再切换模型');
   if(this.unconfirmedTurns.size)throw Error('上一轮回复的结果仍待核对。请等待原回执，或明确断开并重连服务。');
   if(this.process||this.pending.size||this.isolationWaiter)this.stop({notify:false,preserveStart:true});
-  const runtime=this.host.resolve({executable:this.executable}),profile=prepareApiDshProfile(this.root,runtime,worker,this.instructions,{profile:credential,provider:this.provider,sessionProfileId:this.sessionProfileId,interactiveQuestions:this.interactiveQuestions});
+  const runtime=this.host.resolve({executable:this.executable}),profile=prepareApiDshProfile(this.root,runtime,worker,this.instructions,{profile:credential,provider:this.provider,sessionProfileId:this.sessionProfileId,interactiveQuestions:this.interactiveQuestions,subagentMode:this.subagentMode,disableSubagents:this.disableSubagents});
   return this.openTransport(runtime,profile,{
    contextKey,name:'DeepSeek Harness · API',initialize:{provider:profile.route,model:selected.model.id,...effort?{reasoningEffort:effort}:{},
     maxTokens:Math.min(selected.model.maxTokens||8192,32768),capabilities:{userQuestions:this.interactiveQuestions}},

@@ -1,5 +1,4 @@
 import {invoke} from './studio';
-import type {Project} from '../../contracts/dto/compute';
 import type {AgentProvider} from '../../contracts/dto/agent';
 import type {ToolPackageInspection,ToolPackageRecord,ToolPackageSummary,ToolPackageRead,ToolPackageChange,ToolConfigurationPlan,ToolConfiguration,ToolConfigurationReference,ToolConfigurationReview,ToolConfigurationIndex,ToolExecutionSkill,ToolGuidanceBinding,ToolGuidanceGrant,ToolGroupDefinition,ToolGroupCompiled,ToolGroupRecord,ToolGroupSummary} from '../../contracts/dto/tools';
 
@@ -25,12 +24,11 @@ export const toolPackages={
 export const toolConfigurations={
  context:()=>invoke<{provider:AgentProvider;providers:AgentProvider[];hasConversation:boolean;configuration_id:string|null;owner_key:string|null}>('tools.configurations.context',{}),
  list:()=>invoke<ToolConfigurationIndex[]>('tools.configurations.list',{}),
- createProject:(value:{environment_id:string;name:string;request_id:string})=>invoke<Project>('tools.configurations.createProject',value),
  plan:(value:ToolConfigurationPlan)=>invoke<ToolConfiguration>('tools.configurations.plan',value),
  execute:(value:ToolConfigurationReview)=>invoke<ToolConfiguration>('tools.configurations.execute',value),
  status:(value:ToolConfigurationReference)=>invoke<ToolConfiguration>('tools.configurations.status',value),
  activate:(value:ToolConfigurationReview)=>invoke<ToolExecutionSkill>('tools.configurations.activate',value),
- read:(value:ToolConfigurationReference)=>invoke<ToolExecutionSkill>('tools.configurations.read',value),
+ read:(value:ToolConfigurationReference & {for_workflow?:true})=>invoke<ToolExecutionSkill>('tools.configurations.read',value),
  bind:(value:ToolGuidanceBinding)=>invoke<{status:'bound';configuration_id:string}>('tools.configurations.bind',value),
  grant:(value:ToolGuidanceGrant)=>invoke<{status:'granted';duration:'delegation';expires_at:null}|{status:'granted';duration?:'temporary';expires_at:number}>('tools.configurations.grant',value)
 };

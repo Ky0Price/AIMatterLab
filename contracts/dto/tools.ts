@@ -19,7 +19,7 @@ export interface ToolPackageSummary {schema_version:1;package_id:string;name:str
 export interface ToolPackageRecord extends ToolPackageInspection {record_id:string;snapshot_root:string;immutable:true;registered_at:number;revision:number;package_root:string;package_roots:string[];versions:string[];delivery_attachment:{name:string;path:string}}
 export interface ToolPackageRead {package_id:string;package_version?:string}
 export interface ToolPackageChange {package_id:string;expected_revision:number;package_root:string}
-export interface ToolConfigurationPlan {package_id:string;package_version:string;project_id:string;environment_id:string;request_id:string}
+export interface ToolConfigurationPlan {package_id:string;package_version:string;project_id?:string;environment_id:string;request_id:string}
 export interface ToolConfigurationReference {configuration_id:string}
 export interface ToolConfigurationReview extends ToolConfigurationReference {expected_revision:number;plan_sha256:string}
 export type ToolConfigurationState='planned'|'installing'|'testing'|'tested'|'active'|'failed'|'unknown'|'stale';

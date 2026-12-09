@@ -39,7 +39,7 @@ export async function workTaskFaults({check}){
   const heading=page.getByRole('button',{name:/Workflow inputs/});await heading.click();
   const field=page.locator('[data-field="temperature"] input'),retry=page.getByRole('button',{name:'重试保存',exact:true});
   const stage=page.getByText('保存参数中…',{exact:true});
-  await exerciseFault(page,'c-d62f79421e259becf6',async()=>{
+  await exerciseFault(page,'c-73464cc23823df3813',async()=>{
    await field.fill('325');await wait(page,'edit',1);await stage.waitFor();assert.equal(await field.inputValue(),'325');
   },'展开流程参数并输入新值；写请求仍在途，本地字段已经保留新值。');
   await exerciseFault(page,'c-818ef1e1df6af70d31',async()=>{

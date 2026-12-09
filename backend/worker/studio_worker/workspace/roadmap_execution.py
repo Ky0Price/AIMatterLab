@@ -13,7 +13,8 @@ from studio_worker.compute.ssh_service import require_local_execution
 from studio_worker.compute.bound_cluster import private_engine
 from studio_worker.infrastructure.util import contained
 from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
-from studio_worker.tools.adapters import run_process_env
+from studio_worker.tools.adapters import Adapter, ENGINES, run_process_env
+from studio_worker.tools.preset_overlay import engine_overlay, provenance_record, validate_preset_overlay
 from studio_worker.tools.package_contract import encoded, sha
 from studio_worker.transport.roadmap import validate_roadmap
 from studio_worker.transport.task_schema import field_key
@@ -100,7 +101,9 @@ def step_parameters(step, parameters):
 
 
 def compile_graph(service, data, *, discover=False):
-    exact({key:value for key,value in data.items() if key not in ("node_environments","tool_group","workspace")}, ("task_id","name","original_request","revision","roadmap","parameters","target"))
+    exact({key:value for key,value in data.items() if key not in ("node_environments","tool_group","workspace","preset_overlay")}, ("task_id","name","original_request","revision","roadmap","parameters","target"))
+    overlay = data.get("preset_overlay")
+    validate_preset_overlay(overlay)
     token(data["task_id"])
     if not isinstance(data["name"],str) or not isinstance(data["original_request"],str) or not isinstance(data["parameters"],dict):
         raise ValueError("Original workflow intent and parameter binding required")
@@ -116,7 +119,7 @@ def compile_graph(service, data, *, discover=False):
         require_local_execution(service)
         exact({key: value for key, value in target.items() if key != "local_resources"},
               ("project_id","environment_id","gpu","max_seconds"))
-    if type(target["gpu"]) is not int or type(target["max_seconds"]) is not int:
+    if type(target["gpu"]) is not int or type(target["max_seconds"]) is not int and not (remote and target["max_seconds"] is None):
         raise ValueError("Explicit deployment resources required")
     if not graph["outputs"] or not graph["steps"]:
         raise ValueError("Define the deliverables and their producing tools first")
@@ -173,7 +176,7 @@ def compile_graph(service, data, *, discover=False):
     if discover:
         for source in ordered:
             engine = source['tool']
-            reason = unsupported_reason(source, remote)
+            reason = unsupported_reason(source, remote, overlay=overlay)
             if reason:
                 missing.append({'step_id': source['id'], 'tool': engine, 'reason': reason})
             elif (remote and engine not in project['policy']['engines'] and private_engine(engine) and
@@ -195,12 +198,12 @@ def compile_graph(service, data, *, discover=False):
         if remote:
             node_target, env = roadmap_cluster.cluster_target(service, target, engine, node_envs.get(source['id']))
         else:
-            if engine not in TOOLS and not engine.startswith('magus.'):
+            if engine not in TOOLS and engine not in ENGINES and not (engine.startswith('custom.') and engine_overlay(overlay, engine)):
                 raise ValueError('No local Roadmap adapter for ' + engine + '; resource tools require their original SSH scheduler')
             node_target = {**target,"environment_id":token(node_envs.get(source["id"],target["environment_id"]))}
             _, env = service.authorize({**node_target,"engine":engine,"parameters":parameters})
         try:
-            tool = resolve_tool(service, source, parameters, node_target, env, group_node, initial)
+            tool = resolve_tool(service, source, parameters, node_target, env, group_node, initial, overlay=overlay)
         except roadmap_cluster.MissingTools as error:
             if not discover:
                 raise
@@ -232,7 +235,7 @@ def compile_graph(service, data, *, discover=False):
             actual = tool["outputs"][port][1]
             if requested_format and not output_format_matches(requested_format, actual):
                 raise ValueError("Declared output format differs from registered port: "+rid)
-        filenames, invocation = freeze_invocation(source, tool, ins, outs, initial, parameters, node_target, env)
+        filenames, invocation = freeze_invocation(source, tool, ins, outs, initial, parameters, node_target, env, overlay=overlay)
         steps.append({"id":source["id"],"label":source["label"],"tool":engine,**invocation,
                       "registered_function":group_node,"depends_on":dependencies[source['id']],
                       "environment":env,"environment_sha256":sha(encoded(env)),"target":node_target,
@@ -243,14 +246,19 @@ def compile_graph(service, data, *, discover=False):
                       "outputs":{port:{"resource":rid,"name":tool["outputs"][port][0],"format":tool["outputs"][port][1]} for port,rid in outs.items()}})
         if missing:
             receipt = {'step_id':source['id'], 'verification_sha256':sha(encoded({'step':steps[-1], 'initial':initial, 'revision':data['revision']}))}
-            if invocation['entry']['kind'] == 'resource_tool':
+            if invocation['entry']['kind'] == 'resource_tool' and invocation['entry']['tested_here']:
                 receipt['activation_id'] = invocation['entry']['activation_id']
             verified.append(receipt)
     if missing:
         raise roadmap_cluster.MissingTools(missing, verified)
+    step_engines = [s["tool"] for s in steps]
+    step_schedulers = [t.get("scheduler") for t in [target, *(s.get("target") for s in steps)] if isinstance(t, dict) and t.get("scheduler")]
+    step_clusters = [t.get("cluster_id") for t in [target, *(s.get("target") for s in steps)] if isinstance(t, dict) and t.get("cluster_id")]
+    snapshot_overlay = provenance_record(overlay, engines=step_engines, schedulers=step_schedulers, cluster_ids=step_clusters)
     return {"schema_version":1,"task_id":data["task_id"],"name":data["name"],"original_request":data["original_request"],
             "revision":data["revision"],"roadmap":graph,"task_parameters":data["parameters"],"target":target,
             "dispatch_authorization_schema":1,
+            **({"preset_overlay": snapshot_overlay} if snapshot_overlay else {}),
             "workspace":data.get("workspace"),"initial":initial,"steps":steps,"goals":[resources[key] for key in graph["outputs"]],
             **({"tool_group":data["tool_group"]} if groups else {})}
 

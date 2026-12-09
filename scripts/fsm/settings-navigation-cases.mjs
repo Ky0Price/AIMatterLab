@@ -3,7 +3,7 @@ import {exerciseFault} from './fault-condition.mjs';
 import {captureTransition,registerNativeCapture} from './capture.mjs';
 
 const pages={appearance:'外观',layout:'工作区布局',language:'语言',agent:'Agent',connections:'计算连接',
- permissions:'计算权限',science:'科学资源与技能',data:'数据源',updates:'软件更新',customization:'自定义按钮'};
+ science:'科学资源与技能',data:'数据源',updates:'软件更新',customization:'自定义按钮'};
 const state=key=>key==='customization'?'app.customSettings':'app.settings.'+key;
 
 async function openSettings(page){
@@ -23,7 +23,7 @@ async function select(dialog,key){
 export async function settingsNavigationCases({check}){
  await check('fault-app-save-each-settings-section',async page=>{
   const dialog=await openSettings(page),save=dialog.getByRole('button',{name:'保存设置',exact:true});
-  const sections={appearance:'c-34d6e804d27666ea4e',layout:'c-1a3da7073f8dc10fc1',language:'c-234ce578561d4946ff',agent:'c-6b39c4ca58380f61be',connections:'c-047b5264fe4c7396d6',permissions:'c-ae9f26800f6d71293d',science:'c-373b1847c5b2340620',data:'c-230f3d12dbda021619',updates:'c-287824a478dca973aa'};
+  const sections={appearance:'c-34d6e804d27666ea4e',layout:'c-1a3da7073f8dc10fc1',language:'c-234ce578561d4946ff',agent:'c-6b39c4ca58380f61be',connections:'c-047b5264fe4c7396d6',science:'c-373b1847c5b2340620',data:'c-230f3d12dbda021619',updates:'c-287824a478dca973aa'};
   let writes=0;
   for(const [key,id] of Object.entries(sections)){
    await select(dialog,key);
@@ -34,15 +34,7 @@ export async function settingsNavigationCases({check}){
    });
   }
   await select(dialog,'connections');
-  await dialog.getByText('默认本地服务与已有集群',{exact:true}).click();
-  await dialog.getByText('作业服务高级配置',{exact:true}).click();
-  const port=dialog.getByTestId('worker-port');await port.fill('1');await save.click();
-  await port.and(page.locator('[aria-invalid=true]')).waitFor();
-  await exerciseFault(page,'c-69a69bdb41fa2ce8df',async()=>{
-   await save.click();await page.waitForFunction(()=>document.activeElement?.dataset.testid==='worker-port');
-   assert.equal(await port.inputValue(),'1');
-   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),writes);
-  });
+  assert.equal(await dialog.getByTestId('worker-port').count(),0,'retired local port is not editable');
  });
  await check('fsm-settings-all-pairs-preserve-dialog-and-draft',async page=>{
   const dialog=await openSettings(page);
@@ -57,17 +49,13 @@ export async function settingsNavigationCases({check}){
   }
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),0);
  });
- for(const type of ['port','idle','approval']){
+ for(const type of ['idle','approval']){
   await check('fsm-settings-invalid-'+type+'-from-each-section',async page=>{
    const dialog=await openSettings(page),source=type==='approval'?'agent':'connections';
    await select(dialog,source);
-   const target=dialog.getByTestId(type==='port'?'worker-port':type==='idle'?'terminal-idle-minutes':'developer-compute-workspace');
-   if(type==='port'){
-    await dialog.getByText('默认本地服务与已有集群',{exact:true}).click();
-    await dialog.getByText('作业服务高级配置',{exact:true}).click();
-   }
+   const target=dialog.getByTestId(type==='idle'?'terminal-idle-minutes':'developer-compute-workspace');
    if(type==='approval')await dialog.getByTestId('agent-approval-mode').selectOption('full');
-   else await target.fill(type==='port'?'1':'1441');
+   else await target.fill('1441');
    const invalid='app.settings.error.'+type,save=dialog.getByRole('button',{name:'保存设置',exact:true});
    for(const from of Object.keys(pages)){
     await select(dialog,from);
@@ -81,7 +69,7 @@ export async function settingsNavigationCases({check}){
    }
    await captureTransition(page,{from:invalid,to:state(source),button:'修正字段',action:async()=>{
     if(type==='approval')await dialog.getByTestId('agent-approval-mode').selectOption('manual');
-    else await target.fill(type==='port'?'8767':'30');
+    else await target.fill('30');
     await dialog.locator('[aria-invalid=true]').waitFor({state:'hidden'});
    }});
    await save.click();

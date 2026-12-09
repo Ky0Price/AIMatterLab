@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -12,7 +13,9 @@ import unittest
 from unittest.mock import patch
 
 from linux_capabilities import fixture_ssh_identity
+from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA, REVIEW_CHANGED, reserve_reviewed_update
 from studio_worker.infrastructure.store import Store
+from studio_worker.infrastructure.upgrade_inventory import read_upgrade_inventory
 from studio_worker.workspace import service_migration as migration
 from studio_worker.workspace.migrated_jobs import MigratedJobs
 from studio_worker.workspace.resource_workspace import guard_workspace_write
@@ -199,3 +202,55 @@ class PhysicalJobServiceTests(unittest.TestCase):
             alias = 'migrated-' + migration_hash([row['sourceId'], 'run', 'same'])
             self.assertEqual(str(jobs.index[alias][0].root), row['root'])
         self.assertEqual(set(self.probe(self.a)['retiredSourceRoots']), {str(root) for root in (*origins, old_target)})
+
+    def test_upgrade_review_includes_previous_handoff_work_and_rejects_a_stale_review(self):
+        original = self.legacy('first', self.a)
+        self.legacy('second', self.a)
+        job = {'id': 'original-job', 'project_id': 'p', 'cluster_id': 'queue', 'status': 'queued',
+               'submit_attempted': True, 'job_id': '17', 'nonce': '1' * 32,
+               'remote_directory': str(self.a / 'workfile' / 'original-job'),
+               'cluster_snapshot': {'scheduler': 'slurm', 'transport_kind': 'ssh-service-local',
+                                    'service_binding': {**self.host, 'root': str(original)}}}
+        legacy = Store(original)
+        with closing(legacy.db):
+            legacy.put('project', {'id': 'p', 'policy': {'clusters': ['queue']}})
+            legacy.put('cluster-run', job)
+
+        previous_root = self.parent / 'previous-target'
+        with patch.object(migration, 'physical_service_root', return_value=previous_root), patch.object(
+                migration, 'physical_namespace', return_value=previous_root.name):
+            previous = self.transfer(self.a)
+        self.legacy(previous_root.name, self.a)
+        handoff = self.transfer(self.a)
+        target = physical_service_root(self.a)
+        self.assertEqual(handoff['previous'], previous)
+        current = Store(target, protected_ssh=True)
+        with closing(current.db):
+            port = handoff['target']['port']
+
+            def inventory(*, offline=False):
+                return read_upgrade_inventory(target, JOB_RECORD_SCHEMA, self.runtime, port,
+                                              include_details=True, offline_probe=offline)
+
+            online = inventory()
+            self.assertEqual(inventory(offline=True), online)
+            self.assertEqual((online['unfinishedCount'], online['trackedCount'], online['lostCount']), (1, 1, 0))
+            source = next(source for source in previous['sources'] if source['root'] == str(original))
+            alias = 'migrated-' + migration_hash([source['sourceId'], 'cluster-run', job['id']])
+            self.assertEqual(online['taskRows'], [{'id': alias, 'kind': 'cluster-run', 'unfinished': True,
+                                                  'trackingLost': False, 'projectId': 'p'}])
+
+            target_runtime = 'b' * 20
+            review = {'source_root': str(target), 'source_port': port, 'source_runtime_id': self.runtime,
+                      'target_runtime_id': target_runtime, 'fingerprint': online['fingerprint']}
+            with reserve_reviewed_update(target, JOB_RECORD_SCHEMA, self.runtime, port, target_runtime, review):
+                pass
+            archive = Store(original, migrated_authority=previous['token'])
+            with closing(archive.db):
+                archive.put('cluster-run', {**job, 'status': 'succeeded', 'exit': {'exit_code': 0}})
+            final = inventory()
+            self.assertEqual((final['unfinishedCount'], final['trackedCount']), (0, 1))
+            self.assertNotEqual(final['fingerprint'], online['fingerprint'])
+            with self.assertRaisesRegex(RuntimeError, REVIEW_CHANGED):
+                with reserve_reviewed_update(target, JOB_RECORD_SCHEMA, self.runtime, port, target_runtime, review):
+                    self.fail('The predecessor job changed after the upgrade was reviewed')

@@ -28,7 +28,7 @@ function fixture(root, repositoryRoot) {
   git(['init', '--quiet', '--template='+template]);git(['add', 'run.py']);
   git(['-c', 'user.name=Engineering fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '--no-gpg-sign', '-m', 'Fixed engineering reference']);
   for (const name of ['manual.md', 'setup/install.md', 'setup/configure.md', 'worker-reference-tests/README.md', 'worker-reference-tests/process/README.md']) write(path.join(packageRoot, name), '# CPU engineering reference\n\nRun only the shipped worker lifecycle case; no scientific claim.\n');
-  write(path.join(packageRoot, 'SKILL.md'), '---\nname: worker-reference\ndescription: Operate the fixed CPU worker infrastructure reference and inspect actual receipts.\n---\nUse explicit project authorization and real process evidence. Scientific validation is not provided.\n');
+  write(path.join(packageRoot, 'SKILL.md'), '---\nname: worker-reference\ndescription: Operate the fixed CPU worker infrastructure reference and inspect actual receipts.\n---\nUse the current conversation authorization and real process evidence. Scientific validation is not provided.\n');
   write(path.join(packageRoot, 'worker-reference-tests/process/run.py'), code);
   const manifest = {
     schema_version:1, id:'worker-reference', name:'CPU worker infrastructure reference',
@@ -94,20 +94,46 @@ export async function runToolConfigurationIntegration({repositoryRoot, evidenceR
     assert(health,'Owned worker did not become healthy');assert.equal(health.root,stateRoot);assert.equal(health.tool_configuration_schema,1);
     check('Actual loopback worker health and fresh empty Store');
     assert.deepEqual(await http('GET','/api/projects'),[]);assert.deepEqual(await http('GET','/api/environments'),[]);assert.deepEqual(await http('GET','/api/runs'),[]);
-    worker={identity:{distribution:'Ubuntu',root:health.root},connectionTarget:{port},connectionEpoch:1,connection:{health},request:(method,route,data)=>http(method,route,data)};
+    let project;
+    worker={identity:{distribution:'Ubuntu',root:health.root},connectionTarget:{port},connectionEpoch:1,connection:{health},async request(method,route,data){
+      const receipt=await http(method,route,data);
+      if(method==='POST'&&route==='/api/projects')project=receipt;
+      return receipt;
+    }};
     const settings={distribution:'Ubuntu',workerRoot:health.root,workerPort:port,agentProvider:'codex'};
     let confirmationAllowed=false,confirmCalls=0;
     const confirm=async(plan,event)=>{confirmCalls++;assert.equal(event?.integration_request_id,runId);assert.equal(plan.status,'planned');assert.equal(plan.package_version,registered.package_version);return confirmationAllowed;};
-    const options={catalog,packages,worker,getSettings:()=>settings,current:()=>null,currentTarget:()=>null,assertIdle:()=>{},confirm,toWorkerPath:value=>value};
+    let owner=null;
+    const conversation={provider:'codex',threadId:'integration-'+runId};
+    const options={catalog,packages,worker,getSettings:()=>settings,current:()=>owner,currentTarget:()=>null,assertIdle:()=>{},confirm,toWorkerPath:value=>value};
     const controller=createToolConfigurationController(options);
     assert.equal(controller.context({}).hasConversation,false);
     const environment=await http('POST','/api/environments',{id:'c17-system-python',name:'Explicit existing system Python; engineering reference only',executables:{python}});
-    stage='explicit-project';const project=await controller.createProject({environment_id:environment.id,name:'C17 explicit fresh engineering project',request_id:'project-'+runId});
-    assert.deepEqual(project.policy.engines,['installation.check']);assert.deepEqual(project.policy.environments,[environment.id]);assert.deepEqual(project.policy.input_roots,[path.join(stateRoot,'projects',project.id,'inputs')]);
-    const originalProjects=await http('GET','/api/projects');assert.equal(originalProjects.length,1);
-    assert(trace.some(item=>item.method==='POST'&&item.route==='/api/tool-configuration/project/create'&&item.status===200));assert(!trace.some(item=>item.method==='POST'&&item.route==='/api/projects'));
-    check('Explicit controller createProject grants only new engineering project',{project_id:project.id,environment_id:environment.id});
-    stage='plan';const plan=await controller.plan({package_id:registered.package_id,package_version:registered.package_version,project_id:project.id,environment_id:environment.id,request_id:'configure-'+runId});
+    const planRequest={package_id:registered.package_id,package_version:registered.package_version,environment_id:environment.id,request_id:'configure-'+runId};
+    stage='no-conversation';const beforePlan=trace.length;
+    await assert.rejects(controller.plan(planRequest),/Open a conversation/);
+    assert.equal(trace.length,beforePlan);
+    assert.deepEqual(await http('GET','/api/projects'),[]);
+    check('Planning without a conversation does not contact the worker or allocate a scope');
+    stage='conversation-plan';owner=conversation;
+    assert.equal(controller.context({}).hasConversation,true);
+    const plan=await controller.plan(planRequest);
+    const originalProjects=await http('GET','/api/projects');assert.deepEqual(originalProjects,[]);
+    assert(project,'The worker must return the private scope created for the plan');
+    assert.equal(plan.target.project_id,project.id);assert.equal(plan.target.environment_id,environment.id);
+    assert.match(project.id,/^workflow-scope-[a-f0-9]{48}$/);
+    assert.equal(project.conversation_scope.owner,sha(JSON.stringify([conversation.provider,conversation.threadId])));
+    assert.equal(project.conversation_scope.targetId,environment.id);
+    assert.deepEqual(project.policy,{engines:['installation.check'],gpus:[],max_seconds:30,max_concurrent:1,
+      input_roots:[path.join(stateRoot,'projects',project.id,'inputs')],environments:[environment.id]});
+    for(const route of ['/api/projects','/api/tool-configuration/plan'])assert.equal(trace.filter(item=>item.method==='POST'&&item.route===route&&item.status===200).length,1);
+    check('Current conversation plan allocates exactly one narrow CPU engineering scope',{project_id:project.id,environment_id:environment.id});
+    stage='different-conversation';owner={...conversation,threadId:'different-'+runId};
+    assert.deepEqual(controller.list(),[]);
+    await assert.rejects(controller.status({configuration_id:plan.configuration_id}),/Unknown tool configuration reference/);
+    owner=conversation;
+    check('Another conversation cannot list or read the original configuration');
+    stage='plan-receipt';
     assert.equal(plan.status,'planned');assert.equal(plan.scientific_status,'not_run');assert(plan.tests.every(test=>test.status==='not_run'&&typeof test.reason==='string'&&test.reason));assert.equal(fs.existsSync(plan.installed_prefix),false);assert.deepEqual(await http('GET','/api/runs'),[]);
     report.configuration_id=plan.configuration_id;check('Real worker independently registers snapshot and plans without install or execution');
     const mutation=value=>({configuration_id:value.configuration_id,expected_revision:value.revision,plan_sha256:value.plan_sha256});
@@ -116,7 +142,8 @@ export async function runToolConfigurationIntegration({repositoryRoot, evidenceR
     check('Actual controller confirmation callback decline prevents execution');
     stage='confirm-execute';confirmationAllowed=true;let result=await controller.execute(mutation(plan),{integration_request_id:runId});started=true;
     assert.equal(confirmCalls,2);const completion=Date.now()+40000;
-    while(result.status==='testing'&&Date.now()<completion){await delay(100);result=await controller.status({configuration_id:plan.configuration_id});}
+    assert.equal(trace.filter(item=>item.method==='POST'&&item.route==='/api/tool-configuration/execute'&&item.status===200).length,1);
+    while(['testing','unknown'].includes(result.status)&&Date.now()<completion){await delay(100);result=await controller.status({configuration_id:plan.configuration_id});}
     assert.equal(result.status,'tested',JSON.stringify(result));terminal=true;
     assert.equal(result.install.status,'passed');assert.equal(result.install.method,'private-copy-sha256');assert(result.tests.length&&result.tests.every(test=>test.status==='passed'&&test.run_id&&test.reason===null));
     check('Confirmed real private installation and fixed subprocess functional tests passed',{tests:result.tests.map(({id,function_id,run_id,status,reason})=>({id,function_id,run_id,status,reason}))});
@@ -141,7 +168,7 @@ export async function runToolConfigurationIntegration({repositoryRoot, evidenceR
     let operation=await http('POST','/api/runs/prepare',{spec:newSpec});assert.deepEqual(operation.command,recipe.worker_argv);assert.notEqual(operation.id,run.id);
     assert.equal((await http('POST','/api/run/validate',{run_id:operation.id})).validation.status,criteria.run.validation_status);
     operation=await http('POST','/api/run/submit',{run_id:operation.id});const operationDeadline=Date.now()+40000;
-    while(['queued','running'].includes(operation.status)&&Date.now()<operationDeadline){await delay(100);operation=await http('POST','/api/run/status',{run_id:operation.id});}
+    while(['queued','running','unknown'].includes(operation.status)&&Date.now()<operationDeadline){await delay(100);operation=await http('POST','/api/run/status',{run_id:operation.id});}
     assert.equal(operation.status,criteria.run.status);terminal=true;
     const actualOutput=JSON.parse((await http('POST','/api/run/file',{run_id:operation.id,name:recipe.output_files[0].name})).text);
     for(const [key,value]of Object.entries(criteria.output.required_fields))assert.equal(actualOutput[key],value);

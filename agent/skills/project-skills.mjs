@@ -17,6 +17,7 @@ const descriptions = {
  read_project_skill: 'Read a local SKILL.md by name and return its absolute path. Use the same scope and resource_id as in the catalog.',
  write_project_skill: 'Save a local SKILL.md and return its absolute path. Choose scope=user, scope=current, or scope=resource with the acquired resource_id. Use the verified tool setup route to publish its execution skill. Pass the previous SHA-256 in expected_sha256, or null to create.',
 };
+export const projectSkillNames=Object.freeze(Object.keys(descriptions));
 
 // Deliberately accept simple, single-line YAML fields only. Never inspect body text
 // for metadata or silently interpret aliases, duplicate keys or multiline scalars.

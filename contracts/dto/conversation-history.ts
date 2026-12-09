@@ -17,6 +17,7 @@ export interface ConversationHistoryPage {
  conversation:Conversation;
  turns:ConversationHistoryTurn[];
  liveTurn?:ConversationHistoryTurn;
+ recoveredSubmissions?:ConversationHistoryItem[];
  before:string|null;
  atLatest:boolean;
  bookmarks:ConversationBookmark[];

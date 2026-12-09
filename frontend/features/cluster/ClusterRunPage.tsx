@@ -1,4 +1,4 @@
-import {observedRunRevision} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {observedRunRevision,scientificRunPresentation} from '../../../contracts/compute/run-operation-receipt.mjs';
 import Button from '../../ui/Button';
 import ActionBar from '../../ui/ActionBar';
 import StatusBadge from '../../ui/StatusBadge';
@@ -259,6 +259,9 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  const logReadFailed=failedLog===scope;
  const submissionUnconfirmed=unconfirmedSubmissions.has(scope);
  const verifyJobAndLogs=<Button disabled={!connected||inspecting||busy} onClick={()=>void inspect(true)}>{t(run.status==='tracking_interrupted'?'读取原作业与日志':'核对作业与日志')}</Button>;
+ // Older receipts can record a node check result without a separate scientific result.
+ const science=scientificRunPresentation(run);
+ const targetValidation=Object.hasOwn(run,'compute_node_validation')?run.compute_node_validation:run.scientific_validation;
  return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow"><RunOrigin run={run}/> · {run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><StatusBadge status={run.status}/>{conversationLink?.(activeId)}</div>
  {observed}
  {recovery}
@@ -271,7 +274,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  <RunTrackingNotice run={run}/>
  {(readOnly||run.migration_origin)&&<Notice compact   data-testid="run-readonly-observation">{t('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>}
  <LoadingState busy={busy} label={operationLabel?.text||''}/>
- <ol className="run-flow">{['输入快照','审阅与资源检查','SSH 上传与提交','执行节点科学验证','计算与结果监控'].map(v=><li key={v}>{t(v)}</li>)}</ol>
+ <ol className="run-flow">{['输入快照','审阅与资源检查','SSH 上传与提交','计算节点检查','计算与结果监控'].map(v=><li key={v}>{t(v)}</li>)}</ol>
  {run.queue_target_snapshot&&<section className="card resolved-queue-target" data-testid="resolved-queue-target"><strong>{run.queue_target_snapshot.queue} · {run.queue_target_snapshot.id}</strong><span>{t(run.queue_target_snapshot.usage_class==='owned'?'自有':run.queue_target_snapshot.usage_class==='paid'?'付费':'未知')} · {run.cluster_id} · v{run.queue_profile_version}</span><small>{t('环境')} · {Object.entries(run.queue_target_snapshot.environment.executables).map(([name,path])=>name+' '+path).join(' · ')}</small></section>}
  <section className="card">
   <h3>{t('运行参数')}</h3>
@@ -282,7 +285,13 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  <section className="card">
   <h3>{t('验证与监控')}</h3>
   {(!logReadFailed||log)&&verifyJobAndLogs}
-  <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p><p>{t('科学验证')} · {run.scientific_validation.status}</p><p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
+  <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p>
+  <p>{t('计算节点检查')} · {targetValidation?.status??t('未记录')}</p>
+  {targetValidation?.message&&<p>{targetValidation.message}</p>}
+  <p>{t('科学验证')} · {science.status??t('未记录')}</p>
+  {science.historicalStatus&&<p>{t('历史验证回执原文')} · {science.historicalStatus}</p>}
+  {targetValidation?.derivatives?.status&&<p>{t('有限差分')} · {targetValidation.derivatives.status}</p>}
+  <p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
   {run.migration_origin&&run.status!=='tracking_interrupted'&&<p>{t('原作业标识')} · <code>{run.migration_origin.run_id}</code></p>}
   {logReadFailed&&log&&<Notice compact severity="warning">{t('日志连接暂不可用')} · {t('上次记录')}</Notice>}
    {log?<><pre className="console" onMouseUp={e=>setLogEvidenceRange(evidencePreSelection(e.currentTarget))}>{log}</pre>{(!readRun||!readOnly)&&<EvidenceSelection source={{kind:'log',runId:run.id,target:'cluster'}} text={log} range={logEvidenceRange}/>}</>:

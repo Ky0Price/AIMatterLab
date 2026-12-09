@@ -121,7 +121,6 @@ test('existing typed renderer clients dispatch through the real extracted transp
  const challenge={taskId:'task',challengeId:'challenge'},selection={taskId:'task',selectionId:'selected'};
  const config={target:'local',projectId:'project',targetId:'env',inputSource:'local',directoryName:'minimal',maxSeconds:1,gpu:0,resources:{cpus:1,gpus:1,memory_mb:16,queue:'',account:''}};
  const draft={taskId:'task',value:config,expectedRevision:0,mutationId:'mutation'};
- const project={taskId:'task',spec:{name:'test',policy:{engines:['pygas.build'],gpus:[0],max_seconds:1,max_concurrent:1,input_roots:['/fixture'],environments:['env']}},config,expectedRevision:0,requestId:'request'};
  const cases=[
   ['frontend/api/task-stage-client.ts',m=>m.taskStageApi.inspect,[task],'task.stage.inspect',task],
   ['frontend/api/task-stage-client.ts',m=>m.taskStageApi.save,[save],'task.stage.save',save],
@@ -140,7 +139,6 @@ test('existing typed renderer clients dispatch through the real extracted transp
   ['frontend/api/deployment-client.ts',m=>m.deploymentApi.read,['task'],'task.deployment.context',task],
   ['frontend/api/deployment-client.ts',m=>m.deploymentApi.open,['task'],'task.deployment.open',task],
   ['frontend/api/deployment-client.ts',m=>m.deploymentApi.saveDraft,[draft],'task.deployment.draft',draft],
-  ['frontend/api/deployment-client.ts',m=>m.deploymentApi.createProject,[project],'task.deployment.createProject',project]
  ];
  for(const [file,select,args,method,data]of cases){assert.equal(await select(f.load(file))(...args),answer);assert.deepEqual(calls.at(-1),{method,data},method);}
 });
@@ -160,14 +158,14 @@ test('DTO dependency graph stays type-only and within shared contracts',()=>{
 
 test('tool clients dispatch exact typed package, group and human configuration requests through the renderer transport',async()=>{
  const calls=[],answer={receipt:'typed-tool-answer'},f=clientModules({async invoke(method,data){calls.push({method,data});return answer;}}),{toolPackages:p,toolConfigurations:c,toolGroups:g}=f.load('frontend/api/tools.ts');
- const root='/selected/data-tool-package',read={package_id:'data-tool',package_version:'a'.repeat(64)},change={package_id:'data-tool',package_root:root,expected_revision:1},ref={configuration_id:'configuration-001'},review={...ref,expected_revision:2,plan_sha256:'b'.repeat(64)},plan={...read,project_id:'cpu-check',environment_id:'cpu',request_id:'request-001'},binding={...ref,providers:['codex']},grant={...ref,purpose:'repair',resource_ids:['specific-guide']},definition={schema_version:1,id:'group'},project={environment_id:'cpu',name:'CPU reference',request_id:'project-001'};
+ const root='/selected/data-tool-package',read={package_id:'data-tool',package_version:'a'.repeat(64)},change={package_id:'data-tool',package_root:root,expected_revision:1},ref={configuration_id:'configuration-001'},review={...ref,expected_revision:2,plan_sha256:'b'.repeat(64)},plan={...read,project_id:'cpu-check',environment_id:'cpu',request_id:'request-001'},binding={...ref,providers:['codex']},grant={...ref,purpose:'repair',resource_ids:['specific-guide']},definition={schema_version:1,id:'group'};
  const cases=[
   [p.choose,[], 'tools.packages.choose',{}],[p.inspect,[root],'tools.packages.inspect',{package_root:root}],[p.register,[root],'tools.packages.register',{package_root:root}],[p.update,[change],'tools.packages.update',change],[p.relocate,[change],'tools.packages.relocate',change],[p.list,[],'tools.packages.list',{}],[p.read,[read],'tools.packages.read',read],
-  [c.context,[],'tools.configurations.context',{}],[c.list,[],'tools.configurations.list',{}],[c.createProject,[project],'tools.configurations.createProject',project],[c.plan,[plan],'tools.configurations.plan',plan],[c.execute,[review],'tools.configurations.execute',review],[c.status,[ref],'tools.configurations.status',ref],[c.activate,[review],'tools.configurations.activate',review],[c.read,[ref],'tools.configurations.read',ref],[c.bind,[binding],'tools.configurations.bind',binding],[c.grant,[grant],'tools.configurations.grant',grant],
+  [c.context,[],'tools.configurations.context',{}],[c.list,[],'tools.configurations.list',{}],[c.plan,[plan],'tools.configurations.plan',plan],[c.execute,[review],'tools.configurations.execute',review],[c.status,[ref],'tools.configurations.status',ref],[c.activate,[review],'tools.configurations.activate',review],[c.read,[ref],'tools.configurations.read',ref],[c.bind,[binding],'tools.configurations.bind',binding],[c.grant,[grant],'tools.configurations.grant',grant],
   [g.compile,[definition],'tools.groups.compile',{definition}],[g.save,[definition,3],'tools.groups.save',{definition,expected_revision:3}],[g.read,['group'],'tools.groups.read',{id:'group'}],[g.list,[],'tools.groups.list',{}]
  ];
  for(const [method,args,channel,data]of cases){assert.equal(await method(...args),answer);assert.deepEqual(calls.at(-1),{method:channel,data});}
- assert.equal(calls.length,21);assert([...f.modules.keys()].every(file=>!file.includes(path.sep+'backend'+path.sep)&&!file.includes(path.sep+'contracts'+path.sep)));
+ assert.equal(calls.length,cases.length);assert.equal(c.createProject,undefined);assert([...f.modules.keys()].every(file=>!file.includes(path.sep+'backend'+path.sep)&&!file.includes(path.sep+'contracts'+path.sep)));
 });
 
 test('workspace tool-workflow clients keep explicit creation and reviewed execution separate from readonly navigation/status',async()=>{

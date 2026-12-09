@@ -18,7 +18,8 @@ function fixture(){
  const runs=new Map(),keys=[],calls=[],hooks={};
  const worker={connection:{id:'fixture'},identity:{kind:'wsl',distribution:'fixture',root:'/worker'},connectionEpoch:1,async request(method,route,args){
   calls.push(route);
-  if(route==='/api/projects')return [{id:'compute',policy:{engines:['pydyn.md'],environments:['env'],gpus:[0],max_seconds:30,max_concurrent:2}}];
+  if(route==='/api/environments'&&method==='GET')return [{id:'env'}];
+  if(route==='/api/projects'&&method==='POST')return structuredClone(args);
   if(route.endsWith('/prepare')){keys.push(args.spec.idempotency_key);const run={...structuredClone(args.spec),id:'run-'+keys.length,status:'draft',validation:{status:'not_run'},snapshots:[{name:'run.py',sha256:'a'.repeat(64),size:4}]};runs.set(run.id,run);return structuredClone(run);}
   const run=runs.get(args.run_id);
   if(route.endsWith('/status'))return structuredClone(run);

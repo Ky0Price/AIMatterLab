@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import {OptimizationTable,validOptimization} from './MagusOptimization';
 import type {MagusMatterSim} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
@@ -18,6 +19,6 @@ export default function MatterSimResults({report:q}:{report:MagusMatterSim}){
   <p>P = {q.pressure_GPa} GPa · H = (E + PV) / N</p>
   <table style={tableStyle}><thead><tr>{['帧','化学式','总能量 (eV)','焓 (eV/atom)','最大原子力 (eV/Å)'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.formula}</td><td>{f.energy_eV.toFixed(6)}</td><td>{f.enthalpy_eV_atom.toFixed(6)}</td><td>{f.max_force_eV_A.toFixed(6)}</td></tr>)}</tbody></table>
   {q.mode==='relax'&&<OptimizationTable variable={q.variable_cell} rows={q.frames} testId="mattersim-optimization"/>}
-  <details><summary>{t('应力分量')} · eV/Å³</summary><table style={tableStyle}><thead><tr><th>{t('帧')}</th>{['xx','yy','zz','yz','xz','xy'].map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td>{f.stress_eV_A3.map((v,i)=><td key={i}>{v.toFixed(6)}</td>)}</tr>)}</tbody></table></details>
+  <Disclosure summary={<> {t('应力分量')} · eV/Å³</>}><table style={tableStyle}><thead><tr><th>{t('帧')}</th>{['xx','yy','zz','yz','xz','xy'].map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td>{f.stress_eV_A3.map((v,i)=><td key={i}>{v.toFixed(6)}</td>)}</tr>)}</tbody></table></Disclosure>
  </section>;
 }

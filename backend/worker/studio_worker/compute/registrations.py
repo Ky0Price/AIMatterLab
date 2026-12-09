@@ -48,9 +48,11 @@ class RegistrationsMixin:
         local_policy(policy)
         if not _gpu_ids(policy["gpus"]):
             raise ValueError("GPU IDs must be a list of nonnegative integers within the safe integer range")
-        if int(policy["max_seconds"]) <= 0 or int(policy["max_concurrent"]) <= 0:
+        site_default = (policy["max_seconds"] is None and value.get("conversation_scope") and policy.get("clusters") and not policy["environments"])
+        if (not site_default and (type(policy["max_seconds"]) is not int or policy["max_seconds"] <= 0)) or int(policy["max_concurrent"]) <= 0:
             raise ValueError("Resource limits must be positive")
-        policy["max_seconds"] = int(policy["max_seconds"])
+        if not site_default:
+            policy["max_seconds"] = int(policy["max_seconds"])
         policy["max_concurrent"] = int(policy["max_concurrent"])
         from studio_worker.compute.bound_cluster import private_engine
         if any(e not in SUPPORTED_ENGINES and not private_engine(e) for e in policy["engines"]):

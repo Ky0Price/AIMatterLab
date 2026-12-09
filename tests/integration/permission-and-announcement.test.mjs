@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createUserPermissions} from '../../backend/main/compute/user-permissions.mjs';
+import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
 import {announceUpdateOnce,installerCompletedInAppUpdate,updateAnnouncement} from '../../desktop/platform/update-announcement.mjs';
 
 async function fixture(t){
@@ -21,7 +22,7 @@ test('User base permissions and persisted additional approvals check path, opera
  let perms=createUserPermissions({catalog,desktopRoot});
  for(const action of ['read','write','execute']){
   assert.equal(perms.desktop(action,inside),true);
-  assert.equal(perms.desktop(action,outside),false);
+  assert.equal(perms.desktop(action,outside),action==='read');
   assert.equal(perms.compute(action,'/data/workspace','/data/workspace/x'),true);
   assert.equal(perms.compute(action,'/data/workspace','/data/workspace-other/x'),action==='read');
  }
@@ -39,6 +40,21 @@ test('User base permissions and persisted additional approvals check path, opera
  assert.equal(perms.list(current).find(record=>record.id==='read').lifetime,'conversation');
  assert.equal(perms.list(current).find(record=>record.id==='exec').lifetime,'operation');
  assert.deepEqual(perms.list(other),[]);
+});
+
+test('two chats keep different approval modes on the same workspace across restart',async t=>{
+ const {root,catalog,reopen}=await fixture(t),workspace='a'.repeat(64);
+ const a={provider:'kimi',threadId:'one'},b={provider:'kimi',threadId:'two'};
+ let permissions=createUserPermissions({catalog,desktopRoot:root});
+ const access=developerComputeAccess({preference:scope=>permissions.approvalPreference(scope),
+  workspaceId:()=>null,userTurn:()=>true,mode:()=>'manual'});
+ const unchanged=access.revision(workspace,b);
+ permissions.saveApprovalPreference(a,{agentApprovalMode:'full',developerComputeWorkspaceId:workspace});
+ permissions=createUserPermissions({catalog:reopen(),desktopRoot:root});
+ assert.equal(access.approvalMode(a,workspace),'full');assert.equal(access.approvalMode(b,workspace),'manual');
+ const previous=access.revision(workspace,a);
+ permissions.saveApprovalPreference(a,{agentApprovalMode:'manual',developerComputeWorkspaceId:null});
+ assert.notEqual(access.revision(workspace,a),previous);assert.equal(access.revision(workspace,b),unchanged);
 });
 
 test('The installed version notes remain available and a completed in-app update may show them once',async t=>{

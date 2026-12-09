@@ -10,13 +10,19 @@ from studio_worker.tools import adapters, trajectory_density as density
 from studio_worker.tools.package_contract import encoded, sha
 
 
-def thermo(path):
+from studio_worker.tools.preset_overlay import engine_overlay
+
+
+def thermo(path, *, overlay=None):
+    eng_overlay = engine_overlay(overlay, "gpumd.md")
+    relax_cols = bool(eng_overlay.get("relax_thermo_columns"))
     samples = 0
     width = None
     with density.ObservedLines(path) as source:
         while (line := source.line()):
             values = [density.finite(word) for word in line.split()]
-            if len(values) not in (12, 18) or width not in (None, len(values)):
+            valid_width = len(values) >= 6 if relax_cols else len(values) in (12, 18)
+            if not valid_width or width not in (None, len(values)):
                 raise ValueError("Incomplete GPUMD thermodynamic row")
             samples += 1
             width = len(values)
@@ -67,8 +73,11 @@ def file_identity(path):
 
 
 def tool_identity(engine, environment, parameters=None):
-    is_magus = engine in adapters.magus.ENGINES
-    training = adapters.magus.trains_nep({'engine':engine,'parameters':parameters})
+    is_magus = engine in adapters.MAGUS_ENGINES
+    training = False
+    if is_magus:
+        from studio_worker.tools import magus_adapter as magus
+        training = magus.trains_nep({'engine':engine,'parameters':parameters})
     executable = ('python' if training else 'magus') if is_magus else TOOLS[engine]['executable']
     exe = adapters.Adapter(engine).executable(environment,executable)
     tool = TOOLS.get(engine, {'files':{}})
@@ -79,31 +88,39 @@ def tool_identity(engine, environment, parameters=None):
         components[source.name] = file_identity(source)["sha256"]
     if is_magus:
         from studio_worker.workspace import roadmap_magus
-        adapters.magus.source_manifest(environment)
-        components['registered_runtime'] = sha(encoded(adapters.magus.runtime_identity(environment)))
+        magus.source_manifest(environment)
+        components['registered_runtime'] = sha(encoded(magus.runtime_identity(environment)))
         components['declaration'] = environment['magus_source']['declaration_sha256']
-        for source in (Path(roadmap_magus.__file__), Path(adapters.magus.__file__), *(Path(adapters.magus.__file__).with_name(n) for n in ('magus_cpu_input.py','magus_cpu_output.py','magus_utilities.py','magus_selftest.py','magus_vasp_input.py','magus_training.py','magus_structure_ops.py','magus_substrate.py','magus_getslab.py','magus_analysis.py'))):
+        for source in (Path(roadmap_magus.__file__), Path(magus.__file__), *(Path(magus.__file__).with_name(n) for n in ('magus_cpu_input.py','magus_cpu_output.py','magus_utilities.py','magus_selftest.py','magus_vasp_input.py','magus_training.py','magus_structure_ops.py','magus_substrate.py','magus_getslab.py','magus_analysis.py'))):
             components[source.name] = file_identity(source)['sha256']
     identity = {"tool":engine,"executable":exe,"resolved_executable":str(path),
                 "executable_sha256":file_identity(path)["sha256"],"components":components}
     return {**identity,"version":sha(encoded(identity))}
 
 
-def md_ports(control, outputs):
-    # This file closure covers native single-potential runs. Constructs such as
-    # includes, restarts with extra files, or separated dumps need a declared adapter.
+def md_ports(control, outputs, *, overlay=None):
+    # Cover standard GPUMD commands and ensembles, plus any commands/ensembles registered via preset_overlay.
+    eng_overlay = engine_overlay(overlay, "gpumd.md")
     identity, raw = stable_file_snapshot(control["path"], include_bytes=True, max_bytes=2*1024*1024)
     if identity["sha256"] != control["sha256"]:
         raise ValueError("MD control file changed while composing the review")
     commands = [line.split("#",1)[0].split() for line in raw.decode().splitlines()]
     rows = [row for row in commands if row]
-    supported = {"potential","time_step","velocity","ensemble","dump_thermo","dump_exyz","run"}
+    supported = {
+        "potential", "time_step", "velocity", "ensemble", "dump_thermo", "dump_exyz",
+        "dump_restart", "dump_force", "dump_position", "compute", "fix", "deform",
+        "replicate", "run",
+    } | set(eng_overlay.get("gpumd_allowed_commands") or ())
+    allowed_ensembles = {
+        "nve", "nvt_ber", "nvt_nhc", "nvt_lan", "nvt_bdp",
+        "npt_ber", "npt_scr", "npt_mttk",
+    } | set(eng_overlay.get("gpumd_allowed_ensembles") or ())
     for row in rows:
         if row[0] not in supported:
             raise ValueError("Unregistered GPUMD workflow input closure: "+row[0])
-        if row[0] == "ensemble" and (len(row)<2 or row[1] not in ("nve","nvt_ber","nvt_nhc")):
+        if row[0] == "ensemble" and (len(row)<2 or row[1] not in allowed_ensembles):
             raise ValueError("Unregistered ensemble for this workflow input closure")
-        if row[0] == "dump_exyz" and len(row)>5 and row[5]!="0":
+        if row[0] == "dump_exyz" and len(row)>5 and row[5]!="0" and not eng_overlay.get("gpumd_allowed_commands"):
             raise ValueError("Separate trajectory files need another output adapter")
     potentials = [row[1:] for row in rows if row[0]=="potential"]
     if len(potentials)!=1 or len(potentials[0])!=1:

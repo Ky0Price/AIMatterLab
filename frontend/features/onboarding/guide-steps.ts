@@ -10,7 +10,7 @@ export type SetupLessonLocation = {
   shortCase?: string;
   source?: 'tour';
 };
-export type GuideStep = SetupLessonLocation['destination'] | 'account' | 'wsl' | 'choose-wsl' | 'choose-ssh';
+export type GuideStep = SetupLessonLocation['destination'] | 'account' | 'choose-ssh';
 type Target = readonly [id: string, zh: string, en: string];
 type Step = {title: readonly [zh: string, en: string]; targets: readonly Target[]};
 
@@ -35,7 +35,7 @@ const steps: Record<GuideStep, Step> = {
     ['connect-worker','先点击这里连接作业服务。接通后，此页会提供「重新发现并登记」。','Connect the job service here first. Discovery becomes available on this page once connected.']
   ]},
   extensions: {title:['获取科学工具','Find a scientific tool'], targets:[
-    ['tool-sources','展开这个列表，查找所需工具的源码和安装说明。','Expand this list to find the source repository and installation guide for your tool.']
+    ['tool-sources','在这里查找工具源码和安装说明。也可以从「工作区 → 工具与资源 → 第三方工具包」回到这里。','Find tool source repositories and installation guides here. To return, open Workspace → Tools & resources → Third-party tool packages.']
   ]},
   runs: {title:['查看运行结果','Inspect run results'], targets:[
     ['run-record','打开这条运行记录，查看状态、日志和结果。','Open this run to inspect its status, logs and results.'],
@@ -63,7 +63,7 @@ const steps: Record<GuideStep, Step> = {
     ['ssh-shell','保留这个登录终端。在资源的作业服务设置查看错误或已登记的服务版本。','Keep this login terminal open. Check service errors or the registered version in this resource’s job service settings.']
   ]},
   'ssh-settings': {title:['配置远程连接','Configure the remote connection'], targets:[
-    ['cluster-connect-worker','先连接本地作业服务，再读取已保存的集群配置。','Connect the local job service here to load saved cluster profiles.'],
+    ['cluster-connect-worker','先接入 SSH 作业服务，再读取此服务已登记的集群配置。','Attach the SSH job service to read its registered cluster profiles.'],
     ['cluster-profile','选择要使用的集群配置，核对主机和登录信息。','Choose the cluster profile here and check its host and sign-in details.'],
     ['cluster-host','点击「显示私有连接字段」后，填写 SSH 主机与用户名。','Show the private connection fields, then enter the SSH host and username.']
   ]},
@@ -77,8 +77,7 @@ const steps: Record<GuideStep, Step> = {
     ['resource-configure-tools','在选中的资源卡打开科学工具配置。','Open tool setup in the selected resource card.']
   ]},
   'ssh-terminal-practice': {title:['在工作区练习终端操作','Practice terminal operations in your workspace'],targets:[
-    ['composer','编辑这条草稿，核对资源与工作区范围，再发送。区外操作会在输入区等待明确确认。','Edit the draft, check the resource and workspace scope, then send it. Operations outside the workspace ask for explicit confirmation here.'],
-    ['session-workspace','在这里核对实际会话目录并复制路径。可以在对话中问「本次计算文件在哪？」。','Check and copy the actual conversation path here. Ask where the calculation files are in chat.']
+    ['composer','编辑这条草稿，核对资源与工作区范围，再发送。区外操作会在输入区等待明确确认。','Edit the draft, check the resource and workspace scope, then send it. Operations outside the workspace ask for explicit confirmation here.']
   ]},
   account: {title:['配置账号','Configure account'], targets:[
     ['codex-api-key','填写 OpenAI API Key，然后点击「开始登录」。','Enter your OpenAI API key, then choose Start sign-in.'],
@@ -89,14 +88,6 @@ const steps: Record<GuideStep, Step> = {
     ['login-region','选择账号所在地区，再开始设备授权登录。','Choose the region of your account before starting device sign-in.'],
     ['api-profile','打开已保存的服务商配置，核对地址和模型。','Open the saved provider to review its endpoint and model.'],
     ['add-api','从这里添加服务商，选择与你的订阅相符的配置。','Add a provider here, then choose the preset for your subscription.']
-  ]},
-  wsl: {title:['选择 WSL 发行版','Choose a WSL distribution'], targets:[
-    ['wsl-distribution','在这里选择已安装的发行版，再核对下方连接范围。','Choose an installed distribution here, then review the connection scope below.'],
-    ['wsl-review','核对页面上的连接信息。需要重新读取时，点击这里。','Review the connection information. Use this button to read it again.']
-  ]},
-  'choose-wsl': {title:['选择本地连接','Choose a local connection'], targets:[
-    ['saved-wsl','使用这条已保存的连接，或在上方添加其他发行版。','Use this saved connection, or add another distribution above.'],
-    ['add-wsl','点击这里添加本机的 WSL 发行版。','Add a WSL distribution on this computer here.']
   ]},
   'choose-ssh': {title:['配置 SSH 连接','Set up SSH'], targets:[
     ['saved-ssh','从这里登录已保存的远程资源。','Use this button to sign in to the saved remote resource.'],

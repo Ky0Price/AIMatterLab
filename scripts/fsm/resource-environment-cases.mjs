@@ -86,43 +86,6 @@ export async function environmentScenarios(check) {
     await edge('.saving','','保存成功',async()=>{await finish('save');await form.waitFor({state:'detached'});});
   });
 
-  await check('fsm-ops-wsl-guide-plan-and-receipt',async page=>{
-    await page.evaluate(()=>{
-      const gates=window.__envGates={},gate=name=>new Promise(resolve=>gates[name]=resolve);
-      const raw={planId:'fixture-plan',scope:'task',ownerName:'示例流程',phase:'review',status:'review',intent:'existing',distributions:['Fixture WSL'],target:{distribution:'Fixture WSL',root:'/fixture/service',port:8877},connection:'disconnected'};
-      let reads=0,connection={...raw};
-      window.studio.invoke=async(method,data)=>{
-        if(method==='compute.connection.plan'){
-          await gate('read');
-          if(++reads===1)throw Error('Fixture WSL temporarily unavailable');
-          if(reads===2)return {...raw,needsLegacyPort:true,locked:true,target:{...raw.target,port:null}};
-          return raw;
-        }
-        if(method==='compute.connection.connect'){connection={...raw,phase:'checking_existing',status:'connecting',connection:'checking'};await gate('connect');return connection={...raw,status:'connected',phase:'finished',connection:'connected',serviceVersion:'current'};}
-        if(method==='compute.connection.status')return connection;
-        if(method==='compute.connection.cancel')return {};
-        throw Error('Unexpected connection IPC '+method);
-      };
-      return window.renderTest('ComputeConnectionGuide',{taskId:'fixture-task',onClose:()=>window.testRoot.render(null)});
-    });
-    const panel=page.getByTestId('compute-connection-guide'),button=name=>panel.getByRole('button',{name,exact:true});
-    const edge=(from,to,label,action)=>captureTransition(page,{from:'ops.wsl'+from,to:'ops.wsl'+to,button:label,action});
-    const wait=name=>page.waitForFunction(name=>typeof window.__envGates[name]==='function',name);
-    const finish=name=>page.evaluate(name=>{window.__envGates[name]();delete window.__envGates[name];},name);
-    await wait('read');
-    await edge('.loading','.error','计划不可用',async()=>{await finish('read');await panel.getByRole('alert').waitFor();});
-    await edge('.error','.loading','重新读取',async()=>{await button('重新读取').click();await wait('read');});
-    await edge('.loading','.legacyPort','历史服务端口缺失',async()=>{await finish('read');await panel.getByLabel('核对原服务端口').waitFor();});
-    await edge('.legacyPort','.legacyPort','核对原服务端口',()=>panel.getByLabel('核对原服务端口').fill('8877'));
-    await edge('.legacyPort','.loading','核对端口并更新摘要',async()=>{await button('核对端口并更新摘要').click();await wait('read');});
-    await edge('.loading','','计划审核可用',async()=>{await finish('read');await panel.getByRole('region',{name:'连接摘要'}).waitFor();});
-    const advanced=panel.locator('summary').filter({hasText:'原服务目录与端口'});
-    await edge('','.advanced','高级：原服务目录与端口',async()=>{await advanced.click();await panel.getByLabel('作业服务目录').waitFor();});
-    await edge('.advanced','','折叠',()=>advanced.click());
-    await edge('','.connecting','确认并连接',async()=>{await button('确认并连接').click();await wait('connect');});
-    await edge('.connecting','.connected','连接成功',async()=>{await finish('connect');await button('完成').waitFor();});
-  });
-
   await check('fsm-ops-package-selection-and-review',async page=>{
     const record=packageRecord(),configuration=configurationRecord(record);
     await page.evaluate(async({record,configuration})=>{
@@ -131,13 +94,13 @@ export async function environmentScenarios(check) {
       window.studio.invoke=async(method,data)=>{
         if(method==='tools.packages.list')return registered?[{...record,name:record.manifest.name}]:[];
         if(method==='tools.configurations.list')return [];
-        if(method==='tools.configurations.context')return {provider:'codex',providers:[],hasConversation:false};
+        if(method==='tools.configurations.context')return {provider:'codex',providers:[],hasConversation:true,owner_key:'fixture-chat'};
         if(method==='tools.packages.choose')return {package_root:record.package_root};
         if(method==='tools.packages.inspect')return record;
         if(method==='tools.packages.register'){registered=true;return record;}
         if(method==='worker.request'&&data.target==='/api/projects')return [{id:'project-A',name:'示例工程',policy:{engines:['installation.check'],gpus:[0],max_seconds:30,max_concurrent:1,input_roots:['/fixture/input'],environments:['environment-A']}}];
         if(method==='worker.request'&&data.target==='/api/environments')return [{id:'environment-A',name:'示例 CPU 环境',executables:{python:'/fixture/python'}}];
-        if(method==='tools.configurations.plan')return configuration;
+        if(method==='tools.configurations.plan'){if('project_id' in data)throw Error('Unexpected separate project selection');return configuration;}
         if(method==='tools.configurations.read')return {...configuration,status:'planned',guidance_resources:[],reason:'尚未执行安装及测试。'};
         throw Error('Unexpected package operation: '+method);
       };
@@ -148,7 +111,7 @@ export async function environmentScenarios(check) {
     await edge('app.packages','app.pkgInspect','选择并检查工具包',async()=>{await panel.getByTestId('tool-package-choose').click();await button('登记此工具包').waitFor();});
     await edge('app.pkgInspect','app.packages','登记此工具包 / 更新为此版本 / 仅更新包位置',async()=>{await button('登记此工具包').click();await panel.getByTestId('tool-package-record').waitFor();});
     await edge('app.packages','app.pkgTarget','配置此版本',async()=>{await panel.getByTestId('tool-configuration-start').click();await panel.getByTestId('tool-configuration-target').waitFor();});
-    await panel.getByLabel('工具配置环境').selectOption('environment-A');await panel.getByLabel('工具配置项目').selectOption('project-A');
+    await panel.getByLabel('工具配置环境').selectOption('environment-A');assert.equal(await panel.getByLabel('工具配置项目').count(),0);
     await edge('app.pkgTarget','app.pkgPlan','生成配置计划',async()=>{await panel.getByTestId('tool-configuration-plan').click();await panel.getByTestId('tool-configuration-result').waitFor();});
     await edge('app.pkgPlan','app.pkgSkill','生成执行技能并封存前置指导 / 查看执行技能与指导范围',async()=>{await button('查看执行技能与指导范围').click();await panel.getByTestId('tool-execution-skill').waitFor();});
     assert.equal(await panel.getByTestId('tool-execution-bind').isDisabled(),true);

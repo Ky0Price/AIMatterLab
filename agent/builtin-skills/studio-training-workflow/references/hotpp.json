@@ -183,26 +183,26 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/adapters.py",
-        "sha256": "5ddf5e166fafb58571eb3ca071e8448cfa582eb53ce52a329a9bbc686e68dae3",
-        "bytes": 39509,
-        "observed_source": "Merged AIMatterLab v0.3.1 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
+        "sha256": "2dad62a6e6813cc996baac49154ec8f4955594eb0ed9ca5f255dda02532cfe89",
+        "bytes": 41976,
+        "observed_source": "Merged AIMatterLab v0.3.7 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
         "role": "registered_training_and_export_invocations",
         "line_ranges": [
           [
             8,
-            25
+            29
           ],
           [
-            302,
-            322
+            332,
+            355
           ],
           [
-            512,
-            537
+            551,
+            576
           ]
         ],
         "read_scope": "Reviewed registered HotPP engines, train/eval/freeze commands, and the target execution check, including syntax-only compilation of an uploaded Python driver where applicable. Training and export success require run evidence.",
-        "observed_on": "2026-12-04"
+        "observed_on": "2026-12-09"
       },
       {
         "source_id": "studio",

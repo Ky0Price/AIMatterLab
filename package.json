@@ -1,7 +1,7 @@
 {
   "name": "aimatterlab",
   "productName": "AIMatterLab",
-  "version": "0.3.5",
+  "version": "0.3.7",
   "private": true,
   "type": "module",
   "main": "desktop/entry.mjs",
@@ -16,6 +16,7 @@
     "check:skills": "node scripts/check-bundled-guidance.mjs --source",
     "check:contracts": "node scripts/sync-tool-contracts.mjs --check",
     "check:docs": "node scripts/check-doc-links.mjs",
+    "check:repository": "node scripts/check-repository-policy.mjs",
     "check:frontend-style": "node scripts/check-frontend-style.mjs",
     "build:frontend-fsm": "node scripts/fsm/build-canvas.mjs --portable",
     "check:frontend-fsm": "node scripts/fsm/build-canvas.mjs --portable --check",
@@ -74,13 +75,14 @@
     "productName": "AIMatterLab",
     "beforeBuild": "scripts/package-runtime.mjs",
     "afterPack": "scripts/workspace-installer-files.mjs",
+    "afterSign": "scripts/sign-program-integrity.mjs",
     "extraMetadata": {
       "imports": {
         "#codex-config-toml": "./dist/smol-toml/parse.mjs"
       }
     },
     "directories": {
-      "output": "release/v0.3.5"
+      "output": "release/v0.3.7"
     },
     "files": [
       "dist/**",

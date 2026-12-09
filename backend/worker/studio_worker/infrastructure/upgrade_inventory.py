@@ -13,7 +13,7 @@ if 'observe_database' not in globals():
     from studio_worker.infrastructure.sqlite_snapshot import observe_database
 if 'migrated_workspace_sources' not in globals():
     from studio_worker.workspace.service_authority import (
-        migrated_workspace_sources, migration_hash, verify_migration_database_fence,
+        migrated_workspace_sources, migration_hash, migration_records, verify_migration_database_fence,
     )
 
 
@@ -155,32 +155,35 @@ def inventory_job_service(db, root, source_schema, source_runtime_id, source_por
     observed, lost = inventory_database(db, root, source_schema, source_runtime_id, source_port, **options)
     if not migration:
         return observed, lost
-    fingerprints = [observed['fingerprint'], migration['token']]
-    for source in migration['sources']:
-        path = Path(source['root'])
-        interrupted = {(row['kind'], row['id']) for row in source['losses']}
+    fingerprints = [observed['fingerprint']]
+    for generation in migration_records(migration):
+        token = generation['token']
+        fingerprints.append(token)
+        for source in generation['sources']:
+            path = Path(source['root'])
+            interrupted = {(row['kind'], row['id']) for row in source['losses']}
 
-        def scan(archive):
-            verify_migration_database_fence(archive, migration['token'])
-            return inventory_database(archive, path, source_schema, source_runtime_id, source_port,
-                                      interrupted=interrupted, **options)
+            def scan(archive):
+                verify_migration_database_fence(archive, token)
+                return inventory_database(archive, path, source_schema, source_runtime_id, source_port,
+                                          interrupted=interrupted, **options)
 
-        history, interrupted_next = read_retired(path, scan)
-        if interrupted_next:
-            # Committing a new tracking-format loss in source stores requires a
-            # cross-store upgrade protocol. Do not approve an incomplete scope.
-            raise ValueError(INVENTORY_UNAVAILABLE)
-        for key in ('unfinishedCount', 'trackedCount', 'lostCount'):
-            observed[key] += history[key]
-        fingerprints.append([source['sourceId'], history['fingerprint']])
-        if include_details:
-            for task in history['taskRows']:
-                if len(observed['taskRows']) >= MAX_TASK_ROWS:
-                    observed['taskRowsTruncated'] = True
-                    break
-                alias = 'migrated-' + migration_hash([source['sourceId'], task['kind'], task['id']])
-                observed['taskRows'].append({**task, 'id':alias})
-            observed['taskRowsTruncated'] |= history['taskRowsTruncated']
+            history, interrupted_next = read_retired(path, scan)
+            if interrupted_next:
+                # Committing a new tracking-format loss in source stores requires a
+                # cross-store upgrade protocol. Do not approve an incomplete scope.
+                raise ValueError(INVENTORY_UNAVAILABLE)
+            for key in ('unfinishedCount', 'trackedCount', 'lostCount'):
+                observed[key] += history[key]
+            fingerprints.append([source['sourceId'], history['fingerprint']])
+            if include_details:
+                for task in history['taskRows']:
+                    if len(observed['taskRows']) >= MAX_TASK_ROWS:
+                        observed['taskRowsTruncated'] = True
+                        break
+                    alias = 'migrated-' + migration_hash([source['sourceId'], task['kind'], task['id']])
+                    observed['taskRows'].append({**task, 'id':alias})
+                observed['taskRowsTruncated'] |= history['taskRowsTruncated']
     observed['fingerprint'] = migration_hash(fingerprints)
     return observed, lost
 

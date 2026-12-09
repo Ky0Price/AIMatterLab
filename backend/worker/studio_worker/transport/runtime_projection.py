@@ -156,8 +156,12 @@ def cluster_metadata_for_agent(entry):
         result['connection_check']=status
     probe=entry.get('probe')
     if isinstance(probe,dict) and probe.get('queue_status')=='passed' and isinstance(probe.get('queues'),list):
-        result['visible_queue_count']=len(set(q for q in probe['queues'] if isinstance(q,str)))
-    if isinstance(entry.get('queue_targets'),list):result['declared_target_count']=len(entry['queue_targets'])
+        unique_queues=list(dict.fromkeys(q for q in probe['queues'] if isinstance(q,str) and len(q)<=128))[:64]
+        result['visible_queue_count']=len(unique_queues)
+        result['queues']=unique_queues
+    if isinstance(entry.get('queue_targets'),list):
+        result['declared_target_count']=len(entry['queue_targets'])
+        result['queue_targets']=[{k:v for k,v in {'id':t.get('id'),'queue':t.get('queue'),'usage_class':t.get('usage_class')}.items() if isinstance(v,str)} for t in entry['queue_targets'] if isinstance(t,dict)][:32]
     result['scope']='Cluster metadata and queue visibility only; no authorization or execution inferred.'
     return result
 
@@ -167,7 +171,8 @@ def result_for_agent(name,result,arguments=None):
  if name in ('compute_readiness','discover_local_environments'):
   def compact(entry):
    observed=entry.get('observation') or entry.get('discovery',{}).get('observation',{})
-   return {key:value for key,value in {'id':entry.get('id'),'name':entry.get('name') or entry.get('spec',{}).get('name'),'status':entry.get('status'),'python':entry.get('python') or entry.get('executables',{}).get('python'),'cuda':observed.get('cuda',{}),'modules':{key:item.get('available') for key,item in observed.get('modules',{}).items()},'scientific_status':'not_run','reason':entry.get('reason')}.items() if value is not None}
+   exes=entry.get('executables') or entry.get('spec',{}).get('executables')
+   return {key:value for key,value in {'id':entry.get('id'),'name':entry.get('name') or entry.get('spec',{}).get('name'),'status':entry.get('status'),'python':entry.get('python') or entry.get('executables',{}).get('python'),'executables':exes if isinstance(exes,dict) else None,'cuda':observed.get('cuda',{}),'modules':{key:item.get('available') for key,item in observed.get('modules',{}).items()},'scientific_status':'not_run','reason':entry.get('reason')}.items() if value is not None}
   if name=='discover_local_environments':return {key:result[key] for key in ('identity','observed_at','cached','scope')}|{'entries':[compact(entry) for entry in result['entries']]}
   return {'environments':[compact(entry) for entry in result['environments']],'clusters':[cluster_metadata_for_agent(entry) for entry in result['clusters']],'scope':result['scope']}
  if name=='read_runtime_guide':return guide_for_agent(result,arguments)

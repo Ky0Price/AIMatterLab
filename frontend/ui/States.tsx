@@ -1,7 +1,10 @@
 import {CircleAlert, Inbox} from 'lucide-react';
 import type {HTMLAttributes, ReactNode} from 'react';
+import Button from './Button';
 import Disclosure from './Disclosure';
 import LoadingFeedback, {type LoadingFeedbackProps} from './LoadingFeedback';
+import {useDiagnosticRepair} from '../features/diagnostics/diagnostic-repair-context';
+import type {UiDiagnostic} from '../features/diagnostics/ui-diagnostics.mjs';
 import {t} from './i18n';
 import './components/states.css';
 
@@ -33,9 +36,10 @@ export function LoadingState({
 }
 
 export function ErrorState({
-  title, retained, action, details, detailsSummary, detailsTestId, headingLevel = 3, className, ...props
-}: StateProps & {retained?: ReactNode; details?: ReactNode; detailsSummary?: ReactNode; detailsTestId?: string; headingLevel?: 2 | 3}) {
+  title, retained, action, details, detailsSummary, detailsTestId, headingLevel = 3, className, showRepair = true, repairSurface, ...props
+}: StateProps & {retained?: ReactNode; details?: ReactNode; detailsSummary?: ReactNode; detailsTestId?: string; headingLevel?: 2 | 3; showRepair?: boolean; repairSurface?: string}) {
   const Heading = headingLevel === 2 ? 'h2' : 'h3';
+  const repair = useDiagnosticRepair();
   return (
     <div {...props} className={['aml-error-state', className].filter(Boolean).join(' ')}>
       <div role="alert">
@@ -43,6 +47,11 @@ export function ErrorState({
         {retained && <p>{typeof retained === 'string' ? t(retained) : retained}</p>}
       </div>
       {action}
+      {repair && showRepair && (
+        <Button type="button" variant="secondary" data-testid="error-state-repair" onClick={() => repair({id:'error-state',observedAt:Date.now(),raw:[t(title), typeof retained === 'string' ? t(retained) : ''].filter(Boolean).join(' — '),stack:null,context:null} as UiDiagnostic, repairSurface || 'error-state')}>
+          {t('交给 Agent 修复')}
+        </Button>
+      )}
       {details && <Disclosure data-testid={detailsTestId} summary={detailsSummary ?? t('技术详情')}>{details}</Disclosure>}
     </div>
   );

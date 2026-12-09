@@ -26,6 +26,24 @@ const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.inv
 const verified=(connectionId,profile)=>({connectionId,profileId:profile.id,profileVersion:profile.version,status:'authenticated',authentication:'verified',capabilities:{multiplex:true}});
 const fixtureScope=(provider,threadId,projectId='project')=>({provider,threadId,projectId,taskId:'task-'+threadId,checkCurrent:()=>true});
 
+test('desktop retirement refuses local-only targeting, without blocking exact SSH using a WSL transport',async t=>{
+ const f=fixture(t,{allowLocalCompute:false,workflowSourceUnavailable:scope=>scope.taskId?'local_compute_retired':null});
+ const scope=f.owner;
+ await assert.rejects(f.manager.publishWsl({}),/local_compute_retired/);
+ await f.publish('A');
+ f.turn(scope,'请用本地查看队列');
+ await assert.rejects(f.manager.acquire(scope,{resourceId:'ssh:A'}),/local_compute_retired/);
+ await assert.rejects(f.manager.acquire(scope,{alias:'wsl'}),/local_compute_retired/);
+ assert.deepEqual(f.calls,[]);
+ f.turn(scope,'使用材料中心查看队列（WSL OpenSSH）');
+ assert.equal((await f.manager.acquire(scope,{resourceId:'ssh:A'})).status,'acquired');
+ const before=f.calls.length;
+ await assert.rejects(f.manager.serviceRequest(scope,{resourceId:'ssh:A',method:'POST',target:'/mcp',mcp:true,
+  data:{method:'tools/call',params:{name:'prepare_cluster_run',arguments:{spec:{}}}}}),/local_compute_retired/);
+ await assert.rejects(f.manager.serviceRequest(scope,{resourceId:'ssh:A',method:'POST',target:'/api/managed-schedules/upsert'}),/local_compute_retired/);
+ assert.equal(f.calls.length,before);
+});
+
 test('developer tests use only the selected hosted workspace, and switching it off retires the test lease',async t=>{
  let selected=null,human=true,denied=false;
  const ids={A:'a'.repeat(64),B:'b'.repeat(64)};
@@ -340,7 +358,7 @@ test('adding a workflow retains the original chat channel and inspection without
  assert.deepEqual(observed,[]);
 });
 
-test('a project-free chat keeps only its acquired service inspection after planning starts',async t=>{
+test('a project-free chat keeps its acquired service and requires a genuine target receipt after planning starts',async t=>{
  const catalog={get:()=>null};
  const services={ssh:async resource=>({id:'service-'+resource.profileId,verify:async()=>({})})};
  const f=fixture(t,{services,authorizeTerminal:managedProjectAccess({catalog}).terminalDecision});
@@ -350,12 +368,12 @@ test('a project-free chat keeps only its acquired service inspection after plann
  await f.manager.acquire(ordinary,{resourceId:'ssh:A',access:'service'});
  f.turn(planning,'继续写流程');
  const access=await f.manager.inspectService(planning,'ssh:A');
- assert.equal(access.project_access,'no_project');
+ assert.equal(access.project_access,'unobserved');
  assert.equal(access.terminal_available,false);
  const terminal=await f.manager.acquire(planning,{resourceId:'ssh:A',access:'terminal'});
  assert.equal(terminal.status,'terminal_unavailable');
  assert.equal(terminal.code,'managed_compute_project_grant_required');
- await assert.rejects(f.manager.resolveService(planning,'ssh:A'),/project_grant_required/);
+ await assert.rejects(f.manager.resolveService(planning,'ssh:A'),/project_observation_failed/);
  assert.equal(f.calls.filter(({op})=>op==='open').length,0);
 });
 
@@ -1350,6 +1368,62 @@ test('a restart preserves event ordering even with a clock behind the last persi
  assert.equal(reopened.modelObservations(entry.scope)[0].status,'succeeded');
 });
 
+test('recovered ordinary submissions use an acquired same-source service for either observation entry',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'managed-recovered-run-')),catalog=new Catalog(directory);
+ t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const previous={provider:'deepseek',threadId:'retired-chat',projectId:'project',taskId:null};
+ const owner={...previous,threadId:'replacement-chat',checkCurrent:()=>true};
+ const oldId=previous.provider+':'+previous.threadId;
+ catalog.put('retired-conversation-context',oldId,{...previous,replacementThreadId:owner.threadId,reason:'explicit-missing-history-recovery'});
+ catalog.put('conversation',owner.provider+':'+owner.threadId,{...owner,checkCurrent:undefined});
+ const attempts=createComputeSubmitAttempts({catalog});
+ const ref={sourceId:'a'.repeat(64),resourceId:'ssh:A',kind:'cluster-run',runId:'original-run'};
+ const row=attempts.begin(previous,ref,'original-request');
+ attempts.finish(row);
+ let authorized=true,runStatus='draft';
+ const reads=[],hostIdentity={hostname:'fixture',uid:100,machineId:'fixture'};
+ const run={id:ref.runId,project_id:owner.projectId,cluster_id:'cluster-A',kind:ref.kind};
+ const scopeFor=(scope,reference)=>reference.readStatus?attempts.originalAttempt(scope,reference)?.kind:null;
+ const f=fixture(t,{selectionCatalog:catalog,submitAttempts:attempts,authorizeRun:(scope,reference)=>scopeFor(scope,reference)===reference.kind,
+  resourceWorkspace:{assertHandoff:async({profileId})=>({workspaceId:'workspace-'+profileId}),publicWorkspace:value=>value},
+  services:{async ssh(resource){
+   const cluster={id:'cluster-'+resource.profileId,version:1,transport_kind:'ssh-service-local'};
+   return {id:resource.profileId.toLowerCase().repeat(64),binding:{kind:'ssh',root:'/worker',hostIdentity},health:{},async verify(){},
+    async forward(_method,target,data,_mcp,_timeout,before){
+     before?.({});
+     if(target==='/api/projects')return {status:200,data:authorized?[{id:owner.projectId,policy:{clusters:[cluster.id]}}]:[]};
+     if(target==='/api/clusters')return {status:200,data:[cluster]};
+     if(target==='/api/cluster/profile')return {status:200,data:{...cluster,service_binding:{root:'/worker',...hostIdentity}}};
+     assert.equal(target,'/mcp');
+     assert.deepEqual(data.params,{name:'cluster_run_status',arguments:{run_id:ref.runId}});
+     reads.push(resource.resourceId);
+     const value={...run,status:runStatus,...runStatus==='queued'?{job_id:'912'}:{}};
+     return {status:200,data:{jsonrpc:'2.0',id:data.id,result:{content:[{type:'text',text:JSON.stringify(value)}]}}};
+    }};
+  }}});
+ const selected=()=>({revision:1,context:owner});
+ const observe=(forward=f.manager.serviceRequest)=>attempts.observeRecoveredRun(row.attemptId,selected,forward);
+ await assert.rejects(observe(),/lease_required/);
+ for(const id of ['A','B']){await f.publish(id);await f.manager.refreshService({connectionId:'conn-'+id});}
+ f.turn(owner,'Check the original job at 材料中心 and inspect 图形中心');
+ for(const id of ['A','B'])assert.equal((await f.manager.acquire(owner,{resourceId:'ssh:'+id,access:'service'})).status,'acquired');
+ authorized=false;
+ await assert.rejects(observe(),/grant_required/);
+ authorized=true;
+ const tools=createManagedComputeTools({resources:f.manager,schedules:{},assertRunSource:({scope,...reference})=>scopeFor(scope,reference),assertRunIntent:()=>true});
+ const request={resource_id:ref.resourceId,run_id:ref.runId};
+ await assert.rejects(tools.call('submit_compute_run',request,owner),/original service/);
+ await assert.rejects(tools.call('read_compute_run_log',{...request,name:'queue.out'},owner),/original service/);
+ await assert.rejects(observe((scope,request)=>f.manager.serviceRequest(scope,{...request,resourceId:'ssh:B'})),/run_source_changed/);
+ assert.deepEqual(reads,[]);
+ assert.deepEqual(await observe(),{state:'unconfirmed',observedSourceId:ref.sourceId});
+ runStatus='queued';
+ assert.equal((await tools.call('read_compute_run_status',request,owner)).job_id,'912');
+ assert.deepEqual(await observe(),{state:'observed',observedSourceId:ref.sourceId,jobId:'912'});
+ assert.equal(attempts.originalAttempt(owner,ref).threadId,previous.threadId);
+ assert.deepEqual(reads,[ref.resourceId,ref.resourceId,ref.resourceId]);
+});
+
 test('the original-tool reader keeps only its newest authorized cluster observation, including conflicts after confirmation',async()=>{
  const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,row)=>rows.set(kind+id,row)};
  const attempts=createComputeSubmitAttempts({catalog}),ref={sourceId:'source-A',resourceId:'ssh:A',kind:'cluster-run',runId:'reused-string'};
@@ -1787,6 +1861,47 @@ test('activating a completed migration closes only the retired transport and sta
  assert.equal(client.health.root,next.root);assert.equal(saved.runtimeId,targetRuntimeId);
  assert.deepEqual(calls,[['close','retired-channel'],['open',targetRuntimeId]]);
 });
+test('a same-directory service migration retains only the still-authorized conversation service lease',async t=>{
+ const f=fixture(t),ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
+ const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'};
+ const old={profileId:'A',root:'/fixture/workspace',account:'fixture',hostIdentity,resourceId:'1'.repeat(64),workspaceId:'2'.repeat(64)};
+ const next={...old,resourceId:'3'.repeat(64),workspaceId:'4'.repeat(64)};
+ let active=old,deny=false,releasedDuringReview=false;
+ const scope=threadId=>({provider:'codex',threadId,projectId:null,taskId:null,checkCurrent:()=>true});
+ const first=scope('retained'),revoked=scope('revoked'),interrupted=scope('revoked-in-flight');
+ const manager=f.make({restoreOwner:({provider,threadId})=>({provider,threadId,projectId:null,taskId:null}),
+  authorizeTerminal:async scope=>{
+   if(scope.threadId==='revoked-in-flight'&&active===next&&!releasedDuringReview){
+    releasedDuringReview=true;await manager.release(interrupted,{resourceId:'ssh:A'});
+   }
+   return scope.threadId==='revoked'&&deny?'denied':true;
+  },
+  terminalPolicyRevision:scope=>scope.threadId==='revoked'&&deny?1:0,
+  resourceWorkspace:{assertHandoff:async()=>active,publicWorkspace:value=>value,resolveHostedResourceWorkspace:()=>active},
+  services:{async ssh(resource){
+   const selected=resource.workspaceRegistration,oldTarget=selected.workspaceId===old.workspaceId;
+   const root=oldTarget?'/fixture/old':'/fixture/elected',runtimeId=(oldTarget?'a':'b').repeat(20);
+   return {id:(oldTarget?'a':'b').repeat(64),binding:{kind:'ssh',root,hostIdentity},health:{root,runtimeId,hostIdentity},
+    async verify(){},async forward(){return {status:200,data:[]};}};
+  }}});
+ t.after(()=>manager.stop());
+ await manager.publish(ref);await manager.refreshService({connectionId:ref.connectionId});
+ for(const owner of [first,revoked,interrupted]){
+  f.turn(owner,'使用材料中心',undefined,manager);
+  await manager.acquire(owner,{resourceId:'ssh:A',access:'service'});
+  assert.equal((await manager.resolveService(owner,'ssh:A')).sourceId,'a'.repeat(64));
+ }
+ const migration={ref,workspace:next,targetRoot:'/fixture/elected',targetRuntimeId:'b'.repeat(20),retiredRoots:['/fixture/old'],guard(){}};
+ await manager.adoptMigratedWorkspace({...migration,workspace:{...next,root:'/different/path'}});
+ assert.equal((await manager.resolveService(first,'ssh:A')).sourceId,'a'.repeat(64));
+ active=next;deny=true;
+ await manager.adoptMigratedWorkspace(migration);
+ assert.equal((await manager.resolveService(first,'ssh:A')).sourceId,'b'.repeat(64));
+ await assert.rejects(manager.resolveService(revoked,'ssh:A'),/lease_required|grant_required/);
+ assert.equal(releasedDuringReview,true);
+ await assert.rejects(manager.resolveService(interrupted,'ssh:A'),/lease_required/);
+});
+
 test('an already hosted connection reads the verified successor immediately after the workspace handoff',async t=>{
  const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
  const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'},root='/fixture/workspace';

@@ -10,15 +10,14 @@ import {StatusBadge,statusLabel} from "../../ui/StatusBadge";
 import {t} from "../../ui/i18n";
 import {createJobConversationLookup,filterJobs,unifiedJobs,type ClusterJob,type Job} from "../../app/workspace-shell.mjs";
 import {type Conversation} from '../../../contracts/dto/agent';
-import {type Project} from '../../../contracts/dto/compute';
 import {type Run} from '../../../contracts/dto/runs';
 import type {HostedRunService} from './selected-service-records.mjs';
 import './jobs-experience.css';
 import RunOrigin from './RunOrigin';
 export type RecordObservation={at:number|null;stale:boolean;loaded:boolean;paused?:boolean;workerEpoch?:number;sourceId?:string;sourceChanged?:boolean};
 function time(value:number|undefined|null){return typeof value==='number'&&Number.isFinite(value)&&value>0?new Date(value*1000).toLocaleString():t('尚无记录');}
-export default function JobsPage({managed,managedPending=false,managedScheduleRefreshFailed=false,focusSchedule,local,cluster,observations,projects,projectId,tasks,conversations,worker,busy,canRefresh=worker,canOpen,servicePhase,serviceSourceChanged,recordDiagnostic,serviceSelection,readOnly=false,onRefresh,onOpen,onConversation}:{managed?:ManagedSnapshot;managedPending?:boolean;managedScheduleRefreshFailed?:boolean;focusSchedule?:{sourceId:string;scheduleId:string;nonce:string}|null;local:Run[];cluster:ClusterJob[];observations:{local:RecordObservation;cluster:RecordObservation};projects:Project[];projectId:string;tasks:any[];conversations:Conversation[];worker:boolean;busy:boolean;canRefresh?:boolean;canOpen?:(location:Job['location'])=>boolean;servicePhase?:'checking'|'ready'|'unavailable';serviceSourceChanged?:boolean;recordDiagnostic?:string;serviceSelection?:{services:HostedRunService[];connectionId:string;onSelect:(connectionId:string)=>void;onUse?:()=>void};readOnly?:boolean;onRefresh:()=>void;onOpen:(job:Job)=>void;onConversation:(conversation:Conversation)=>void}){
- const [location,setLocation]=useState('all'),[status,setStatus]=useState('all'),[period,setPeriod]=useState('all'),[query,setQuery]=useState(''),[allProjects,setAllProjects]=useState(true),[planningExpanded,setPlanningExpanded]=useState<boolean|null>(null);
+export default function JobsPage({managed,managedPending=false,managedScheduleRefreshFailed=false,focusSchedule,local,cluster,observations,tasks,conversations,worker,busy,canRefresh=worker,canOpen,servicePhase,serviceSourceChanged,recordDiagnostic,serviceSelection,readOnly=false,onRefresh,onOpen,onConversation}:{managed?:ManagedSnapshot;managedPending?:boolean;managedScheduleRefreshFailed?:boolean;focusSchedule?:{sourceId:string;scheduleId:string;nonce:string}|null;local:Run[];cluster:ClusterJob[];observations:{local:RecordObservation;cluster:RecordObservation};tasks:any[];conversations:Conversation[];worker:boolean;busy:boolean;canRefresh?:boolean;canOpen?:(location:Job['location'])=>boolean;servicePhase?:'checking'|'ready'|'unavailable';serviceSourceChanged?:boolean;recordDiagnostic?:string;serviceSelection?:{services:HostedRunService[];connectionId:string;onSelect:(connectionId:string)=>void;onUse?:()=>void};readOnly?:boolean;onRefresh:()=>void;onOpen:(job:Job)=>void;onConversation:(conversation:Conversation)=>void}){
+ const [location,setLocation]=useState('all'),[status,setStatus]=useState('all'),[period,setPeriod]=useState('all'),[query,setQuery]=useState(''),[planningExpanded,setPlanningExpanded]=useState<boolean|null>(null);
  const observedJobs=useMemo(()=>unifiedJobs(local,cluster),[local,cluster]);
  const planning=useMemo(()=>tasks.filter(task=>!task.execution?.runId&&!task.execution?.artifactId),[tasks]);
  const conversationByTaskId=useMemo(()=>{
@@ -39,16 +38,15 @@ export default function JobsPage({managed,managedPending=false,managedScheduleRe
   return counts;
  },[observedJobs]);
  const since=period==='all'?0:Date.now()/1000-Number(period)*86400;
- const projectOnly=!!projectId&&!allProjects;
- const jobs=filterJobs(observedJobs,{location,status,since,query,projectId:projectOnly?projectId:''});
- const activeFilters=[location!=='all'&&t(location==='local'?'本地':'集群'),status!=='all'&&(status==='active'?t('运行中、排队与待核对'):statusLabel(status)),period!=='all'&&t(period==='1'?'最近一天':period==='7'?'最近七天':'最近三十天'),projectOnly&&(projects.find(project=>project.id===projectId)?.name||t('当前项目')),query.trim()&&t('搜索任务')+'：'+query.trim()].filter(Boolean);
+ const jobs=filterJobs(observedJobs,{location,status,since,query});
+ const activeFilters=[location!=='all'&&t(location==='local'?'本地':'集群'),status!=='all'&&(status==='active'?t('运行中、排队与待核对'):statusLabel(status)),period!=='all'&&t(period==='1'?'最近一天':period==='7'?'最近七天':'最近三十天'),query.trim()&&t('搜索任务')+'：'+query.trim()].filter(Boolean);
  const sources=location==='all'?(['local','cluster'] as const):[location as 'local'|'cluster'],missingSource=sources.some(source=>!observations[source].loaded||observations[source].sourceChanged);
  const sourcesRead=[observations.local,observations.cluster];
  const countsKnown=sourcesRead.every(observed=>observed.loaded&&!observed.sourceChanged);
  const showSourceWarning=!countsKnown||sourcesRead.some(observed=>observed.stale);
  const readFailed=servicePhase==='unavailable'||sources.some(source=>!observations[source].loaded&&observations[source].stale);
  const emptySlot={'data-testid':'jobs-empty','data-guide-target':'run-empty',tabIndex:-1};
- function clearFilters(){setLocation('all');setStatus('all');setPeriod('all');setQuery('');setAllProjects(true);}
+ function clearFilters(){setLocation('all');setStatus('all');setPeriod('all');setQuery('');}
  function showPlanning(button:HTMLButtonElement){setPlanningExpanded(true);const panel=button.closest('.jobs-page')?.querySelector<HTMLDetailsElement>('#planning-overview');if(panel){panel.hidden=false;panel.open=true;const summary=panel.querySelector('summary');summary?.scrollIntoView({block:'start'});summary?.focus({preventScroll:true});}}
  const clear=<Button onClick={clearFilters}>{t('清除筛选，查看全部记录')}</Button>;
  const sync=<Button onClick={onRefresh}>{t('重试读取记录')}</Button>;
@@ -73,18 +71,15 @@ export default function JobsPage({managed,managedPending=false,managedScheduleRe
     {['draft','validating','ready','queued','running','succeeded','failed','cancelled','unknown','tracking_interrupted'].map(value=><option value={value} key={value}>{statusLabel(value)}</option>)}
    </select></label>
   </div>
-  <Disclosure className="jobs-more-filters" summary={<>{t('时间与项目筛选')}</>}><div className="jobs-filters">
+  <Disclosure className="jobs-more-filters" summary={<>{t('时间筛选')}</>}><div className="jobs-filters">
    <label>{t('创建时间')}<select aria-label={t('任务时间筛选')} value={period} onChange={event=>setPeriod(event.target.value)}>
     <option value="all">{t('全部时间')}</option><option value="1">{t('最近一天')}</option><option value="7">{t('最近七天')}</option><option value="30">{t('最近三十天')}</option>
-   </select></label>
-   <label>{t('项目')}<select aria-label={t('任务项目筛选')} value={projectOnly?'current':'all'} onChange={event=>setAllProjects(event.target.value==='all')}>
-    <option value="all">{t('全部项目')}</option><option value="current" disabled={!projectId}>{projects.find(project=>project.id===projectId)?.name||t('当前项目')}</option>
    </select></label>
   </div></Disclosure>
   <div className="jobs-filter-summary" data-testid="jobs-filter-summary"><div role="status"><strong>{t('显示记录')} · {jobs.length} / {observedJobs.length}</strong><span>{activeFilters.length?activeFilters.join(' · '):t('未设置筛选')}</span></div>{!!activeFilters.length&&(!!jobs.length||servicePhase==='checking'||readFailed)&&<Button onClick={clearFilters}>{t('清除筛选')}</Button>}</div>
   {managedPending&&<Notice compact  >{t('托管资源状态待核对，显示上次记录。')}</Notice>}
   {managedScheduleRefreshFailed&&<Notice severity="warning" compact data-testid="managed-schedules-refresh-warning">{t('暂时无法刷新托管计划，保留上次读取的计划。')}</Notice>}
-  {managed&&<ManagedScheduleRecords focus={focusSchedule} notices={managed.notices||[]} sources={managed.sources} resources={managed.resources} projectId={projectOnly?projectId:undefined}/>}
+  {managed&&<ManagedScheduleRecords focus={focusSchedule} notices={managed.notices||[]} sources={managed.sources} resources={managed.resources}/>}
   <div className="jobs-list" id="jobs-records">{jobs.map(job=>{
    const run=job.run,observed=observations[job.location];
    const enabled=worker&&!observed.sourceChanged&&(canOpen?.(job.location)??true);

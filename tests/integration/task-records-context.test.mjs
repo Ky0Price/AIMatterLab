@@ -164,9 +164,11 @@ test('Fact preparation rejects invalid ownership or modes before changing stored
   ['qwen',{threadId:'owned-thread',studioTaskId:task.id,planningMode:true}],
   ['codex',{threadId:'other-thread',studioTaskId:task.id,planningMode:true}],
   ['codex',{threadId:'owned-thread',planningMode:'true'}],
-  ['codex',{threadId:'unbound',planningMode:true}],
   ['codex',{threadId:'unbound',reviewMode:true}]
  ])assert.throws(()=>records.prepareTurnState(provider,value));
+ const planned=records.prepareTurnState('codex',{threadId:'unbound',planningMode:true});
+ assert.equal(planned.interaction.planningMode,true);
+ assert.equal(planned.interaction.workflow,null);
  assert.deepEqual(rows,beforeRows);
  assert.deepEqual(events,beforeEvents);
 });

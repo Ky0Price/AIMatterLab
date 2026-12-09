@@ -15,6 +15,7 @@ Do not treat GUI example fillers as source defaults or physical inference. An ex
 - Preserve the collector's CV order in sigma/scale/wraps/history/FES. Mixed periodic and nonperiodic components require actual class support, not a guessed periodic wrapper.
 - Use the actual WTMetaD or OPES procedure/state contract. Legacy OPES-like bias classes are not automatically PLUMED OPES. Fixed walls/umbrella require the real one-half prefactor and unit convention; PLUMED KAPPA is not blindly copied.
 - AIMatterLab defaults to portable `.pt`. Honor explicit AOTI/dual selection with target preflight and no backend fallback. Upstream GUI workspace/dual-export defaults never override AIMatterLab-owned run roots or the user's selected artifact format.
+- For AOTI `bias.validate`, successful serialized loading records `artifact_status: passed` and the finite-difference check remains `derivatives.status: not_run`. Preserve that scope in the review.
 
 ## Current AIMatterLab authoring tools
 

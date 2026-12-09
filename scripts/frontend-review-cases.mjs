@@ -267,8 +267,18 @@ export async function frontendReviewCases({check,out}){
   await page.getByTestId('agent-new-messages').waitFor();
   assert(Math.abs((await scroll.evaluate(node=>node.scrollTop))-position)<5,'new streamed text must not move an upward-scrolled reader');
   await snapshot(page,'review-fixes-chat-new-message-indicator');
-  await page.getByTestId('agent-new-messages').click();
-  await page.waitForFunction(()=>{const node=document.querySelector('.chat-scroll');return node.scrollHeight-node.clientHeight-node.scrollTop<80;});
+  await page.mouse.wheel(0,650);
+  await page.waitForFunction(top=>document.querySelector('.chat-scroll').scrollTop>top+400,position);
+  const moved=await scroll.evaluate(node=>node.scrollTop);
+  const stream=delta=>page.evaluate(delta=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'item/agentMessage/delta',params:{threadId:'fixture-thread',itemId:'latest-stream',delta}})),delta);
+  await stream(' More content below the reader.');
+  await page.getByText(/More content below the reader/).waitFor({state:'attached'});
+  assert(Math.abs(await scroll.evaluate(node=>node.scrollTop)-moved)<5,'scrolling downward does not require the return button');
+  await page.mouse.wheel(0,3200);
+  const atBottom=()=>page.waitForFunction(()=>{const node=document.querySelector('.chat-scroll');return node.scrollHeight-node.clientHeight-node.scrollTop<24;});
+  await atBottom();await page.getByTestId('agent-new-messages').waitFor({state:'hidden'});
+  await stream('\n\n'+('A long streamed reply. '.repeat(250)));
+  await page.getByText(/A long streamed reply/).waitFor({state:'attached'});await atBottom();
   await noExecution(page);
  });
 
@@ -337,24 +347,32 @@ export async function frontendReviewCases({check,out}){
   await page.evaluate(async()=>{
    const tool=window.__test,original=window.studio.invoke;
    const Component=(await import('/frontend/features/tools/ResourceToolSetup.tsx')).default;
-   const resource_id='ssh:site-account-a',target={project_id:'fixture-project',cluster_id:'fixture-cluster',environment_id:'fixture-env',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
-   const manifest={id:'demo-analysis',name:'Analysis demo',version:'1.2.3',description:'Temporary workflow post-processing · fixture-task · report · fixture-project',source:{kind:'installed',executable:'/project/existing/analyze.sh'},interpreter:'bash',argv:['{output:result}'],inputs:{},outputs:{result:{filename:'summary.txt',format:'text'}},test:{inputs:{},max_seconds:120}};
-   const planned={id:'agent-plan',resource_id,workspace_id:'fixture-workspace',route:'custom',status:'planned',stage:'review',revision:2,plan_sha256:'a'.repeat(64),manifest,target,install_root:'/project/fixture/AIMatterLab/software/demo-analysis',activity:[]};
+   const resource_id='ssh:site-account-a',target={cluster_id:'fixture-cluster',environment_id:'fixture-env',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
+   const manifest={id:'demo-analysis',name:'Analysis demo',version:'1.2.3',description:'Temporary workflow post-processing · fixture-task · report',source:{kind:'installed',executable:'/project/existing/analyze.sh'},interpreter:'bash',argv:['{output:result}'],inputs:{},outputs:{result:{filename:'summary.txt',format:'text'}},test:{inputs:{},max_seconds:120}};
+   const planned={id:'agent-plan',resource_id,workspace_id:'fixture-workspace',route:'custom',status:'planned',stage:'review',revision:2,plan_sha256:'a'.repeat(64),manifest,target:{...target,project_id:'archived-receipt-owner'},install_root:'/project/fixture/AIMatterLab/software/demo-analysis',activity:[]};
    tool.toolSetups=[];tool.toolDiscussions=[];
    window.studio.invoke=async(method,data)=>{
     if(!method.startsWith('tools.resource.'))return original(method,data);
     tool.calls.push({method,data});
     if(data.resource_id!==resource_id||data.profile_version!==7)throw Error('Tool setup used a different saved profile');
-    if(method==='tools.resource.list')return {setups:tool.toolSetups,targets:[target]};
+    if(method==='tools.resource.list'){
+     if(Object.hasOwn(data,'project_id'))throw Error('Lookup leaked a previous project selection');
+     return {setups:tool.toolSetups,targets:[target,...tool.temporaryMode?[{...target,cluster_id:'another-cluster',queue:'other-queue'}]:[]]};
+    }
+    if(method==='tools.resource.plan'){
+     if(Object.hasOwn(data,'project_id')||data.cluster_id!==target.cluster_id||data.environment_id!==target.environment_id||data.queue_target_id!==target.queue_target_id)throw Error('Incorrect target for a new setup');
+     return {...planned,id:'new-plan',manifest:data.manifest,target:{...target,project_id:'new-session-scope'}};
+    }
     if(method==='tools.resource.discover')return {directory:data.directory,truncated:false,candidates:[{id:'script',tool:'Analysis',path:'/project/existing/analyze.sh',sha256:'b'.repeat(64),environment:['module load fixture'],evidence:['source directive'],examples:['/project/existing/analyze.sh'],scheduler:'slurm',count:1}]};
     if(method==='tools.resource.chooseSource')return data.kind==='manual'?{kind:'manual',name:'fixture-guide.txt',size:12,sha256:'d'.repeat(64),text:'Fixture usage'}:{kind:'program',name:'fixture-program.sh',size:15,sha256:'e'.repeat(64),text:'#!/bin/sh\nexit 0',local_source:'fixture-local-source-token'};
     if(method==='tools.resource.start')return {...planned,status:'active',stage:'active',revision:3,activation_id:'fixture-activation',test:{run_id:'fixture-run',job_id:'42',status:'passed',outputs:{}},skill:{name:'analysis-demo',status:'saved',sha256:'c'.repeat(64),body:'# Verified fixture skill'}};
     throw Error('Unexpected tool setup call '+method);
    };
    tool.openToolSetup=(resume=false)=>{
-    if(resume)tool.toolSetups=[planned];
+    tool.temporaryMode=!!resume;
+    tool.toolSetups=resume===true?[{...planned,id:'other-plan',manifest:{...manifest,id:'another-postprocessor'}},planned]:[];
     document.documentElement.dataset.theme='light';
-    window.testRoot.render(React.createElement(Component,{key:String(resume),resourceId:resource_id,profileVersion:7,resourceName:'Same-name fixture',onDiscuss:value=>tool.toolDiscussions.push(value),onClose:()=>{},...(resume?{initialRoute:'custom',newPlanAfter:[],temporary:{description:manifest.description,projectId:target.project_id,clusterId:target.cluster_id},onBindTemporary:async engine=>{tool.boundEngine=engine;}}:{})}));
+    window.testRoot.render(React.createElement(Component,{key:String(resume),conversationId:'codex:fixture',resourceId:resource_id,profileVersion:7,resourceName:'Same-name fixture',onDiscuss:value=>tool.toolDiscussions.push(value),onClose:()=>{},...(resume?{initialRoute:'custom',missingTool:resume===true?'private.demo-analysis':undefined,newPlanAfter:resume===true?[]:undefined,temporary:{description:manifest.description,projectId:'obsolete-workflow-project',clusterId:target.cluster_id},onBindTemporary:async engine=>{tool.boundEngine=engine;}}:{})}));
    };
    tool.openToolSetup();
   });
@@ -382,9 +400,24 @@ export async function frontendReviewCases({check,out}){
   await page.getByTestId('resource-tool-discuss').click();
   const draft=await page.evaluate(()=>window.__test.toolDiscussions.at(-1));
   assert.match(draft.description,/Fixture usage/);assert.equal(draft.source.name,'fixture-program.sh');assert.equal(draft.source.local_source,undefined);
+  await page.evaluate(()=>window.__test.openToolSetup('new'));
+  const currentTarget=page.getByTestId('resource-tool-target');
+  await currentTarget.waitFor();
+  assert.equal(await currentTarget.locator('option').count(),2);
+  assert.equal(await currentTarget.locator('option:checked').innerText(),'fixture-env · slurm short');
+  await page.getByTestId('resource-tool-manual').locator('summary').click();
+  await page.getByLabel('工具名称',{exact:true}).fill('Temporary analysis');
+  await page.getByLabel('工具 ID',{exact:true}).fill('temporary-analysis');
+  await page.getByLabel('工具版本',{exact:true}).fill('1.0');
+  await page.getByLabel('远端程序绝对路径',{exact:true}).fill('/fixture/bin/analyze');
+  await page.getByTestId('resource-tool-plan').click();
+  await page.getByTestId('resource-tool-receipt').waitFor();
+  const calls=await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.resource.plan'));
+  assert.equal(calls.length,1);assert.equal(calls[0].data.manifest.description,'Temporary workflow post-processing · fixture-task · report');
+  assert.equal(Object.hasOwn(calls[0].data,'project_id'),false);
   await page.evaluate(()=>window.__test.openToolSetup(true));
   const receipt=page.getByTestId('resource-tool-receipt');
-  await receipt.waitFor();
+  await receipt.getByText('Analysis demo · 1.2.3',{exact:true}).waitFor();
   assert.match(await receipt.innerText(),/fixture-env · slurm short/);
   await captureState(page,'app.rt.receipt','隔离回执显示当前资源、原配置计划及待核对的最小测试');
   assert.match(await receipt.innerText(),/summary.txt/);

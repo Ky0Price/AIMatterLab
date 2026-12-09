@@ -112,7 +112,7 @@ class SpecClusterObservationInvariants(unittest.TestCase):
                             self.assertEqual(value['status'], status, description)
                             self.assertEqual(value['job_id'], '123', description)
                             self.assertEqual(value.get('exit'), (last_evidence or {}).get('exit'), description)
-                            self.assertEqual(value.get('scientific_validation'),
+                            self.assertEqual(value.get('compute_node_validation'),
                                              (last_evidence or {}).get('validation'), description)
                 finally:
                     for event in released.values():

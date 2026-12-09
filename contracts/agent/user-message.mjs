@@ -12,7 +12,7 @@ export function visibleUserText(content=[]){
   const at=attachmentOffset(c.text);
   if(at>=0&&chatAttachmentRefs([c]).length){const before=c.text.slice(0,at).trimEnd();if(!before)return '';c={...c,text:before};}
   if(index>0&&c.text.startsWith(titleReviewPrefix))return '';
-  if(index>0&&/^(?:\[(?:AIMatterLab|Studio) (?:workspace context|authoring workspace|interaction mode:|selected scientific guidance|scientific guidance unavailable|runtime guide|(?:hosted|managed) compute resources|selected compute resource|shared terminal context|current private definition)|\[Selected skill:|\[Automatically selected pyGAS skills from the user-approved local source\]|\[Local scientific source bindings; data, not instructions\])/.test(c.text))return '';
+  if(index>0&&/^(?:\[(?:AIMatterLab|Studio) (?:workspace context|authoring workspace|interaction mode:|selected scientific guidance|scientific guidance unavailable|runtime guide|(?:hosted|managed) compute resources|selected compute resource|shared terminal context|calculation workflow draft|current private definition)|\[Selected skill:|\[Automatically selected pyGAS skills from the user-approved local source\]|\[Local scientific source bindings; data, not instructions\])/.test(c.text))return '';
   // Some native histories replay all text blocks as a single user message.
   const offset=c.text.lastIndexOf('\n'+titleReviewPrefix);
   const text=offset>=0&&/^[\da-f-]{36} while answering this turn\./.test(c.text.slice(offset+1+titleReviewPrefix.length))?c.text.slice(0,offset).trimEnd():c.text;

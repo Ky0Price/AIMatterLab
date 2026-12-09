@@ -5,7 +5,7 @@ description: Acquire an AIMatterLab compute resource, inspect scheduler queues, 
 
 # AIMatterLab compute resources and jobs
 
-Ordinary chat can use an authorized compute resource, inspect queues, configure an environment and submit an explicitly delegated independent job. Use planning for a requested or reusable workflow and update its existing task. Read the current tool receipts and project grants.
+Ordinary chat can use an authorized compute resource, inspect queues, configure an environment and submit an explicitly delegated independent job. Use planning for a requested or reusable workflow and update its existing task. Read the tool receipts and execution limits for the resource acquired by this conversation.
 
 ## Select and use a resource
 

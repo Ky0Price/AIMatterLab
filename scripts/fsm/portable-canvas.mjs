@@ -24,7 +24,7 @@ export function readBaseline() {
 
 const modelFiles=[baselineFile,operationFile,'contracts/frontend/operation-diagnostics.mjs','scripts/fsm/build-canvas.mjs','scripts/fsm/canvas.html',
   'scripts/fsm/portable-canvas.mjs','scripts/fsm/revise-customization.mjs','contracts/frontend/custom-fsm-catalog.mjs','scripts/fsm/revise-resources.mjs','scripts/fsm/revise-shell.mjs','scripts/fsm/revise-task.mjs',
-  'scripts/fsm/revise-original-worker-update.mjs','scripts/fsm/revise-magus.mjs','scripts/fsm/user-interface-guide.mjs'];
+  'scripts/fsm/revise-original-worker-update.mjs','scripts/fsm/revise-magus.mjs','scripts/fsm/revise-terminal-dock.mjs','scripts/fsm/user-interface-guide.mjs'];
 
 export function frontendModules(directory='frontend') {
   return fs.readdirSync(path.join(root,directory),{withFileTypes:true}).flatMap(item=>{

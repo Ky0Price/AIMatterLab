@@ -16,6 +16,7 @@ from studio_worker.compute.ssh_service import assert_binding
 from studio_worker.infrastructure.util import atomic_json, contained, stable_file_snapshot
 from studio_worker.tools import resource_tool_git as git_ops
 from studio_worker.tools import resource_tool_build as builder
+from studio_worker.tools import resource_installations as installations
 from studio_worker.tools.resource_tool_manifest import (
     SHA256, SLUG, absolute_path, args_for, fields, file_receipt, fingerprint, manifest, match, numeric, parameter_specs_map, relative_path,
 )
@@ -63,7 +64,7 @@ def duration(definition):
 def _target(service, project_id, cluster_id, queue_id, seconds, resources):
     project, profile = service.clusters.allowed(project_id, cluster_id)
     assert_binding(service, profile)
-    if project.get('authoring_only') or TEST_ENGINE not in project['policy']['engines'] or seconds > project['policy']['max_seconds']:
+    if project.get('authoring_only') or TEST_ENGINE not in project['policy']['engines'] or (project['policy'].get('max_seconds') is not None and seconds > project['policy']['max_seconds']):
         raise PermissionError('Select a project that authorizes installation checks on this scheduler')
     spec = {'resources':{**resources, **({'queue_target_id':queue_id} if queue_id else {})},
             'engine':TEST_ENGINE, 'max_seconds':seconds}
@@ -127,18 +128,54 @@ def _verify_files(version):
             raise ValueError('The tested executable or supporting file changed: ' + str(install_root))
 
 
+def available_installations(service, project_id, tool_id, cluster_id, environment_id, queue, queue_target_id, exploratory):
+    project = service.store.get('project', project_id, default={})
+    scope = project.get('conversation_scope') or {}
+    if (not scope.get('owner') or not scope.get('resourceId') or not scope.get('workspaceId') or
+            scope.get('target') != 'cluster' or scope.get('targetId') != cluster_id or tool_id not in project['policy']['engines']):
+        return []
+    registration = service.store.get('resource-workspace', scope['workspaceId'], default=None)
+    if not registration:
+        return []
+    verified_workspace(service, registration['resource_id'], registration['workspace_id'])
+    _, profile = service.clusters.allowed(project_id, cluster_id)
+    assert_binding(service, profile)
+    effective = profile
+    if queue_target_id:
+        effective = next((q for q in profile.get('queue_targets', []) if q['id']==queue_target_id and q['enabled']), None)
+    if not effective or environment_id != (queue_target_id or 'cluster:'+cluster_id) or queue and queue != effective['queue']:
+        return []
+    requested = {'cluster_id':cluster_id,'project_id':project_id,'environment_id':environment_id,'queue':effective['queue'],
+                 'scheduler':profile['scheduler'],**({'queue_target_id':queue_target_id} if queue_target_id else {})}
+    digest = environment_hash(effective)
+    entries=installations.available(service,profile['scheduler'])
+    for old in service.store.list(ACTIVE):
+        if (not old.get('installation_account') and old['engine']==tool_id and old['resource_id']==registration['resource_id']
+                and old['target']['cluster_id']==cluster_id):
+            original=verified_workspace(service,old['resource_id'],old['workspace_id'])
+            legacy=installations.installation(service,original,{**old,'installation_account':None})
+            if legacy:
+                entries.append(legacy)
+    return [{**entry,'test_target':entry['target'],'target':requested,'resource_id':registration['resource_id'],
+             'workspace_id':registration['workspace_id'],'target_environment_tested':entry['environment_sha256']==digest}
+            for entry in entries if entry['engine']==tool_id and (exploratory or entry['environment_sha256']==digest)]
+
+
 def resolve_invocation(service, tool_id, parameters, *, project_id, environment_id=None, cluster_id=None, activation_id=None,
-                       queue=None, queue_target_id=None, registered_function=None):
+                       queue=None, queue_target_id=None, registered_function=None, exploratory=False):
     """Resolve an active template for the project and its authenticated resource."""
     if not isinstance(project_id, str) or not project_id:
         raise ValueError('The reviewed project is required to resolve a resource tool')
     if not isinstance(tool_id, str) or not tool_id.startswith('private.') or not SLUG.fullmatch(tool_id[8:]):
         return None
-    rows = sorted(service.store.list(ACTIVE), key=lambda row: row['activated_at'], reverse=True)
+    rows = [row for row in service.store.list(ACTIVE) if row['target']['project_id']==project_id]
+    candidates = available_installations(service, project_id, tool_id, cluster_id, environment_id, queue, queue_target_id, exploratory)
+    rows.extend(entry for entry in candidates if all(row['id']!=entry['id'] for row in rows))
+    rows.sort(key=lambda row:row['activated_at'],reverse=True)
     matched = []
     for row in rows:
         target = row['target']
-        if (row['engine'] != tool_id or target.get('project_id') != project_id or
+        if (row['engine'] != tool_id or
                 environment_id is not None and target['environment_id'] != environment_id or
                 cluster_id is not None and target['cluster_id'] != cluster_id or
                 queue is not None and target['queue'] != queue or
@@ -162,7 +199,7 @@ def resolve_invocation(service, tool_id, parameters, *, project_id, environment_
         if target.get('queue_target_id'):
             effective = next((queue for queue in profile.get('queue_targets', [])
                               if queue['id'] == target['queue_target_id'] and queue['enabled']), None)
-        if not effective or environment_hash(effective) != row['environment_sha256']:
+        if not effective or (not exploratory and environment_hash(effective) != row['environment_sha256']):
             continue
         matched.append(row)
     if not matched:
@@ -181,14 +218,15 @@ def resolve_invocation(service, tool_id, parameters, *, project_id, environment_
     return {'activationId':row['id'], 'catalogueSha256':row['catalogue_sha256'],
             'inputs':{key:(item['filename'],item['format']) for key,item in definition['inputs'].items()},
             'outputs':{key:(item['filename'],item['format']) for key,item in definition['outputs'].items()},
-            'argv':argv, 'version':row['version'], 'target':dict(row['target']),
+            'argv':argv, 'version':row['version'], 'target':dict(row['target']), 'execution_project_id':project_id,
             'resource_id':row['resource_id'], 'workspace_id':row['workspace_id'],
-            'definition_sha256':fingerprint(definition), 'template':definition['argv'],
+            'definition_sha256':row.get('definition_sha256') or fingerprint(definition), 'template':definition['argv'],
+            **({'test_target':row['test_target'],'target_environment_tested':row['target_environment_tested']} if 'test_target' in row else {}),
             'interpreter':definition.get('interpreter')}
 
 
 def registered_engines(service):
-    engines = {TEST_ENGINE}
+    engines = {TEST_ENGINE, *(row['engine'] for row in installations.available(service))}
     for row in service.store.list(ACTIVE):
         try:
             verified_workspace(service, row['resource_id'], row['workspace_id'])
@@ -196,6 +234,66 @@ def registered_engines(service):
             continue
         engines.add(row['engine'])
     return sorted(engines)
+
+
+def check_conversation_input(service, workspace, project, scope, owner, current_dir, source):
+    from studio_worker.workspace import resource_workspace
+    if source.is_relative_to(Path(workspace['root'])/'workfile') and not source.is_relative_to(current_dir):
+        raise PermissionError('A tool run can only consume files from its own conversation workspace')
+    if any((parent/resource_workspace.CLAIM).exists() and parent != current_dir for parent in source.parents):
+        raise PermissionError('The requested input belongs to another conversation workspace')
+    if any((parent/'ssh-service.json').is_file() and parent != service.root for parent in source.parents):
+        raise PermissionError('The requested input belongs to another job service')
+    if source.is_relative_to(service.root):
+        task = scope.get('workflow')
+        draft = ('chat-' + hashlib.sha256((owner['provider']+':'+owner['thread_id']).encode()).hexdigest()[:32]
+                 if task == 'chat' else task)
+        if not draft or not any(source.is_relative_to(service.root/'projects'/name/'inputs')
+                                for name in (project['id'],'draft-'+draft)):
+            raise PermissionError('The requested input belongs to another service record')
+
+
+def prepare_installed_run(service, spec):
+    """Prepare one ordinary-chat invocation on the consumer's authenticated service."""
+    from datetime import date
+    from studio_worker.workspace import resource_workspace
+    project, profile = service.clusters.allowed(spec['project_id'], spec['cluster_id'])
+    scope = project.get('conversation_scope') or {}
+    owner = scope.get('conversation') or {}
+    limit=project['policy'].get('max_seconds')
+    if (not scope.get('workspaceId') or not owner.get('provider') or not owner.get('thread_id') or
+            fingerprint([owner['provider'], owner['thread_id']]) != scope.get('owner') or scope.get('target') != 'cluster' or
+            scope.get('targetId') != profile['id'] or project.get('authoring_only') or
+            spec['engine'] not in project['policy']['engines'] or limit is not None and (spec.get('max_seconds') is None or spec['max_seconds'] > limit)):
+        raise PermissionError('Use the current conversation and its authorized execution target')
+    assert_binding(service, profile)
+    _, allocation, queue, _ = service.clusters.select_queue_target(project, profile, spec)
+    environment = queue['id'] if queue else 'cluster:' + profile['id']
+    tool = resolve_invocation(service, spec['engine'], spec.get('parameters', {}), project_id=project['id'],
+                              environment_id=environment, cluster_id=profile['id'], queue=allocation['queue'],
+                              queue_target_id=queue['id'] if queue else None, activation_id=spec.get('activation_id'), exploratory=True)
+    if not tool or tool['workspace_id'] != scope['workspaceId']:
+        raise ValueError('No verified installation matches this tool, scheduler and environment')
+    names = {filename for filename, _format in tool['inputs'].values()}
+    if spec.get('remote_inputs') or set(spec.get('inputs', {})) != names:
+        raise ValueError('Supply the registered tool input filenames in the current conversation')
+    workspace = verified_workspace(service, tool['resource_id'], tool['workspace_id'])
+    session = resource_workspace.session(service, {**owner,'resource_id':tool['resource_id'],'workspace_id':tool['workspace_id'],
+                                                   'date':date.today().isoformat()}, allocate=True)
+    if session['workspace_id'] != tool['workspace_id']:
+        raise PermissionError('The conversation is bound to another workspace')
+    current_dir = resource_workspace.verified_session_directory(service, session, **owner)
+    inputs = {}
+    for name, file in spec.get('inputs', {}).items():
+        source = contained(absolute_path(file), project['policy']['input_roots'])
+        check_conversation_input(service, workspace, project, scope, owner, current_dir, source)
+        inputs[name] = file_receipt(source)
+    return service.clusters.prepare_bound(spec, argv=tool['argv'], version=tool['version'], inputs=inputs,
+                                          output_root=checked_folder(current_dir, 'runs', create=True),
+                                          owner={'kind':'conversation-tool','activation_id':tool['activationId'],'owner':scope['owner'],
+                                                 'evidence':'installed_tool_execution','scientific_validation':'not_run',
+                                                 'installation_test_target':tool.get('test_target',tool['target']),
+                                                 'target_environment_tested':tool.get('target_environment_tested',True)})
 
 
 class ResourceTools:
@@ -220,8 +318,8 @@ class ResourceTools:
 
     def _public(self, row):
         keys = ('id', 'resource_id', 'workspace_id', 'route', 'status', 'stage', 'revision', 'plan_sha256',
-                'manifest', 'target', 'install_root', 'activity', 'build', 'test', 'activation_id', 'skill', 'supply', 'message', 'magus_trainer', 'magus_qe', 'magus_programs',
-                'onboarding')
+                'manifest', 'target', 'install_root', 'activity', 'build', 'test', 'activation_id', 'skill', 'supply', 'message',
+                'magus_trainer', 'magus_qe', 'magus_programs', 'onboarding', 'conversation_owner', 'sharing_error')
         return {key:deepcopy(row[key]) for key in keys if key in row}
 
     def _save(self, row, **updates):
@@ -231,6 +329,15 @@ class ResourceTools:
                 row = self.store.put(SETUP, {**row, **updates, 'revision':row['revision'] + 1})
             return row
 
+    def _publish_installation(self, workspace, row, active):
+        try:
+            installations.publish(self.service,workspace,active)
+        except (OSError,ValueError) as error:
+            return self._save(row,sharing_error=str(error)[:350])
+        if row.get('sharing_error'):
+            return self._save(row,sharing_error=None)
+        return row
+
     def _activity(self, row, stage, state, note, **changes):
         with self.store.lock:
             current = self.store.get(SETUP, row['id'])
@@ -239,7 +346,7 @@ class ResourceTools:
             return self._save(current, stage=stage, activity=activity, **changes)
 
     def list(self, data):
-        fields(data, ('resource_id','workspace_id'), ('project_id',))
+        fields(data, ('resource_id','workspace_id'), ('project_id','magus_project_id','conversation_owner'))
         workspace = self._workspace(data)
         setups, targets, profiles = [], [], {}
         for profile in self.store.list('cluster'):
@@ -251,7 +358,12 @@ class ResourceTools:
                 continue
             profiles[profile['id']] = profile
         for row in self.store.list(SETUP):
-            if row['resource_id'] == data['resource_id'] and (not data.get('project_id') or row['target']['project_id'] == data['project_id']):
+            if (row['resource_id'] == data['resource_id'] and row['workspace_id'] == data['workspace_id'] and
+                    (not data.get('project_id') or row['target']['project_id'] == data['project_id'])):
+                if row['status']=='active' and row.get('activation_id'):
+                    active=self.store.get(ACTIVE,row['activation_id'],default=None)
+                    if active and active.get('installation_account'):
+                        row=self._publish_installation(workspace,row,active)
                 setups.append(self._public(row))
         visible = set()
         projects = [p for p in self.store.list('project') if not data.get('project_id') or data['project_id'] == p['id']]
@@ -277,9 +389,11 @@ class ResourceTools:
         from studio_worker.tools.magus_queue_recipes import recipes
         from studio_worker.tools import magus_resource_jobs as jobs
         magus_recipes = recipes(Path(workspace['root'])/'workfile')
+        science = [p for p in projects if p['id'] == data['magus_project_id']] if 'magus_project_id' in data else projects
         return {'setups':sorted(setups, key=lambda row:row['id']), 'targets':targets, 'schedulers':schedulers,
-                'magus_jobs':jobs.choices(self.service, workspace, magus_recipes, projects),
-                'magus_recent':jobs.recent(self.service, workspace, projects), 'magus_recipes':magus_recipes,
+                'magus_jobs':jobs.choices(self.service, workspace, magus_recipes, science, data.get('conversation_owner')),
+                'magus_recent':jobs.recent(self.service, workspace, science, data.get('conversation_owner')), 'magus_recipes':magus_recipes,
+                'installations':[installations.interface(row) for row in installations.available(self.service)],
                 'workfile_root':str(Path(workspace['root'])/'workfile')}
 
     def discover(self, data):
@@ -288,12 +402,16 @@ class ResourceTools:
         return discover(data['directory'])
 
     def _review_inputs(self, workspace, definition, project):
-        roots = [Path(workspace['root'])/'workfile', *project['policy'].get('input_roots', []),
-                 self.service.root/'projects'/project['id']/'inputs']
+        roots = [*project['policy'].get('input_roots', []), self.service.root/'projects'/project['id']/'inputs']
+        scope = project.get('conversation_scope') or {}
+        if scope.get('workflow') != 'resource-tool':
+            roots.append(Path(workspace['root'])/'workfile')
         result = {}
         for port, fixture in definition['test']['inputs'].items():
             if 'path' in fixture:
-                source = contained(absolute_path(fixture['path']), roots)
+                source = absolute_path(fixture['path'])
+                if scope.get('workflow') != 'resource-tool' or str(source) not in scope.get('testInputFiles', []):
+                    source = contained(source, roots)
                 result[port] = file_receipt(source, MAX_FIXTURE)
             else:
                 content = fixture['text'].encode()
@@ -302,7 +420,7 @@ class ResourceTools:
 
     def plan(self, data):
         fields(data, ('resource_id','workspace_id','request_id','route','manifest','project_id','cluster_id','environment_id'),
-               ('queue_target_id','candidate','prior_run_id','onboarding'))
+               ('queue_target_id','candidate','prior_run_id','onboarding','conversation_owner'))
         workspace = self._workspace(data)
         request = match(data['request_id'], REQUEST_ID, 'Use a stable setup request identity')
         if data['route'] not in ROUTES:
@@ -364,6 +482,8 @@ class ResourceTools:
             preview['magus_trainer'] = trainer
         if onboarding is not None:
             preview['onboarding'] = onboarding
+        if 'conversation_owner' in data:
+            preview['conversation_owner'] = match(data['conversation_owner'], SHA256, 'Use the original conversation owner')
         plan_sha256 = fingerprint(preview)
         with self.store.lock:
             if self.store.db_exists(SETUP, identifier):
@@ -981,6 +1101,7 @@ class ResourceTools:
         version = {**row['version'], 'activation_id':identifier, 'resource_tool_sha256':catalog['manifest_sha256']}
         skill = execution_skill(definition, row['target'], version, test, identifier)
         active = {**summary, 'id':identifier, 'engine':'private.' + definition['id'], 'manifest':definition,
+                  'installation_account':installations.account_key(self.service,row['target']['scheduler']),
                   'version':version, 'catalogue_sha256':catalog['manifest_sha256'], 'catalog':catalog,
                   'activated_at':time.time(), 'command_prefix':row['command_prefix'], 'execution_skill':skill, 'test':test}
         with self.store.lock:
@@ -990,6 +1111,7 @@ class ResourceTools:
                 'skill':{key:skill[key] for key in ('name','sha256')}|{'status':'available'},
                 'activity':current['activity']+[{'stage':'test','status':'reused' if reused else 'passed',
                     'message':'Reused the matching verified test receipt' if reused else 'Minimal scheduler test and declared outputs verified'}]})])
+        self._publish_installation(self._workspace(row),self.store.get(SETUP,row['id']),active)
 
     def _kick(self, row):
         if row['status'] not in ('acquiring', 'testing', 'unknown'):

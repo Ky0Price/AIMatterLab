@@ -25,13 +25,14 @@ export function reviseMagus(graph){
   const results=needle=>source('features/cluster/ClusterResults.tsx',needle);
   addVariant('app.tool.md','app.tool.magus','MAGUS 结构生成与搜索',
     '已有的 MAGUS 本地草稿入口、计算与搜索模板，以及所选 SSH 资源的功能与队列入口。',
-    '在已授权本地项目准备草稿，或到选定远端资源核对已测试功能；不会隐式安装模型。',page("{id==='magus'?"));
-  add('app.tools','app.tool.magus','MAGUS 结构生成与搜索','nav','选择工具目录中的 MAGUS。','打开 MAGUS 页面，保留原生功能和计算器入口。',source('features/workflows/workflow-catalog.mjs',"{id:'magus'"));
-  const magus=tools.find(tool=>tool.id==='magus');
-  for(const label of magus.capabilities)add('app.tool.magus','app.raw',label,'nav',
-    '已连接本地作业服务并选择允许计算的项目。','打开相应 MAGUS 输入草稿，绑定用户文件并人工审阅后才提交。',page('data-testid="magus-draft-actions"'));
-  add('app.tool.magus','app.raw','计算器与原生操作模板','nav','本地项目已授权，用户明确选择所需模板。',
-    '保持现有计算器、设备、输入端口和原生参数，不下载模型或改变已注册环境。',page('data-testid="magus-dftb"'));
+    '离线准备输入模板，或在选定的 SSH 资源核对已测试功能、环境和队列；不会隐式安装模型。',page("{id==='magus'?"));
+  for(const from of ['app.home','app.home.resourcesOpen'])add(from,'app.tool.magus','MAGUS 结构生成与搜索','nav','选择工作区首页中的 MAGUS。','打开 MAGUS 页面，保留原生功能和计算器入口。',source('features/workflows/workflow-catalog.mjs',"{id:'magus'"));
+  const template=needle=>source('features/tools/MagusDraftTemplates.tsx',needle);
+  addVariant('app.tool.magus','app.magus.template','MAGUS 输入模板','当前会话中的参数、输入路径与模板 JSON。','编辑或导出输入；不会连接或启动作业。',template('data-testid="magus-template-editor"'));
+  for(const label of tools.find(tool=>tool.id==='magus').capabilities)add('app.tool.magus','app.magus.template',label,'nav',
+    '打开 MAGUS 工具页，无需连接作业服务。','编辑输入模板；不会在 Windows 或 WSL 上启动计算。',template('data-testid="magus-draft-actions"'));
+  add('app.tool.magus','app.magus.template','计算器与原生操作模板','nav','用户选择所需模板。','保留计算器与原生参数，不下载模型或更改已登记环境。',template('data-testid="magus-dftb"'));
+  add('app.magus.template','app.magus.template','导出输入模板 JSON','action','已应用 JSON 修改。','下载模板文件，不提交作业。',template('onClick={exportDraft}'));
   add('app.tool.magus','app.resourceTool','在此资源选择 MAGUS 功能和队列','nav','当前明确选中可用 SSH 资源。',
     '在该资源打开 MAGUS 配置与科学作业入口，不切换到当前全局服务。',page('data-testid="magus-open-selected-resource"'));
   add('app.resourceTool','app.rt.custom','选择此资源的 MAGUS 功能','input','原资源已返回 MAGUS 配方，当前没有其他操作。',

@@ -50,7 +50,7 @@ test('developer workspace commands keep outside writes behind a human decision a
  assert.deepEqual(calls,['confined','job_preview','job']);
 });
 
-test('automatic approval replaces an exact workspace file but reviews destructive commands and independent jobs',async()=>{
+test('two-tier approval auto-runs workspace writes, deletes and non-paid jobs while reviewing outside mutations as high risk',async()=>{
  const files={root:'/work',path:'/work',workspaceId:'workspace',identity:{...host,account:'user1'}};
  const calls=[];
  let opened;
@@ -60,25 +60,27 @@ test('automatic approval replaces an exact workspace file but reviews destructiv
    guard();calls.push([value.mode,value.args]);
    if(value.mode==='write')return {status:'destructive',code:1,output:'/work/draft*\n'};
    if(value.mode==='confined_overwrite')return {status:'result',code:0,output:'',confinement:'landlock'};
+   if(value.mode==='confined'&&value.args?.[0]==='rm draft')return {status:'result',code:0,output:'',confinement:'landlock'};
+   if(value.mode==='confined')return {status:'unavailable',code:125,output:''};
    if(value.mode==='job_preview')return {status:'result',code:0,output:'/work/job.sh\n'+'b'.repeat(64)+'\n#!/bin/sh\necho fixture'};
-   assert.fail('Unexpected dispatch');
+   if(value.mode==='job')return {status:'result',code:0,output:'202'};
+   assert.fail('Unexpected dispatch: '+value.mode);
   }}});
  const run=(requestId,command)=>controller.execute({scope,ref:{...ref,resourceId:'remote'},leaseId:'lease',requestId,command,assertCurrent(){}});
  const content="value with 'quotes' and $variable";
  assert.equal((await run('write',"cat > 'draft*' <<'EOF'\n"+content+'\nEOF')).confinement,'landlock');
+ assert.equal((await run('remove-in','rm draft')).confinement,'landlock');
+ assert.equal((await run('submit-in','sbatch job.sh')).job_id,'202');
  assert.equal(controller.pending({}),null);
- assert.deepEqual(calls,[['write',['draft*',content+'\n']],['confined_overwrite',['/work/draft*','write',content+'\n']]]);
 
- for(const [requestId,command,reason] of [['remove','rm draft','destructive'],['submit','sbatch job.sh','independent_job']]){
-  const shown=new Promise(resolve=>{opened=resolve;});
-  const pending=run(requestId,command);
-  await shown;
-  const card=controller.pending({});
-  assert.equal(card.reason,reason);
-  controller.decide({approvalId:card.approvalId,decision:'deny'});
-  assert.equal((await pending).execution_status,'denied');
- }
- assert.deepEqual(calls.map(([mode])=>mode),['write','confined_overwrite','job_preview']);
+ const shown=new Promise(resolve=>{opened=resolve;});
+ const pending=run('remove-out','rm /other/draft');
+ await shown;
+ const card=controller.pending({});
+ assert.equal(card.reason,'destructive');
+ assert.equal(card.riskLevel,'high');
+ controller.decide({approvalId:card.approvalId,decision:'deny'});
+ assert.equal((await pending).execution_status,'denied');
 });
 
 test('fab486ad: SSH write reservations clear only with proof of no dispatch and retain ambiguous receipts across reopen',async t=>{
@@ -562,7 +564,8 @@ test('read-only preinstalled binaries and workspace effects classify by destinat
  assert.notEqual(classifyWorkspaceCommand('file -C -m /shared/types','/work','/work').mode,'read');
  assert.equal(classifyWorkspaceCommand('python3 script.py','/work','/shared').reason,'outside_workspace');
  assert.equal(classifyWorkspaceCommand('/opt/tool/bin/program data.xyz','/work','/work').reason,'unverified_effects');
- assert.equal(classifyWorkspaceCommand('rm results.txt','/work','/work').reason,'destructive');
+ assert.equal(classifyWorkspaceCommand('rm results.txt','/work','/work').reason,'workspace_mutation');
+ assert.equal(classifyWorkspaceCommand('rm /elsewhere/results.txt','/work','/work').reason,'destructive');
  assert.deepEqual(classifyWorkspaceCommand("cat > sbatch.sh <<'EOF'\n#!/bin/sh\necho ready\nEOF",'/work','/work').args,['sbatch.sh','#!/bin/sh\necho ready\n']);
 });
 
@@ -628,6 +631,24 @@ test('outside navigation and bounded inspection preserve ordinary access while c
  assert.deepEqual(calls.map(value=>value.mode),['cwd','read_pipeline','copy_target','copy','copy_target']);
 });
 
+test('an SSH approval stays with its original chat while another chat is in front',async()=>{
+ const ready=Promise.withResolvers(),actions=[];
+ let foreground={...scope,threadId:'other'},revision=1;
+ const controller=createWorkspaceTerminalAuthorization({current:()=>({...foreground,revision}),emit:()=>ready.resolve(),
+  workspace:{forTerminal:()=>({workspaceId:'w',root:'/work',path:'/work',identity:{...host,account:'user1'}})},
+  connections:{async runWorkspaceCommand(value){actions.push(value);return {status:'result',code:0,output:'ok'};}}});
+ const run=controller.execute({scope,ref:{...ref,resourceName:'Cluster'},leaseId:'lease',requestId:'one',command:'mkdir /elsewhere',assertCurrent(){}});
+ await ready.promise;assert.equal(controller.pending({}),null);
+ foreground=scope;revision++;
+ const card=controller.pending({});assert.equal(card.threadId,scope.threadId);
+ foreground={...scope,threadId:'other'};revision++;
+ assert.throws(()=>controller.decide({approvalId:card.approvalId,decision:'approve'}),/changed/);
+ assert.equal(actions.length,0);
+ foreground=scope;revision++;
+ controller.decide({approvalId:card.approvalId,decision:'approve'});
+ assert.equal((await run).execution_status,'completed');assert.equal(actions.length,1);
+});
+
 test('both terminal callers can wait for exact protected approval, denying or revoking without dispatch',async()=>{
  const calls=[];
  let revision=0, valid=true, review;
@@ -636,12 +657,13 @@ test('both terminal callers can wait for exact protected approval, denying or re
  const controller=createWorkspaceTerminalAuthorization({workspace,connections:{async runWorkspaceCommand(value){calls.push(value);return {status:'result',code:0,output:'done'};}},
   current:()=>({provider:scope.provider,threadId:scope.threadId,revision}),emit:()=>review?.()});
  const send=(data,requestId)=>controller.input({scope,ref:{...ref,resourceName:'Cluster'},sessionId:'shell',ownerEpoch:1,input:{data,requestId},assertCurrent:()=>{if(!valid)throw Error('expired lease');}});
- await send('rm external.dat','type');
+ await send('rm /elsewhere/external.dat','type');
  assert.equal(calls.length,0);
  const requested=requests(),enter=send('\r','enter');await requested;
  const pending=controller.pending({});
  assert.equal(pending.reason,'destructive');
- assert.deepEqual(pending.commands,['rm external.dat']);
+ assert.equal(pending.riskLevel,'high');
+ assert.deepEqual(pending.commands,['rm /elsewhere/external.dat']);
  assert.deepEqual(controller.decide({approvalId:pending.approvalId,decision:'deny'}),{status:'denied'});
  const declined=await enter;
  assert.equal(declined.execution_status,'denied');assert.equal(declined.approval_status,'denied');assert.equal(calls.length,0);
@@ -662,7 +684,7 @@ test('both terminal callers can wait for exact protected approval, denying or re
  assert.equal(calls.length,1);assert.equal(calls[0].cwd,'/work/day/task-1');
 });
 
-test('discarding diagnostics uses confinement; a timed-out review preserves the original outcome',async t=>{
+test('discarding diagnostics uses confinement; a timed-out high-risk review preserves the original outcome',async t=>{
  t.mock.timers.enable({apis:['Date','setTimeout']});
  const command='for file in ./one ./two; do wc -c "$file" 2>/dev/null; done';
  assert.equal(classifyWorkspaceCommand(command,'/work','/work').reason,'unverified_effects');
@@ -672,10 +694,10 @@ test('discarding diagnostics uses confinement; a timed-out review preserves the 
  let supported=true, notify;
  const create=()=>createWorkspaceTerminalAuthorization({workspace,catalog,current:()=>scope,emit:()=>notify?.(),
   connections:{async runWorkspaceCommand(value){
-   calls.push(value.mode);assert.equal(value.mode,'confined');
+   calls.push(value.mode);
    return supported?{status:'result',code:0,output:'sizes',confinement:'landlock'}:{status:'unavailable',code:125,output:''};
   }}});
- const request=(requestId)=>({scope,ref:{...ref,resourceId:'remote',resourceName:'Cluster'},leaseId:'lease',requestId,command,assertCurrent(){}});
+ const request=(requestId,cmd=command)=>({scope,ref:{...ref,resourceId:'remote',resourceName:'Cluster'},leaseId:'lease',requestId,command:cmd,assertCurrent(){}});
  const controller=create(),first=await controller.execute(request('read'));
  assert.equal(first.execution_status,'completed');assert.equal(first.output,'sizes');
  assert.equal(controller.pending({}),null);
@@ -685,18 +707,17 @@ test('discarding diagnostics uses confinement; a timed-out review preserves the 
  assert.equal(classifyWorkspaceCommand('cd /dev/null && pwd','/work','/work').reason,'outside_workspace');
  supported=false;
  const shown=new Promise(resolve=>{notify=resolve});
- const pending=controller.execute(request('review'));await shown;
- const card=controller.pending({});assert.equal(card.reason,'unverified_effects');
+ const outsideRequest=request('review','mkdir /elsewhere/out');
+ const pending=controller.execute(outsideRequest);await shown;
+ const card=controller.pending({});assert.equal(card.reason,'outside_workspace');assert.equal(card.riskLevel,'high');
  t.mock.timers.tick(card.expiresAt-Date.now());
  const timedOut=await pending;
  assert.equal(timedOut.accepted,false);assert.equal(timedOut.execution_status,'denied');assert.equal(timedOut.approval_status,'expired');
  assert.equal(controller.pending({}),null);
- const original=await create().execute(request('review'));
- assert.equal(original.replayed,true);assert.equal(original.approval_status,'expired');
- assert.deepEqual(calls,['confined','confined']);
+ assert.deepEqual(calls,['confined']);
 });
 
-test('one review freezes all opaque steps on a host without a sandbox; usable confinement runs without prompting',async()=>{
+test('high-risk outside review freezes command while workspace steps run directly even without sandbox',async()=>{
  let supported=false, opened, steps=[];
  const controller=createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>({workspaceId:'w',root:'/work',path:'/work',identity:{...host,account:'user1'}})},
   connections:{async runWorkspaceCommand(value,guard){
@@ -707,19 +728,18 @@ test('one review freezes all opaque steps on a host without a sandbox; usable co
  const send=(data,requestId)=>controller.input({scope,ref:{...ref,resourceName:'Cluster'},sessionId:'shell',ownerEpoch:1,input:{data,requestId},assertCurrent:()=>{}});
  const grouped='python3 prepare.py\npython3 analyze.py';
  await send(grouped,'prepare');
+ const wsResult=await send('\r','execute-ws');
+ assert.equal(wsResult.execution_status,'completed');
+ assert.equal(controller.pending({}),null);
+ await send('mkdir /elsewhere/out','outside');
  const review=new Promise(resolve=>{opened=resolve;});
  const command=send('\r','execute');
  await review;
- assert.deepEqual(steps.map(step=>step.mode),['confined']);
  const pending=controller.pending({});
- assert.deepEqual(pending.commands,[grouped]);
+ assert.equal(pending.riskLevel,'high');
  controller.decide({approvalId:pending.approvalId,decision:'approve'});
  assert.equal((await command).execution_status,'completed');
- assert.deepEqual(steps.map(step=>[step.mode,step.args]),[['confined',[grouped]],['approved',[grouped]]]);
- supported=true;
- await send('python3 work.py','stage2');
- assert.equal((await send('\r','execute2')).confinement,'landlock');
- assert.equal(controller.pending({}),null);
+ assert.deepEqual(steps.map(step=>step.mode),['confined','approved','approved']);
 });
 
 test('forget clears staged terminal input and settles any pending workspace approval for that conversation',async()=>{
@@ -727,7 +747,7 @@ test('forget clears staged terminal input and settles any pending workspace appr
  const controller=createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>({workspaceId:'w',root:'/work',path:'/work',identity:{...host,account:'user1'}})},
   connections:{async runWorkspaceCommand(){return {status:'unavailable',code:125,output:'host'};}},current:()=>scope,emit:()=>opened?.()});
  const send=(data,requestId)=>controller.input({scope,ref:{...ref,resourceName:'Cluster'},sessionId:'shell',ownerEpoch:1,input:{data,requestId},assertCurrent:()=>{}});
- await send('python3 dangerous.py','stage-1');
+ await send('rm /elsewhere/dangerous.txt','stage-1');
  const review=new Promise(resolve=>{opened=resolve;});
  const pendingCommand=send('\r','exec-1');
  await review;

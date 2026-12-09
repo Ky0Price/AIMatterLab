@@ -10,7 +10,7 @@ import {registerToolWorkflowRoutes} from "../../backend/main/workspace/tool-work
 import {assertRendererWorkerRoute,assertWorkerRoute} from "../../contracts/transport-policy.mjs";
 import {SCIENTIFIC_TOOL_ACCESS} from "../../agent/tools/private-cv-access.mjs";
 
-const packageMethods=['choose','inspect','register','update','relocate','read','list'],groupMethods=['compile','save','read','list'],configurationMethods=['context','list','createProject','plan','execute','status','activate','read','bind','grant'];
+const packageMethods=['choose','inspect','register','update','relocate','read','list'],groupMethods=['compile','save','read','list'],configurationMethods=['context','list','plan','execute','status','activate','read','bind','grant'];
 const workflowMethods=['context','list','locateRun','create','retryCreate','prepareStep','executeStep','status','read'];
 const names=[...packageMethods.map(value=>'tools.packages.'+value),...groupMethods.map(value=>'tools.groups.'+value),...configurationMethods.map(value=>'tools.configurations.'+value),...workflowMethods.map(value=>'tools.workflows.'+value)];
 function routes(){
@@ -38,14 +38,18 @@ test('actual tool package routes return main-computed delivery attachments and c
 test('actual preload exposes only declared tool actions and does not add execute/install wildcard methods',async()=>{
  let bridge;const calls=[];vm.runInNewContext(fs.readFileSync(new URL("../../desktop/preload.cjs",import.meta.url),'utf8'),{require:()=>({contextBridge:{exposeInMainWorld:(_name,value)=>{bridge=value;}},ipcRenderer:{invoke:async(...args)=>{calls.push(args);return args[1];},on(){},removeListener(){}}})});
  for(const name of names){const payload={marker:name};assert.equal(await bridge.invoke(name,payload),payload);assert.equal(calls.at(-1)[0],'studio:'+name);}
- for(const name of ['tools.packages.delete','tools.packages.execute','tools.groups.execute','tools.configurations.force','tools.configurations.install','tools.configurations.authorize'])await assert.rejects(bridge.invoke(name,{}),/Unsupported/);
+ for(const name of ['tools.packages.delete','tools.packages.execute','tools.groups.execute','tools.configurations.createProject','tools.configurations.force','tools.configurations.install','tools.configurations.authorize'])await assert.rejects(bridge.invoke(name,{}),/Unsupported/);
  assert.equal(calls.length,names.length);
 });
 
 test('configuration HTTP endpoints remain internal and absent from generic renderer and model authorization surfaces',()=>{
- for(const target of ['/api/tool-package/register','/api/tool-configuration/project/create','/api/tool-configuration/plan','/api/tool-configuration/execute','/api/tool-configuration/status','/api/tool-configuration/activate','/api/tool-execution-skill/read','/api/tool-guidance/state']){
+ for(const target of ['/api/tool-package/register','/api/tool-configuration/plan','/api/tool-configuration/execute','/api/tool-configuration/status','/api/tool-configuration/activate','/api/tool-execution-skill/read','/api/tool-guidance/state']){
   assert.doesNotThrow(()=>assertWorkerRoute('POST',target));assert.throws(()=>assertRendererWorkerRoute('POST',target),/typed human/);assert.throws(()=>assertRendererWorkerRoute('POST',target+'?scope=admin'),/typed human/);
  }
- for(const name of names)assert.equal(Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,name),false);assert.throws(()=>assertWorkerRoute('POST','/api/tool-configuration/force'),/Unsupported/);
+ for(const name of [...names,'tools.configurations.createProject'])assert.equal(Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,name),false);
+ for(const target of ['/api/tool-configuration/force','/api/tool-configuration/project/create']){
+  assert.throws(()=>assertWorkerRoute('POST',target),/Unsupported/);
+  assert.throws(()=>assertRendererWorkerRoute('POST',target),/Unsupported|typed human/);
+ }
  for(const route of ['/api/workflow/tool-group/create','/api/workflow/prepare-step','/api/workflow/execute-step','/api/workflow/status','/api/workflow/read']){assert.doesNotThrow(()=>assertWorkerRoute('POST',route));assert.throws(()=>assertRendererWorkerRoute('POST',route),/typed human/);assert.throws(()=>assertRendererWorkerRoute('POST',route+'?force=true'),/typed human/);}
 });

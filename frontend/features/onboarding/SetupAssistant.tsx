@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ArrowRight, BookOpen, Box, Check, ChevronRight, Circle, Cpu, ExternalLink, FlaskConical, FolderOpen, GitBranch, KeyRound, Laptop, Layers3, MessageSquare, Monitor, Moon, Network, Play, Server, SlidersHorizontal, Sun, Terminal} from 'lucide-react';
+import {ArrowLeft, ArrowRight, BookOpen, Box, Check, ChevronRight, Circle, Cpu, ExternalLink, FlaskConical, FolderOpen, GitBranch, KeyRound, Layers3, MessageSquare, Monitor, Moon, Network, Play, Server, SlidersHorizontal, Sun, Terminal} from 'lucide-react';
 import type {AgentProvider} from '../../../contracts/dto/agent';
 import type {ComputeResourceState} from '../../../contracts/dto/compute';
 import type {Settings} from '../../../contracts/dto/settings';
@@ -25,22 +25,22 @@ export type SetupVisit = 'assets' | 'environments' | 'extensions' | 'runs' | 'mo
 export type SetupPreferences = Pick<Partial<Settings>, 'language' | 'theme' | 'agentProvider'>;
 export type ModelReply = {provider:AgentProvider; model:string};
 type Props = {
-  info:SetupGuideInfo; page:SetupPage; settings:Settings; localConnected:boolean; resource:ComputeResourceState|null;
+  info:SetupGuideInfo; page:SetupPage; settings:Settings; resource:ComputeResourceState|null;
   agentBusy:boolean; reply:ModelReply|null; onReply:(result:ModelReply|null)=>void;
   clusterGuide?:ClusterGuideProgress|null;
   onPreferences:(patch:SetupPreferences)=>Promise<void>; onProgress:(page:SetupProgress)=>Promise<void>;
-  onConnect:(kind:'wsl'|'ssh')=>void; onVisit:(destination:SetupVisit, shortCase?:string,source?:'tour')=>void;
+  onConnect:()=>void; onVisit:(destination:SetupVisit, shortCase?:string,source?:'tour')=>void;
 };
 
-export default function SetupAssistant({info,page,settings,localConnected,resource,agentBusy,reply,onReply,onPreferences,onProgress,onConnect,onVisit,clusterGuide}:Props) {
+export default function SetupAssistant({info,page,settings,resource,agentBusy,reply,onReply,onPreferences,onProgress,onConnect,onVisit,clusterGuide}:Props) {
   const english=settings.language==='en';
   const say=languageText.bind(null,english);
   const [login,setLogin]=useState(false),[tour,setTour]=useState<SetupTourStep|null>(null),[checks,setChecks]=useState(false);
   const [shortCase,setShortCase]=useState('worker'),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const [accountVisited,setAccountVisited]=useState<AgentProvider|null>(null),[connectionVisited,setConnectionVisited]=useState<'wsl'|'ssh'|null>(null);
+  const [accountVisited,setAccountVisited]=useState<AgentProvider|null>(null),[connectionVisited,setConnectionVisited]=useState(false);
   const routeChosen=useRef(false);
-  const [route,setRoute]=useState<'wsl'|'ssh'|'later'>(()=>resource?.kind||clusterGuide?'ssh':localConnected?'wsl':'later');
-  useEffect(()=>{if(!routeChosen.current)setRoute(resource?.kind||clusterGuide?'ssh':localConnected?'wsl':'later');},[resource?.kind,localConnected,clusterGuide?.profileId]);
+  const [route,setRoute]=useState<'ssh'|'later'>(()=>resource?.kind||clusterGuide?'ssh':'later');
+  useEffect(()=>{if(!routeChosen.current)setRoute(resource?.kind||clusterGuide?'ssh':'later');},[resource?.kind,clusterGuide?.profileId]);
   const heading=useRef<HTMLHeadingElement>(null),pending=useRef(false),mounted=useRef(false);
   const summary=useRef<HTMLDivElement>(null);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
@@ -54,10 +54,10 @@ export default function SetupAssistant({info,page,settings,localConnected,resour
   const reportAccount=useCallback((state:AccountConfiguration)=>setAccount({provider,state}),[provider]);
   const methods:Record<AgentProvider,string>={codex:say('ChatGPT 账号或 API Key','ChatGPT account or API key'),kimi:say('设备授权登录','Device sign-in'),qwen:say('订阅或按量 API','Subscription or usage-based API'),deepseek:say('开放平台密钥','Platform API key'),compatible:say('自选地址、协议和模型','Your endpoint, protocol and model')};
   const tourItems={
-    assets:{icon:Box,title:say('导入结构','Import a structure'),body:say('在「数据资产」导入结构文件或用 ASE 创建晶胞。以左侧的铜为例，先核对元素、晶格和周期边界。','In Data assets, import a structure or create a cell with ASE. For copper, check the element, lattice and periodic boundaries.')},
-    'tour-goal':{icon:MessageSquare,title:say('描述目标','Describe your goal'),body:say('在普通对话中描述想观察的量。准备生成流程时开启「任务规划」，例如询问怎样得到铜的轨迹和温度随时间的变化。','Discuss what you want to measure. Enable task planning when ready to build a workflow, for example to obtain a copper trajectory and a temperature time series.')},
+    assets:{icon:Box,title:say('导入结构','Import a structure'),body:say('在左栏打开「工作区」，从下方「工具与资源」进入数据资产，导入结构文件或用 ASE 创建晶胞。以铜为例，先核对元素、晶格和周期边界。','Open Workspace in the left navigation. Use the Tools & resources list below to find data assets and import a structure or create an ASE cell. For copper, check the element, lattice and periodic boundaries.')},
+    'tour-goal':{icon:MessageSquare,title:say('描述目标','Describe your goal'),body:say('在普通对话中描述想观察的量。例如先讨论怎样得到铜的轨迹和温度随时间的变化，准备好后点「生成计算流程」，或请助手将讨论整理成流程。','For example, discuss a copper trajectory and a temperature time series. When ready, enable Generate workflow or ask the assistant to organize the discussion into one.')},
     'review-workflow':{icon:GitBranch,title:say('核对流程','Review the workflow'),body:say('在流程图中点开结构、势模型和 MD 节点，核对输入文件、温度、步长与输出频率。','Open the structure, potential and MD nodes. Check the input files, temperature, time step and output interval.')},
-    'preview-deployment':{icon:SlidersHorizontal,title:say('预览部署','Preview deployment'),body:say('在部署页选择计算项目和已登记的环境，预览工作目录、资源和实际命令。准备就绪后由你选择执行。','Choose a project and registered environment. Review the directory, resources and commands, then decide when to execute.')},
+    'preview-deployment':{icon:SlidersHorizontal,title:say('预览部署','Preview deployment'),body:say('在部署页选择已登记的计算环境，预览工作目录、资源和实际命令。准备就绪后由你选择执行。','Choose a registered compute environment for this conversation. Review the directory, resources and commands, then decide when to execute.')},
     runs:{icon:Layers3,title:say('查看结果','Inspect the results'),body:say('在「运行记录」打开实际任务，查看状态、日志、轨迹与结果文件。','Open the job in Run history to inspect its status, logs, trajectory and result files.')}
   };
   async function act(operation:()=>Promise<void>) {
@@ -70,15 +70,15 @@ export default function SetupAssistant({info,page,settings,localConnected,resour
   const preference=(patch:SetupPreferences)=>void act(()=>onPreferences(patch));
   const ssh=!!resource?.kind&&resource.status==='selected';
   const auth=ssh&&resource?.authentication==='verified';
-  const service=ssh ? resource?.capabilities?.service.status==='connected'||resource?.workflowReady===true : localConnected;
-  const connection=ssh ? auth?say('SSH 已登录','SSH signed in'):say('SSH 身份待核对','SSH identity unverified') : localConnected?say('WSL 已连接','WSL connected'):say('尚未连接','Not connected');
+  const service=ssh&&(resource?.capabilities?.service.status==='connected'||resource?.workflowReady===true);
+  const connection=ssh ? auth?say('SSH 已登录','SSH signed in'):say('SSH 身份待核对','SSH identity unverified') : say('尚未连接','Not connected');
   const tested=reply?.provider===provider?reply:null;
   const openAccount=()=>{setAccount(null);setAccountVisited(provider);setError('');setLogin(true);};
   const closeAccount=()=>{setLogin(false);setError('');};
-  function openConnection(){if(route==='later')return;setConnectionVisited(route);onConnect(route);}
+  function openConnection(){if(route==='later')return;setConnectionVisited(true);onConnect();}
   const accountNext=page==='agent'&&accountVisited!==provider&&!tested;
-  const connectNext=page==='compute'&&route!=='later'&&connectionVisited!==route&&!(route==='wsl'?localConnected:auth);
-  const connectionAction=route==='ssh'?say('配置 SSH 连接','Set up SSH'):say('选择 WSL 发行版','Choose WSL distribution');
+  const connectNext=page==='compute'&&route==='ssh'&&!connectionVisited&&!auth;
+  const connectionAction=say('配置 SSH 连接','Set up SSH');
   return <>
     <section className="setup-screen" data-testid="setup-assistant" aria-labelledby="setup-heading">
       <div className="setup-sheet">
@@ -106,7 +106,6 @@ export default function SetupAssistant({info,page,settings,localConnected,resour
             </>}
             {page==='compute'&&<>
               <fieldset><legend className="setup-sr">{say('计算位置','Compute location')}</legend><div className="setup-routes">{([
-                ['wsl',Laptop,say('本机 WSL','Local WSL'),localConnected?say('WSL 已连接','WSL connected'):null],
                 ['ssh',Server,say('远程集群','Remote cluster'),auth?say('SSH 已登录','SSH signed in'):'SSH'],
                 ['later',Monitor,say('暂不连接','Connect later'),null]
               ] as const).map(([kind,Icon,label,detail])=><button data-control="choice" key={kind} aria-pressed={route===kind} disabled={busy} onClick={()=>{routeChosen.current=true;setRoute(kind);}}><Icon size={21} aria-hidden="true"/><span><strong>{label}</strong>{detail&&<small>{detail}</small>}</span><span className="setup-radio" aria-hidden="true">{route===kind&&<i/>}</span></button>)}</div></fieldset>
@@ -120,10 +119,11 @@ export default function SetupAssistant({info,page,settings,localConnected,resour
               <ul className="setup-statuses">
                 <li><Circle size={10} data-active={!!tested} aria-hidden="true"/><span>{names[provider]} · {tested?say('模型已回复','Model replied')+' · '+tested.model:say('模型回复待验证','Model reply unverified')}</span></li>
                 {account?.provider===provider&&<li><KeyRound size={13} data-active={account.state==='configured'} aria-hidden="true"/><span>{account.state==='configured'?say('账号已配置','Account configured'):account.state==='missing'?say('账号待配置','Account not configured'):say('账号状态待核对','Account status unconfirmed')}</span></li>}
-                <li><Circle size={10} data-active={localConnected||auth} aria-hidden="true"/><span>{connection}</span></li>
-                {(ssh||localConnected)&&<li><Circle size={10} data-active={service} aria-hidden="true"/><span>{service?say('作业服务已连接','Job service connected'):say('作业服务待连接','Job service pending')}</span></li>}
+                <li><Circle size={10} data-active={auth} aria-hidden="true"/><span>{connection}</span></li>
+                {ssh&&<li><Circle size={10} data-active={service} aria-hidden="true"/><span>{service?say('作业服务已连接','Job service connected'):say('作业服务待连接','Job service pending')}</span></li>}
               </ul>
-              <button type="button" className="setup-tour-start" data-control="disclosure" aria-expanded={tour!==null} aria-controls={tour?'setup-tour-content':undefined} onClick={()=>{if(tour)setTour(null);else{setTour(setupTour[0]);setChecks(false);}}}>
+              <p className="setup-note">{say('用左栏的「新对话」开始讨论，用「计算资源」旁的小插头连接资源。全局搜索在「设置 → 搜索与命令」，查找已保存的对话请选左栏的「搜索会话」。','Start a chat from the left navigation. Use the plug beside Computing resources to connect, Settings → Search & Commands to find pages and tools, or Search conversations to find saved chats.')}</p>
+               <button type="button" className="setup-tour-start" data-control="disclosure" aria-expanded={tour!==null} aria-controls={tour?'setup-tour-content':undefined} onClick={()=>{if(tour)setTour(null);else{setTour(setupTour[0]);setChecks(false);}}}>
                 <span className="setup-tour-icon"><BookOpen size={22} aria-hidden="true"/></span><span><strong>{tour?say('收起示例','Close tour'):say('跟着示例走一遍','Take the guided tour')}</strong><small>{say('铜晶胞的分子动力学流程','A molecular dynamics workflow for copper')}</small></span><ChevronRight size={19} aria-hidden="true"/>
               </button>
               {tour&&<div className="setup-tour" id="setup-tour-content"><TabList className="setup-tour-tabs" label={say('示例操作','Tour steps')}>{setupTour.map(step=>{

@@ -8,6 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {Catalog} from "../../backend/main/workspace/catalog.mjs";
 import {createToolPackageRegistry} from "../../backend/main/tools/package-registry.mjs";
+import {readTaskToolDisplay} from '../../backend/main/workspace/task-tool-display.mjs';
 import {packageIdentityText} from "../../contracts/tools/tool-package.mjs";
 import {SelectedManagedGuidance} from "../../agent/skills/selected-managed-guidance.mjs";
 import {resolveReadPolicy} from "../../agent/skills/read-policy.mjs";
@@ -272,6 +273,23 @@ test('a real local git pull updates source and tests together without losing the
  write(path.join(author,'src/main.py'),'# inert version two; never execute\n');write(path.join(author,'qa/smoke.py'),'# inert version two test; never execute\n');git(author,['add','.']);git(author,['commit','-m','Source and tests move together']);git(author,['push','origin','main']);git(h.repo,['pull','--ff-only','origin','main']);h.manifest.repository.commit=git(h.repo,['rev-parse','HEAD']).trim();h.save();
  const updated=h.registry.update({package_id:'atlas',expected_revision:1,package_root:h.packageRoot});assert.notEqual(updated.package_version,first.package_version);assert.equal(updated.versions.length,2);assert.equal(git(h.repo,['branch','--show-current']).trim(),'main');
  const old=h.registry.read({package_id:'atlas',package_version:first.package_version});assert.equal(git(path.join(old.snapshot_root,h.manifest.repository.path),['rev-parse','HEAD']).trim(),first.source_commit);assert.equal(fs.readFileSync(path.join(old.snapshot_root,'upstream-layout/src/main.py'),'utf8'),'# inert version one; never execute\n');assert.equal(fs.readFileSync(path.join(updated.snapshot_root,'upstream-layout/qa/smoke.py'),'utf8'),'# inert version two test; never execute\n');assert.equal(updated.tests.status,'not_run');
+}));
+
+test('real package registration and display-only update preserve the original version’s presentation after restart',()=>fixture(h=>{
+ const original={priority:90,advanced:false,reason:'Confirm the number of samples'};
+ const revised={priority:35,advanced:true,reason:'Usually unchanged'};
+ h.manifest.functions[0].parameters=[{id:'count',type:'integer',description:'Sample count',required:true,display:original}];h.save();
+ const first=h.registry.register({package_root:h.packageRoot});
+ h.manifest.functions[0].parameters[0].display=revised;h.save();
+ const second=h.registry.update({package_id:'atlas',expected_revision:1,package_root:h.packageRoot});
+ assert.notEqual(first.package_version,second.package_version);
+ assert.equal(first.source_commit,second.source_commit);
+ const registry=h.reopen(),task=version=>({steps:[{id:'setup',tool:'private.atlas',tool_function:{package_id:'atlas',package_version:version,function_id:'smoke'},fields:[{key:'count',label:'Count',type:'integer',required:true}]}],parameters:{count:4}});
+ for(const [record,display] of [[first,original],[second,revised]]){
+  const saved=task(record.package_version),before=structuredClone(saved);
+  assert.deepEqual(readTaskToolDisplay(saved,undefined,registry),[{stepId:'setup',fields:[{key:'count',display}]}]);
+  assert.deepEqual(saved,before);
+ }
 }));
 
 test('metadata and both versions survive a real Catalog restart',()=>fixture(h=>{

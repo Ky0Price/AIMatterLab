@@ -13,9 +13,11 @@ import {createComputeResourceBinding} from '../../backend/main/compute/resource-
 import {registerSshConnectionRoutes} from '../../backend/main/compute/ssh-connection-ipc.mjs';
 import {createSshServiceRegistration} from '../../backend/main/compute/ssh-service-registration.mjs';
 import {createManagedWorkbench} from '../../desktop/platform/managed-workbench.mjs';
+import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
 import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
+import {restoreTaskWorker} from '../../backend/main/compute/worker-restore.mjs';
 
 const root='/scratch/fixture-workspace';
 const profile=id=>({id,kind:'ssh',version:1,name:'材料中心',host:id+'.invalid',port:22,username:'fixture-user',mode:'interactive',ssh_client:'/usr/bin/ssh'});
@@ -28,7 +30,7 @@ const ref=({connectionId,profileId,profileVersion})=>({connectionId,profileId,pr
 const ownerKey=({provider,threadId})=>JSON.stringify([provider,threadId]);
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{developerCompute,commandResult}={}){
+function fixture(t,{developerCompute,commandResult,statusRun}={}){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-ssh-relogin-'));
  const catalog=new Catalog(directory);
  const policies=managedProjectAccess({catalog}),activity=createConversationActivity({catalog});
@@ -40,7 +42,7 @@ function fixture(t,{developerCompute,commandResult}={}){
  },list:()=>[...saved.values()].map(value=>structuredClone(value))};
  const registration=createSshServiceRegistration({catalog,profiles});
  for(const item of saved.values())registration.remember(item,health(item.id),{status:'ready',count:1});
- let selected=null,serial=0,dropNextOpen=null;
+ let selected=null,serial=0,dropNextOpen=null,selectedOwner={revision:0,context:null};
  const calls=[],connections={
   async open({profileId,profileVersion,requestId}){
    const connectionId='conn-'+profileId+'-'+(++serial),holder={connectionId,profileId,profileVersion,loginRequestId:requestId,mode:'authenticating',
@@ -119,6 +121,7 @@ function fixture(t,{developerCompute,commandResult}={}){
    if(value.method==='GET'&&value.target==='/api/clusters')return {status:200,data:[cluster]};
    if(value.method==='POST'&&value.target==='/api/cluster/profile')return {status:200,
     data:{...cluster,service_binding:{root:workerRoot(entry.profileId),...identity(entry.profileId)}}};
+   if(value.method==='POST'&&value.target==='/api/cluster/status'&&statusRun)return {status:200,data:statusRun};
    throw Error('Unexpected service operation');
   },
  };
@@ -128,7 +131,7 @@ function fixture(t,{developerCompute,commandResult}={}){
  function start(){
   const handlers=new Map(),restorations=[];
   const handle=(name,method)=>handlers.set(name,method),invoke=(name,data={})=>handlers.get(name)(data);
-  const workflow={currentFor:(provider,threadId)=>owners.get(ownerKey({provider,threadId}))};
+  const workflow={currentFor:(provider,threadId)=>owners.get(ownerKey({provider,threadId})),selectedOwner:()=>selectedOwner};
   const records={deleted:()=>false,bound:()=>null,conversation:(provider,threadId)=>workflow.currentFor(provider,threadId),
    conversations:()=>[...owners.values()],tasks:()=>[]};
   const terminalAuthorization=commandResult?createWorkspaceTerminalAuthorization({workspace,connections,catalog,current:()=>selected}):
@@ -177,8 +180,45 @@ function fixture(t,{developerCompute,commandResult}={}){
  function opens(attempt){return calls.filter(row=>row.operation==='open'&&row.connectionId===attempt.connection.connectionId);}
  t.after(async()=>{await Promise.all(workbenches.map(entry=>entry.resources.stop()));catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
  return {app,start,catalog,resource,workspace,phases,profiles,policies,workerProjects,activity,calls,open,login,publish,owner,message,talk,lose,opens,
-  failNextOpen(predicate){dropNextOpen=predicate;}};
+  selectChat(context){selectedOwner={revision:selectedOwner.revision+1,context};},failNextOpen(predicate){dropNextOpen=predicate;}};
 }
+
+test('a projectless replacement chat reads the original worker submission through its acquired service without gaining write access',async t=>{
+ const run={id:'prior-run',project_id:'workflow-scope-'+'a'.repeat(48),kind:'cluster-run',cluster_id:'fixture-cluster',status:'queued',job_id:'824'};
+ const f=fixture(t,{statusRun:run}),original=f.owner('deepseek','original'),recovered=f.owner('deepseek','replacement'),foreign=f.owner('deepseek','other');
+ const login=await f.open('main');await f.login(login);await f.publish(login);
+ const resourceId='ssh:main',args={resource_id:resourceId,run_id:run.id};
+ async function acquire(owner){
+  f.message(owner,'读取 ssh:main 上的作业状态');
+  await f.talk(owner,'acquire_compute_resource',{resource_id:resourceId,access:'service'});
+  return f.app.resources.resolveService(owner,resourceId);
+ }
+ const {sourceId}=await acquire(recovered);await acquire(foreign);
+ const ref={sourceId,resourceId,kind:run.kind,runId:run.id,workerProjectId:run.project_id};
+ const attempts=createComputeSubmitAttempts({catalog:f.catalog});
+ const attempted=attempts.begin(original,ref,'initial-request','dsh-call-'+'4'.repeat(64),'initial-turn');attempts.finish(attempted);
+ const active=(owner)=>({id:owner.provider+':'+owner.threadId,provider:owner.provider,threadId:owner.threadId,taskId:null,projectId:null});
+ f.catalog.put('conversation',active(recovered).id,active(recovered));
+ f.catalog.put('conversation',active(foreign).id,active(foreign));
+ f.catalog.put('retired-conversation-context',active(original).id,{...active(original),replacementThreadId:recovered.threadId,reason:'explicit-missing-history-recovery'});
+ const call=(owner,name,target=args)=>f.app.desktopTools.call(name,target,owner);
+ await assert.rejects(call(foreign,'read_compute_run_status'),/exact run/);
+ await assert.rejects(call(recovered,'read_compute_run_status',{...args,run_id:'unrelated'}),/exact run/);
+ await assert.rejects(call(recovered,'submit_compute_run'),/exact run/);
+ await assert.rejects(call(recovered,'cancel_compute_run'),/exact run/);
+ f.selectChat(foreign);
+ await assert.rejects(f.app.invoke('compute.managed.observeToolRun',{attemptId:attempted.attemptId}),/context_changed/);
+ f.selectChat(recovered);
+ const card=await f.app.invoke('compute.managed.observeToolRun',{attemptId:attempted.attemptId});
+ assert.deepEqual([card.state,card.jobId],['observed','824']);
+ const status=await call(recovered,'read_compute_run_status');
+ assert.equal(status.job_id,'824');
+ assert.equal(attempts.originalAttempt(recovered,ref).state,'observed');
+ assert.equal(f.activity.runProject(original,sourceId,run.id),ref.workerProjectId);
+ assert.equal(f.activity.runKind(recovered,sourceId,run.id),undefined);
+ assert.equal(f.calls.filter(call=>call.target==='/api/cluster/status').length,2);
+ assert.equal(f.calls.some(call=>call.target?.endsWith('/submit')||call.target?.endsWith('/cancel')),false);
+});
 
 test('command leases isolate directories and recover on the original target without opening a PTY or replaying a lost mutation',async t=>{
  const f=fixture(t,{commandResult:({mode,cwd,args})=>{
@@ -507,10 +547,10 @@ test('default chat honors a real historical target when the user renews the leas
  const repeated=await f.talk(planned,'acquire_compute_resource',{profile_id:'main'});
  assert.equal(first.status,'acquired');assert.deepEqual(first.terminal,repeated.terminal);
  assert.equal(f.opens(sameName).length,0);
- await assert.rejects(f.app.resources.resolveService(planned,'ssh:main'),/project_grant_required/);
+ await assert.rejects(f.app.resources.resolveService(planned,'ssh:main'),/resource_lease_required/);
 });
 
-test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings, and unblocks local WSL over dead SSH',()=>{
+test('desktop main clears stale SSH bindings and exposes explicit SSH connection, not local fallback',()=>{
  const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
  const disconnectBlock=source.match(/handle\('agent\.disconnect',\s*\(\{provider\}\)=>\{[\s\S]*?\}\);/);
  assert(disconnectBlock,'expected agent.disconnect handler in desktop/main.mjs');
@@ -521,10 +561,50 @@ test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings
  assert.match(source,/onClosed:\s*connectionId=>\{[\s\S]*?computeResource\.clearConnection\?\.\(connectionId\)/);
  assert.match(source,/handle\('compute\.profiles\.remove'[\s\S]*?managedResources\?\.forgetProfile[\s\S]*?computeResource\.clearProfile/);
  assert.match(source,/computeResource\.clearLegacyTerminal\?\.\(\)/);
- assert.match(source,/handle\('compute\.connection\.connect',value=>connectToLocalResource\(\(\)=>computeConnection\.connect\(value\)\)\)/);
- assert.match(source,/handle\('worker\.connect',\(\)=>connectToLocalResource\(async\(\)=>\{/);
- const localConnect=source.match(/async function connectToLocalResource\(connect\) \{([\s\S]*?)\r?\n\}/);
- assert(localConnect,'expected shared local connection handler');
- assert.match(localConnect[1],/state\.selectionId!==before\.selection\.selectionId\|\|state\.status!=='unavailable'&&state\.alive!==false/);
- assert.match(localConnect[1],/computeResource\.clear\(\{selectionId:state\.selectionId\}\)/);
+ assert.match(source,/handle\('compute\.sshService\.connect',\s*value=>connectSelectedSshService\(value\)\)/);
+ assert.match(source,/handle\('worker\.restore',\s*value=>restoreTaskWorker\(/);
+ assert.doesNotMatch(source,/handle\(\s*['"](?:worker\.connect|compute\.connection\.(?:plan|connect|status|cancel))['"],/);
+});
+
+test('after SSH loss only the explicitly recorded login can be observed, never a WSL fallback',async t=>{
+ const {catalog}=fixture(t),calls=[];
+ const original={kind:'ssh',version:3,profileId:'main',profileVersion:1,connectionId:'conn-main-original',
+  hostIdentity:identity('main'),root:workerRoot('main'),runtime:health('main').runtime,runtimeId,checkedAt:1};
+ const localSettings={distribution:'Fixture Linux',workerRoot:'/retired/worker',workerPort:22102};
+ const local={version:1,distribution:localSettings.distribution,root:localSettings.workerRoot,port:localSettings.workerPort,
+  settingsSignature:[localSettings.distribution,localSettings.workerRoot,localSettings.workerPort],checkedAt:2};
+ const key='last-explicit';
+ const worker={identity:original,connection:null,connectionEpoch:0,
+  readExisting:()=>assert.fail('restore probed a local descriptor'),open:()=>assert.fail('restore started a worker'),
+  attachExistingTransport:()=>assert.fail('restore attached a different service'),
+  async request(method,target){calls.push([method,target]);assert.deepEqual([method,target],['GET','/api/health']);return this.connection.health;}};
+ const restore=()=>restoreTaskWorker({catalog,worker,settings:()=>localSettings,selection:()=>null,selectionEpoch:()=>1},{scope:'global'});
+ const remember=value=>catalog.put('worker-binding',key,value);
+ function attachedSsh(binding){
+  worker.identity={...binding};worker.connectionTarget={kind:'ssh',version:3,connectionId:binding.connectionId};worker.connectionEpoch++;
+  worker.connection={transport:'ssh-connection',health:{...health(binding.profileId),ssh_service:true}};
+ }
+ const result=async()=>{const {status,reason}=await restore();return {status,reason};};
+ remember(original);
+ assert.deepEqual(await result(),{status:'disconnected',reason:'ssh_reconnect_required'});
+ // A new login to the same SSH profile still needs explicit selection as the source.
+ const replacement={...original,connectionId:'conn-main-replacement'};attachedSsh(replacement);
+ assert.deepEqual(await result(),{status:'disconnected',reason:'ssh_reconnect_required'});
+ assert.deepEqual(catalog.get('worker-binding',key),original);
+ // Even a healthy, settings-matched historical local service is not a substitute.
+ worker.identity={kind:'wsl',distribution:local.distribution,root:local.root};worker.connectionTarget={port:local.port};worker.connectionEpoch++;
+ const localConnection=worker.connection={health:{...health('main'),root:local.root}};
+ assert.deepEqual(await result(),{status:'disconnected',reason:'ssh_reconnect_required'});
+ remember(local);
+ assert.deepEqual(await result(),{status:'disconnected',reason:'local_compute_retired'});
+ assert.equal(worker.connection,localConnection);
+ assert.deepEqual(catalog.get('worker-binding',key),local);
+ assert.deepEqual(calls,[]);
+ // Stand in for the user explicitly reconnecting and saving the new SSH receipt.
+ attachedSsh(replacement);remember(replacement);
+ const observed=await restore();
+ assert.deepEqual([observed.status,observed.reason,observed.sourceKind,observed.connectionId],['connected','restored','ssh',replacement.connectionId]);
+ assert.match(observed.sourceId,/^[a-f0-9]{64}$/);
+ assert.deepEqual(calls,[['GET','/api/health']]);
+ assert.deepEqual(catalog.get('worker-binding',key),replacement);
 });

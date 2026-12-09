@@ -60,19 +60,21 @@ export interface ResourceToolPlan extends ResourceToolRef {
  request_id:string;
  route:ResourceToolRoute;
  manifest:ResourceToolManifest;
- project_id:string;
  environment_id:string;
  cluster_id:string;
  queue_target_id?:string;
+ paid_conditions?:string;
  candidate?:Pick<ResourceToolCandidate,'path'|'sha256'>;
  prior_run_id?:string;
  local_source?:string;
 }
 export interface ResourceToolTarget {
- project_id:string;
  cluster_id:string;
  environment_id:string;
  queue_target_id?:string;
+ usage_class?:'paid';
+ limits?:{cpus:number;gpus:number;memory_mb:number;max_seconds:number};
+ account?:string|null;
  queue:string;
  scheduler:'slurm'|'lsf';
 }
@@ -100,7 +102,7 @@ export interface ResourceToolSetup {
  plan_sha256:string;
  manifest:ResourceToolManifest;
  onboarding?:ResourceToolOnboarding;
- target:ResourceToolTarget;
+ target:ResourceToolTarget & {project_id:string};
  install_root:string;
  magus_programs?:Record<string,{path:string;sha256:string;size:number;deepmd?:import('./runs').MagusDeepmdCatalog}>;
  magus_trainer?:{path:string;sha256:string;size:number};
@@ -119,6 +121,13 @@ export type MagusFixedModelRuntime={calculator:'chgnet'|'mattersim-noselect';dev
 export type MagusLammpsBinding={pair_style:'lj/cut'|'eam/alloy';version:string;program:string;program_sha256:string;libraries_sha256:string};
 export interface MagusDftbBinding {release:string;program:string;program_sha256:string;libraries_sha256:string;ase:string;numpy:string;ase_driver_sha256:string}
 export interface MagusKimBinding {model:{id:string;path:string;sha256:string};driver:{id:string;path:string;sha256:string};api_version:string;api_path:string;kimpy:string;ase:string;implementation_sha256:string}
-export interface MagusJobChoice extends ResourceToolTarget {magus_dftb?:MagusDftbBinding;magus_kim?:MagusKimBinding;magus_lammps?:MagusLammpsBinding;project_name:string;recipe_id:string;activation_id:string;max_seconds:number;required_gpus?:number;magus_phase?:{ase:string;numpy:string;scipy:string;pandas:string;spglib:string;matplotlib:string;pillow:string;plotly:string|null};magus_fixed_model?:MagusFixedModelRuntime;magus_programs?:ResourceToolSetup['magus_programs'];magus_ani?:{model:string;torchani:string;torch:string;ase:string;resource_sha256:string;implementation_sha256:string;file_count:number};magus_molecular?:{ase:string;gensym:string;spglib:string;networkx:string;scipy:string;sha256:string};magus_layer?:{ase:string;spglib:string;gensym:string;sha256:string};magus_binary_hull?:{ase:string;scipy:string;numpy:string;sha256:string};magus_xtb?:{version:string;api_version:string;sha256:string;native_sha256:string;libxtb_sha256:string};magus_tblite?:{version:string;api_version:string;sha256:string;native_sha256:string};magus_qe?:ResourceToolSetup['magus_qe'];magus_trainer?:ResourceToolSetup['magus_trainer']}
-export interface MagusJobDraft extends ResourceToolRef {input_manifest?:string;activation_id:string;project_id:string;cluster_id:string;environment_id:string;request_id:string;inputs:Record<string,string>;parameters:Record<string,string|number|boolean>;resources:{cpus:number;gpus:number;memory_mb:number};max_seconds:number;name:string}
-export interface ResourceToolLibrary {workspace_id?:string;magus_recent?:{id:string;name:string;status:string;project_id:string;created_at:number}[];magus_jobs?:MagusJobChoice[];magus_recipes?:ResourceToolManifest[];setups:ResourceToolSetup[];targets:ResourceToolTarget[];schedulers?:ResourceToolScheduler[];workfile_root?:string}
+export interface MagusJobChoice extends ResourceToolTarget {project_id:string;magus_dftb?:MagusDftbBinding;magus_kim?:MagusKimBinding;magus_lammps?:MagusLammpsBinding;project_name:string;recipe_id:string;activation_id:string;max_seconds:number|null;required_gpus?:number;magus_phase?:{ase:string;numpy:string;scipy:string;pandas:string;spglib:string;matplotlib:string;pillow:string;plotly:string|null};magus_fixed_model?:MagusFixedModelRuntime;magus_programs?:ResourceToolSetup['magus_programs'];magus_ani?:{model:string;torchani:string;torch:string;ase:string;resource_sha256:string;implementation_sha256:string;file_count:number};magus_molecular?:{ase:string;gensym:string;spglib:string;networkx:string;scipy:string;sha256:string};magus_layer?:{ase:string;spglib:string;gensym:string;sha256:string};magus_binary_hull?:{ase:string;scipy:string;numpy:string;sha256:string};magus_xtb?:{version:string;api_version:string;sha256:string;native_sha256:string;libxtb_sha256:string};magus_tblite?:{version:string;api_version:string;sha256:string;native_sha256:string};magus_qe?:ResourceToolSetup['magus_qe'];magus_trainer?:ResourceToolSetup['magus_trainer']}
+export interface MagusJobDraft extends ResourceToolRef {input_manifest?:string;activation_id:string;project_id:string;cluster_id:string;environment_id:string;request_id:string;inputs:Record<string,string>;parameters:Record<string,string|number|boolean>;resources:{cpus:number;gpus:number;memory_mb:number};max_seconds:number|null;name:string}
+export interface ResourceToolSummary {name:string;version:string;status:ResourceToolSetup['status'];stage:ResourceToolSetup['stage']}
+export interface ResourceToolInstallation {
+ id:string;name:string;version:string;engine:string;activation_id:string;target:ResourceToolTarget;
+ inputs:ResourceToolManifest['inputs'];outputs:ResourceToolManifest['outputs'];
+ parameters:Record<string,{type:'integer'|'number'|'string'|'boolean';required:boolean}>;
+ verification:{scope:'minimal_scheduler_test';status:'passed';environment_sha256:string};
+}
+export interface ResourceToolLibrary {installations?:ResourceToolInstallation[];summaries?:ResourceToolSummary[];workspace_id?:string;magus_recent?:{id:string;name:string;status:string;project_id:string;created_at:number}[];magus_jobs?:MagusJobChoice[];magus_recipes?:ResourceToolManifest[];setups:ResourceToolSetup[];targets:ResourceToolTarget[];schedulers?:ResourceToolScheduler[];workfile_root?:string}

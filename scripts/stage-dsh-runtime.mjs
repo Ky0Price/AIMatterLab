@@ -19,15 +19,21 @@ const studioCarrierDependencies=new Set([
  '@deepseek-ai/cordis-plugin-timer','@deepseek-ai/dsh-hmr','@deepseek-ai/dsh-app-boot',
  '@deepseek-ai/dsh-home-paths','@deepseek-ai/dsh-official-bundles','@deepseek-ai/dsh-http-proxy',
  '@deepseek-ai/dsh-launch-environment','@deepseek-ai/dsh-cmdline','commander',
+ '@deepseek-ai/dsh-base','@deepseek-ai/dsh-compaction-tool-result-pruner',
+ '@deepseek-ai/dsh-tool-subagent','@deepseek-ai/dsh-tool-subagent-control',
 ]);
 const studioStartupDependencies=new Set([
  '@deepseek-ai/dsh-cmdline','@deepseek-ai/dsh-sdk-jsonrpc-server','@deepseek-ai/schemastery','commander',
 ]);
+const studioBaseDependencies=new Set([
+ '@deepseek-ai/dsh-subagent','@deepseek-ai/dsh-subagent-spawn-in-process','@deepseek-ai/dsh-subagent-fork-in-process',
+ '@deepseek-ai/dsh-compaction-tool-result-pruner','@deepseek-ai/dsh-tool-subagent','@deepseek-ai/dsh-tool-subagent-control',
+]);
 function runtimeDependencies(pkg,profile){
  const declared=dependencies(pkg);
- if(profile!==STUDIO_PROFILE||!['@deepseek-ai/dsh','@deepseek-ai/dsh-sdk-app'].includes(pkg.name))return declared;
+ if(profile!==STUDIO_PROFILE||!['@deepseek-ai/dsh','@deepseek-ai/dsh-sdk-app','@deepseek-ai/dsh-base'].includes(pkg.name))return declared;
  if(pkg.version!=='0.2.2-rc.1')throw Error('AIMatterLab DSH profile projection requires a new dependency audit for '+pkg.version);
- const selected=pkg.name==='@deepseek-ai/dsh'?studioCarrierDependencies:studioStartupDependencies;
+ const selected=pkg.name==='@deepseek-ai/dsh'?studioCarrierDependencies:pkg.name==='@deepseek-ai/dsh-base'?studioBaseDependencies:studioStartupDependencies;
  // Required peers still describe the plugin implementation, not bundle inserts.
  return declared.filter(dependency=>dependency.kind==='peer'||selected.has(dependency.name));
 }

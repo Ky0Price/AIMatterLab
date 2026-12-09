@@ -170,9 +170,9 @@ export async function frontendConversationHistoryCases({check,out}){
    };
    return window.renderTest('App');
   },count);
-  const sidebar=page.getByTestId('conversation-sidebar'),history=page.getByRole('dialog',{name:'历史会话',exact:true});
+  const sidebar=page.getByTestId('conversation-sidebar'),history=page.getByRole('dialog',{name:'搜索会话',exact:true});
   if(entry==='history'){
-   await page.getByTestId('open-conversation-history').click();
+   await page.getByTestId('open-conversation-search').click();
    await history.getByText('已归档会话',{exact:true}).click();
   }
   const source=entry==='history'?history:sidebar;
@@ -189,7 +189,7 @@ export async function frontendConversationHistoryCases({check,out}){
   await page.waitForFunction(()=>window.__test.deleteProbe.calls.length===1);
   await page.waitForFunction(()=>[...document.querySelectorAll('.conversation-row .conversation-item')].every(button=>button.disabled));
   assert.equal(await cancel.isDisabled(),true);
-  if(entry==='history')assert.equal(await page.locator('.history-conversations .text-button').evaluate(button=>button.disabled),true);
+  if(entry==='history')assert.equal(await history.getByRole('button',{name:'搜索聊天正文',exact:true}).isDisabled(),true);
   await page.keyboard.press('Escape');await dialog.waitFor();
   await confirm.evaluate(button=>button.click());
   await page.evaluate(()=>window.__test.deleteProbe.late());
@@ -221,7 +221,7 @@ export async function frontendConversationHistoryCases({check,out}){
   const compact=width<1180;
   await page.setViewportSize({width,height:768});
   await page.evaluate(()=>{window.__test.chatGroups=[{id:'existing-group',name:'基准组'}];return window.renderTest('App');});
-  const history=page.getByRole('dialog',{name:'历史会话',exact:true});
+  const history=page.getByRole('dialog',{name:'搜索会话',exact:true});
   const sidebar=page.locator('nav.sidebar');
   const createDialog=page.getByRole('dialog',{name:'新建会话分组',exact:true});
   const nameInput=createDialog.getByRole('textbox',{name:'会话分组名称',exact:true});
@@ -231,7 +231,7 @@ export async function frontendConversationHistoryCases({check,out}){
   const origin=compact?history:sidebar;
   const create=origin.getByRole('button',{name:'新建会话分组',exact:true});
   if(compact){
-   const search=history.getByRole('textbox',{name:'搜索历史会话',exact:true});
+   const search=history.getByRole('textbox',{name:'搜索会话',exact:true});
    await search.fill('保留搜索');
    await captureTransition(page,{from:'chat.history.list',to:'chat.group.create',button:'新建会话分组',action:async()=>{await create.press('Enter');await nameInput.waitFor();}});
    assert.equal(await nameInput.evaluate(element=>element===document.activeElement),true);
@@ -251,7 +251,7 @@ export async function frontendConversationHistoryCases({check,out}){
   };
   await send('分组创建后的第一条对话',1);
   if(compact){
-   await page.getByTestId('open-conversation-history').click();await history.waitFor();
+   await page.getByTestId('open-conversation-search').click();await history.waitFor();
    await captureTransition(page,{from:'chat.history.list',to:'chat.history.list',button:'会话分组',action:async()=>{
     await history.locator('summary').filter({hasText:'会话分组'}).press('Enter');
     await history.getByRole('button',{name:'在分组中新建对话 · 基准组',exact:true}).waitFor();
@@ -427,7 +427,10 @@ export async function frontendConversationHistoryCases({check,out}){
     await earlier.click();
     await page.waitForFunction(()=>!!window.__test.releaseOlder);
   }});
-  const top=()=>row('turn-1971').evaluate(node=>node.getBoundingClientRect().top-node.closest('.chat-scroll').getBoundingClientRect().top);
+  // The reader can scroll down while this older page is in flight.
+  const readingTurn='turn-1984';
+  await row(readingTurn).evaluate(node=>{const log=node.closest('.chat-scroll');log.scrollTop+=node.getBoundingClientRect().top-log.getBoundingClientRect().top+20;});
+  const top=()=>row(readingTurn).evaluate(node=>node.getBoundingClientRect().top-node.closest('.chat-scroll').getBoundingClientRect().top);
   const offset=await top();
   await page.evaluate(()=>{
    const f=window.__test,threadId=f.historyFixture.a.threadId;
@@ -561,14 +564,14 @@ export async function frontendConversationHistoryCases({check,out}){
   await captureTransition(page,{from:'chat.menu.archivePending',to:'chat.sidebar',button:'归档成功',action:async()=>{
    await page.evaluate(()=>window.__test.finishArchive());await menu.waitFor({state:'detached'});
   }});
-  await page.getByTestId('open-conversation-history').click();
-  const history=page.getByRole('dialog',{name:'历史会话',exact:true});
+  await page.getByTestId('open-conversation-search').click();
+  const history=page.getByRole('dialog',{name:'搜索会话',exact:true});
   await history.getByRole('button',{name:'搜索聊天正文',exact:true}).click();
   await history.getByRole('searchbox',{name:'搜索聊天正文',exact:true}).fill('温区');
   const matches=history.getByRole('button',{name:/温度扫描.*已归档.*350 K/});await matches.waitFor();
   await captureState(page,'chat.history.searchResults');
   await matches.click();await history.waitFor({state:'detached'});
-  await page.getByTestId('open-conversation-history').click();
+  await page.getByTestId('open-conversation-search').click();
   await history.getByText('已归档会话',{exact:true}).click();await captureState(page,'chat.history.archived');
   const restore=history.getByRole('button',{name:'恢复归档会话',exact:true});
   await captureTransition(page,{from:'chat.history.archived',to:'chat.menu.archivePending',button:'恢复归档会话',description:'恢复请求已发出，回执尚未返回，当前条目仍在归档分组。',action:async()=>{
@@ -579,7 +582,7 @@ export async function frontendConversationHistoryCases({check,out}){
    await page.evaluate(()=>window.__test.finishArchive());await history.getByRole('button',{name:'会话菜单 · 温度扫描',exact:true}).waitFor();
   }});
   const historyTrigger=history.getByRole('button',{name:'会话菜单 · 温度扫描',exact:true});
-  await captureTransition(page,{from:'chat.history.list',to:'chat.menu.open',button:'会话菜单',description:'点击弹窗内的会话行，菜单保持在历史会话弹窗内。',action:async()=>{
+  await captureTransition(page,{from:'chat.history.list',to:'chat.menu.open',button:'会话菜单',description:'点击弹窗内的会话行，菜单保持在搜索会话弹窗内。',action:async()=>{
    await historyTrigger.click();await history.getByRole('menu').waitFor();
   }});
   await captureTransition(page,{from:'chat.menu.open',to:'chat.history.list',button:'逃逸键、切焦点、外部点击／滚动',description:'第一次 Escape 仅关闭菜单，焦点回到弹窗内原会话的菜单按钮。',action:async()=>{
@@ -592,7 +595,7 @@ export async function frontendConversationHistoryCases({check,out}){
   await page.getByRole('menuitem',{name:'删除对话 · 温度扫描',exact:true}).click();
   await page.getByRole('dialog',{name:'删除对话',exact:true}).getByRole('button',{name:'确认删除',exact:true}).click();
   await menu.waitFor({state:'detached'});
-  await page.getByTestId('open-conversation-history').click();
+  await page.getByTestId('open-conversation-search').click();
   await history.getByRole('button',{name:'搜索聊天正文',exact:true}).click();
   await history.getByRole('searchbox',{name:'搜索聊天正文',exact:true}).fill('job-77099');
   await history.getByText('没有匹配的消息',{exact:true}).waitFor();

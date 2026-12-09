@@ -56,7 +56,7 @@ export function createAgentWorkflowContext({records,activeTasks,selectedProvider
 }
 
 /** The view and each transport have separate selection tickets and task bindings. */
-export function createParallelAgentWorkflowContext({records,selectedProvider}){
+export function createParallelAgentWorkflowContext({records,selectedProvider,activeDraftTurn=()=>false}){
  const storage=new AsyncLocalStorage(),sessions=new Map(),foregroundTasks=new Map();
  const foreground=createAgentWorkflowContext({records,activeTasks:foregroundTasks,selectedProvider});
  const state=()=>storage.getStore();
@@ -77,7 +77,12 @@ export function createParallelAgentWorkflowContext({records,selectedProvider}){
   const entry=sessions.get(scope?.sessionId);
   if(!entry||scope.provider!==entry.identity.provider||scope.checkCurrent?.()!==true)return false;
   const current=entry.context.current();
-  return !!current&&keys.every(key=>(current[key]??null)===(scope[key]??null));
+  if(!current)return false;
+  // Saving a draft doesn't rebind the tool channel of the active reply. It
+  // keeps only the original chat capability; task tools still use assertScope.
+  return keys.every(key=>(current[key]??null)===(scope[key]??null)||
+   key==='taskId'&&scope.taskId===null&&!entry.tasks.get(scope.provider)&&current.taskId&&
+   records.bound(scope.provider,scope.threadId)?.conversationDraft===true&&!!activeDraftTurn(scope));
  }
  function runForScope(scope,run){
   if(scope?.sessionId===undefined)return run();

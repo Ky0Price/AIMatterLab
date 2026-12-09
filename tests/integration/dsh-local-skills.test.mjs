@@ -280,8 +280,10 @@ for(const correctTarget of [true,false])test(
  resources=createManagedComputeResources({
   terminal:{connections:{state:async({connectionId})=>connections.get(connectionId),managedShell:()=>assert.fail('Queue inspection cannot open an SSH shell')}},
   profiles:{read:({id})=>profiles.get(id)},
-  services:{ssh:async resource=>({id:'service-'+resource.profileId,generation:'generation-'+resource.profileId,schedulerInspection:true,verify:async()=>{},
+  services:{ssh:async resource=>({id:'service-'+resource.profileId,generation:'generation-'+resource.profileId,schedulerInspection:true,
+   binding:{root:'/fixture',hostIdentity:{hostname:'fixture',uid:1,machineId:'fixture'}},verify:async()=>{},
    async forward(method,target,body,mcp,timeout){
+    if(method==='GET'&&target==='/api/clusters')return {status:200,data:[]};
     assert.deepEqual([method,target,body,mcp,timeout],['POST','/api/ssh-service/inspect-scheduler',{},false,15000]);
     observations.push(resource.resourceId);
     return {status:200,data:{status:'observed',observed_at:100,automatic_retry:false,observations:[
@@ -364,7 +366,7 @@ for(const correctTarget of [true,false])test(
  assert.equal(acquisition.access,'service');
  assert(!Object.hasOwn(acquisition,'terminal'));
  const probe=JSON.parse(probeItem.result.content[0].text);
- assert.equal(probe.project_access,'no_project');
+ assert.equal(probe.project_access,'conversation');
  assert.equal(probe.terminal_available,false);
  assert.equal(probe.scheduler.status,'observed');
  assert.deepEqual(observations,[resource_id]);

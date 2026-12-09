@@ -64,6 +64,95 @@ class QueueTargetLifecycle(unittest.TestCase):
         self.service.store.db.close()
         self.tmp.cleanup()
 
+    def test_fee_knowledge_identity_comes_from_observed_scheduler_controller_and_account(self):
+        from studio_worker.compute import ssh_service
+        from studio_worker.compute.cluster import billing_profile
+        import os
+        self.service.ssh_service_mode = True
+        host = {'root':str(self.service.root),'hostname':'first','machineId':'first','uid':os.getuid()}
+        observed_host = patch.object(ssh_service,'identity',return_value=host)
+        observed_host.start()
+        self.addCleanup(observed_host.stop)
+        base = {**self.profile, 'transport_kind':'ssh-service-local',
+                'service_binding':host, 'billing_account_key':'0'*64}
+        with patch('studio_worker.tools.resource_installations.scheduler_identity',return_value=None):
+            self.assertNotIn('billing_account_key',billing_profile(self.service,base,private=True))
+        self.service._billing_scheduler_accounts.clear()
+        with patch('studio_worker.tools.resource_installations.scheduler_identity',return_value=['test',['controller']]):
+            first = billing_profile(self.service,base)['billing_account_key']
+            self.assertRegex(first,r'^[a-f0-9]{64}$')
+            self.assertNotEqual(first,base['billing_account_key'])
+            host = {**base['service_binding'],'hostname':'second','machineId':'second'}
+            self.service._billing_scheduler_accounts.clear()
+            with patch.object(ssh_service,'identity',return_value=host):
+                self.assertEqual(billing_profile(self.service,{**base,'service_binding':host})['billing_account_key'], first)
+                self.assertNotIn('billing_account_key',billing_profile(self.service,base))
+
+    def test_session_authorization_does_not_need_a_price_or_user_time_limit(self):
+        target_id = "paid"
+        policy = {"profile_version": self.profile["version"], "allowed_target_ids": [target_id], "new_submission_order": [target_id],
+                  "paid": {"permitted": True, "authorization": "conversation", "conditions": "",
+                           "limits": {"cpus": 4, "gpus": 1, "memory_mb": 4096, "max_seconds": 120}}}
+        private = self.service.register_project({"id": "workflow-scope-billing", "name": "billing",
+            "conversation_scope": {"owner": "test-owner", "workflow": "fixture"},
+            "policy": {**self.project["policy"], "max_seconds": 120, "cluster_queue_policies": {self.profile["id"]: policy}}})
+        spec = self.spec(resources={"queue_target_id": target_id}, seconds=None)
+        spec["project_id"] = private["id"]
+        result = self.cluster.prepare(spec)
+        self.assertIsNone(result["user_max_seconds"])
+        self.assertEqual(result["site_max_seconds"], 120)
+        self.assertEqual(result["walltime_source"], "site_default")
+        self.assertNotIn("#SBATCH --time=", result["script"])
+        self.assertEqual(self.cluster.prepare(spec)["id"], result["id"])
+        explicit = self.cluster.prepare({**spec,"idempotency_key":"limited","max_seconds":53})
+        self.assertEqual(explicit["user_max_seconds"], 53)
+        self.assertEqual(explicit["walltime_source"], "user")
+        self.assertIn("#SBATCH --time=1", explicit["script"])
+        self.assertIn("53s", explicit["script"])
+        self.assertEqual(len(FixtureSSH.calls), 0)
+        self.cluster.validate(result["id"])
+        self.assertEqual(self.cluster.submit(result["id"])["job_id"], "123")
+        self.cluster.submit(result["id"])
+        self.assertEqual(sum(data is not None for _, _, data in FixtureSSH.calls), 1)
+
+    def test_site_required_walltime_is_separate_from_user_runtime(self):
+        from studio_worker.compute.cluster import queue_walltime, scheduler_headers
+        target = {**self.target("paid", usage="paid"), "requires_walltime": True, "default_seconds": 60}
+        profile = {"queue_targets":[target]}
+        project = {"policy":{"max_seconds":120}}
+        self.assertEqual(queue_walltime(project,profile,None,"paid"), (60,"site_requirement",120))
+        self.assertEqual(queue_walltime(project,profile,90,"paid"), (90,"user",120))
+        allocation = {"queue":"paid","cpus":1,"gpus":0,"memory_mb":512,"seconds":60}
+        for scheduler, prefix in [("slurm","#SBATCH --time="),("lsf","#BSUB -W ")]:
+            run = {"job_name":"fixture","cluster_snapshot":{"scheduler":scheduler},"resources":allocation}
+            self.assertFalse(any(line.startswith(prefix) for line in scheduler_headers({**run,"walltime_source":"site_default"})))
+            self.assertIn(prefix+"1",scheduler_headers({**run,"walltime_source":"site_requirement"}))
+
+    def test_desktop_chat_reads_registered_roots_without_creating_a_project(self):
+        route = '/api/desktop/cluster-files/browse'
+        args = dict(project_id=None, cluster_id=self.profile['id'], profile_version=self.profile['version'],
+                    relative='sample.xyz', root_index=0, offset=0)
+        before = self.service.store.list('project')
+        with patch.object(self.cluster, 'browse_profile', return_value={'exists': True}) as browse:
+            with self.assertRaises(PermissionError):
+                dispatch(self.service, 'POST', route, args, admin=False)
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                dispatch(self.service, 'POST', route, {**args,'profile_version':args['profile_version']+1}, admin=True)
+            with self.assertRaisesRegex(ValueError,'Unknown'):
+                dispatch(self.service, 'POST', route, {**args,'project_id':'removed-project'}, admin=True)
+            browse.assert_not_called()
+            self.assertTrue(dispatch(self.service, 'POST', route, args, admin=True)['exists'])
+            profile,relative,index,offset = browse.call_args.args
+            self.assertEqual((profile['id'],relative,index,offset),(self.profile['id'],'sample.xyz',0,0))
+        self.assertEqual(self.service.store.list('project'),before)
+        skill_route='/api/desktop/cluster-files/skill'
+        selection={key:args[key] for key in ('project_id','cluster_id','profile_version')}
+        with self.assertRaises(PermissionError):
+            dispatch(self.service,'POST',skill_route,selection,admin=False)
+        skill=dispatch(self.service,'POST',skill_route,selection,admin=True)
+        self.assertEqual(skill['version'],self.profile['version'])
+        self.assertTrue(skill['source'])
+
     def target(self, identifier, *, usage="owned", cpus=4, enabled=True, engines=None):
         return {"id":identifier, "queue":identifier + "-queue", "usage_class":usage, "enabled":enabled,
             "engines":engines or ["pydyn.md"], "environment":{"executables":{"python":"/fixture/" + identifier + "/python"}, "repositories":{}, "variables":{}},

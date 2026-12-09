@@ -2,7 +2,7 @@
 from pathlib import Path
 from studio_worker.compute.ssh_service import assert_binding
 from studio_worker.compute.bound_cluster import private_engine
-from studio_worker.compute.cluster import queue_dispatch_identity
+from studio_worker.compute.cluster import queue_dispatch_identity, queue_walltime
 from studio_worker.tools.package_contract import sha, encoded
 from studio_worker.workspace.layout import directory
 from studio_worker.workspace.roadmap_outputs import collect_outputs
@@ -21,15 +21,16 @@ def cluster_target(service, target, engine, selected, *, legacy_policy_digest=Fa
     if profile.get('transport_kind') != 'ssh-service-local':
         raise PermissionError('Select a scheduler registered on the original job service')
     assert_binding(service, profile)
-    if project.get('authoring_only') or engine not in project['policy']['engines'] or not 0 < target['max_seconds'] <= project['policy']['max_seconds']:
+    if project.get('authoring_only') or engine not in project['policy']['engines'] :
         raise PermissionError('Project authorization does not cover this tool or duration')
     resources = dict(target['resources'])
     if selected:
         resources.pop('queue', None)
         resources.pop('account', None)
         resources['queue_target_id'] = selected
+    effective, _, _ = queue_walltime(project, profile, target['max_seconds'], resources.get('queue_target_id'))
     resolved, allocation, queue, policy = service.clusters.select_queue_target(project, profile, {
-        'resources':resources, 'engine':engine, 'max_seconds':target['max_seconds']})
+        'resources':resources, 'engine':engine, 'max_seconds':effective})
     env_id = queue['id'] if queue else 'cluster:' + cluster_id
     node_target = {'project_id':project['id'], 'cluster_id':cluster_id, 'resources':allocation,
                    'profile_version':profile['version'], 'max_seconds':target['max_seconds'],

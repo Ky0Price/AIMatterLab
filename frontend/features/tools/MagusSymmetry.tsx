@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import {t} from '../../ui/i18n';
 import type {MagusSymmetryReport} from '../../../contracts/dto/runs';
 
@@ -8,7 +9,7 @@ export default function MagusSymmetry({report:r}:{report:MagusSymmetryReport}){
   <p>{r.input.formula} · {t('分析帧')} {r.input.frame_index+1} / {r.input.frames} · symprec {r.symprec_A} Å</p>
   <dl><div><dt>{t('空间群')}</dt><dd>{group(r.space_group)}</dd></div><div><dt>{t('沿 [001] 投影')}</dt><dd>{group(r.projection_001)}</dd></div>
    <div><dt>{t('候选层群')}</dt><dd>{r.layer_groups.join(', ')||'—'}</dd></div></dl>
-  <details><summary>{t('空间群超群')} · {r.supergroups.length}</summary><p>{r.supergroups.map(group).join(', ')}</p></details>
+  <Disclosure summary={<> {t('空间群超群')} · {r.supergroups.length}</>}><p>{r.supergroups.map(group).join(', ')}</p></Disclosure>
  </section>;
 }
 

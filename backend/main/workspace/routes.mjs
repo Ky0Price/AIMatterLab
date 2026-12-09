@@ -2,7 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {workspaceController} from "./workspaces.mjs";
 import {taskOperation} from "./task-operations.mjs";
 import {saveDeployment,prepareDeployment} from "./task-deployment.mjs";
-import {saveDeploymentDraft,deploymentContext,createDeploymentProject,deploymentWorker} from "./deployment-state.mjs";
+import {saveDeploymentDraft,deploymentContext,deploymentWorker} from "./deployment-state.mjs";
 import {openDeploymentSession} from "./deployment-session.mjs";
 import {executeTask} from "./task-execution.mjs";
 import {readTaskInput} from "./task-input-preview.mjs";
@@ -10,6 +10,9 @@ import {readTaskPygas,saveTaskPygas,initializeTaskPygas} from "./task-pygas.mjs"
 import {restoreTaskWorker} from "../compute/worker-restore.mjs";
 import {assertTaskWorker,sameWorkerBinding,taskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
 import {taskForRecordIndex} from "../compute/worker-service-version.mjs";
+import {readTaskToolDisplay} from './task-tool-display.mjs';
+import {draftProjectRecovery} from './draft-project-recovery.mjs';
+import {requireTaskRequest} from './review-authority.mjs';
 
 const WORKSPACE_INDEX='workspace-index';
 
@@ -54,21 +57,30 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
-  handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,
-  getSettings,getLocalReview=()=>undefined,chooseFile,emit=()=>{},
+  handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,packages,
+  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},getPresetOverlay=()=>null,selectedResource=()=>null,
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
+  const onBound=workspace=>catalog.put(WORKSPACE_INDEX,workspaceIndexId(workspace),{...workspace,assets:[]});
+  const refreshContext=async task=>{
+    const current=workflowContext.current();
+    if(current.taskId===task.id){
+      const ticket=workflowContext.begin(task.provider,task.threadId);
+      await workflowContext.synchronize(ticket,(provider,context)=>agents.selectContext(provider,context));
+    }
+  };
+  const recovery=draftProjectRecovery({records,catalog,worker,selection:()=>workflowContext.current(),selectedResource,assertIdle,onBound,refreshContext});
+  handle('workspace.projectStatus',value=>{
+    requireTaskRequest(value,['taskId'],'Invalid draft project request');
+    return recovery.status(value);
+  });
+  handle('workspace.recoverProject',value=>{
+    requireTaskRequest(value,['taskId','projectId','epoch','revision'],'Invalid draft recovery request');
+    return taskOperation(records,value.taskId,'workspace-recover',JSON.stringify(value),()=>recovery.recover(value));
+  });
   const workspaces=()=>workspaceController({
     records,worker,selection:()=>workflowContext.current(),assertIdle,authorization:authoringAuthorization,
-    onBound:workspace=>catalog.put(WORKSPACE_INDEX,workspaceIndexId(workspace),{...workspace,assets:[]}),
-    chooseFile,
-    refreshContext:async task=>{
-      const current=workflowContext.current();
-      if(current.taskId===task.id){
-        const ticket=workflowContext.begin(task.provider,task.threadId);
-        await workflowContext.synchronize(ticket,(provider,context)=>agents.selectContext(provider,context));
-      }
-    },
+    onBound,chooseFile,refreshContext,
   });
   for(const [method,action]of [
     ['workspace.list','list'],['workspace.create','create'],['workspace.select','select'],
@@ -86,8 +98,7 @@ export function registerWorkspaceTaskRoutes({
       if(observed.status==='connected')emit('studio:event',{method:'studio/workerConnected',params:{}});
     },
   },value));
-  handle('task.deployment.createProject',value=>{assertIdle();return createDeploymentProject(records,worker,value);});
-  handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview()));
+  handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview(),approvePaidQueue,getPresetOverlay));
   handle('task.list',value=>{
     if(value?.encoding!=='catalog-json-v1')return catalog.list('agent-task').map(taskForRecordIndex);
     return {rows:catalog.encodedTaskList(task=>{
@@ -96,6 +107,11 @@ export function registerWorkspaceTaskRoutes({
     })};
   });
   handle('task.read',({id})=>records.read(id));
+  handle('task.toolDisplay',value=>{
+    if(!value||typeof value!=='object'||Array.isArray(value)||!Object.hasOwn(value,'taskId')||Object.keys(value).length!==1||typeof value.taskId!=='string')throw Error('Exact task presentation request required');
+    const task=records.read(value.taskId);
+    return {taskId:task.id,updatedAt:task.updatedAt??null,steps:readTaskToolDisplay(task,groups,packages)};
+  });
   handle('task.input.read',value=>readTaskInput(records,worker,value));
   handle('task.pygas.read',value=>readTaskPygas(records,worker,value));
   handle('task.pygas.initialize',value=>initializeTaskPygas(records,worker,value,()=>workflowContext.current()));
@@ -103,7 +119,7 @@ export function registerWorkspaceTaskRoutes({
   handle('task.pygas.normalize',value=>saveTaskPygas(records,worker,value,true));
   handle('task.edit',value=>records.edit(value));
   handle('task.roadmap.edit',value=>records.editRoadmap(value,workflowContext.current(),groups?.read));
-  handle('task.execute',value=>executeTask(records,worker,value,getLocalReview()));
+  handle('task.execute',value=>executeTask(records,worker,value,getLocalReview(),approvePaidQueue));
   handle('task.linkRun',async({taskId,runId,kind,expectedPrepared})=>{
     if(!['run','cluster-run'].includes(kind)||typeof runId!=='string')throw Error('Invalid run reference');
     const connection=worker.connection,epoch=worker.connectionEpoch;

@@ -129,6 +129,12 @@ test('the runtime identity ignores app changes but covers the Electron shell, na
   await fs.writeFile(path.join(packageDir,'AIMatterLab.exe'),'version-bearing executable changes');
   await fs.writeFile(path.join(packageDir,'resources/agent-runtimes/dsh/bundles/core.mjs'),'new portable DSH');
   assert.equal(await runtimeAbiVersion({...inputs,profile:{electron:'44.5.1',arch:'x64'}}),before);
+  const branding=path.join(packageDir,'resources','branding');
+  await fs.mkdir(branding);
+  const icon=path.join(branding,'AIMatterLab-icon.ico');
+  await fs.writeFile(icon,'new icon bytes');
+  assert.notEqual(await runtimeAbiVersion(inputs),before,'branding changes require full setup');
+  await fs.rm(branding,{recursive:true});
   await fs.writeFile(path.join(packageDir,native),'native b');
   assert.notEqual(await runtimeAbiVersion(inputs),before);
   await fs.writeFile(path.join(packageDir,native),'native a');

@@ -74,16 +74,16 @@ test('actual DSH global discovery still rejects unshared private projects withou
  assert.equal(f.calls.length,0);
 });
 
-test('actual DSH keeps selected files, current environment and linked-run ownership',async t=>{
+test('actual DSH keeps project ownership, protected paths and submit ownership',async t=>{
  const f=await fixture(t,{withTask:true});
  await f.execute('read_project_input',{project_id:f.task.projectId,name:'input.xyz'});
  await f.execute('read_runtime_guide',{environment_id:'owned-env'});await f.execute('run_status',{run_id:'owned-run'});
  await assert.rejects(f.execute('read_project_input',{project_id:'other-project',name:'input.xyz'}),/current conversation project/);
- await assert.rejects(f.execute('read_project_input',{project_id:f.task.projectId,name:'unselected.xyz'}),/not selected or generated/);
+ await f.execute('read_project_input',{project_id:f.task.projectId,name:'unselected.xyz'});
  await assert.rejects(f.execute('read_project_input',{project_id:f.task.projectId,name:'/home/fixture/.ssh/id_ed25519'}),/private-library, credential or unshared project paths/);
- await assert.rejects(f.execute('read_runtime_guide',{environment_id:'other-env'}),/current workflow environment/);
- await assert.rejects(f.execute('run_status',{run_id:'other-run'}),/runs linked/);
- assert.equal(f.calls.length,3);
+ await f.execute('read_runtime_guide',{environment_id:'other-env'});
+ await assert.rejects(f.execute('submit_run',{run_id:'other-run'}),/runs linked/);
+ assert.equal(f.calls.length,5);
 });
 
 test('actual DSH cannot read a current private workflow after sharing is withdrawn',async t=>{

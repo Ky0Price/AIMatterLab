@@ -7,6 +7,19 @@ import {WorkerClient} from "../../agent/tools/worker-client.mjs";
 import {workerConnectionFailure} from "../../backend/main/compute/worker-connection-failure.mjs";
 import {WSL_ACCESS_DENIED_MESSAGE} from '../../desktop/platform/wsl-access.mjs';
 
+test('persisted MCP failures distinguish SSH preflight, unknown outcomes and resource inventory',()=>{
+ const activity=(tool,receipt)=>toolActivity({tool,status:'completed',result:{
+  content:[{type:'text',text:JSON.stringify(receipt)}],structuredContent:null}});
+ const error={status:'blocked',code:'connection_unconfirmed',message:'ssh_control_timeout',operation_state:'not_started',automatic_retry:false};
+ const preflight=activity('run_compute_command',error);
+ assert.equal(preflight.state,'blocked');assert.match(preflight.hint,/命令尚未发送/);
+ const pending=activity('run_compute_command',{...error,status:'unknown',operation_state:'unconfirmed'});
+ assert.equal(pending.state,'unknown');assert.match(pending.hint,/原请求编号/);
+ const list=activity('list_resource_tools',{...error,status:'failed',code:'tool_error',message:'fixture'});
+ assert.equal(list.state,'failed');assert.match(list.hint,/清单查询尚未开始/);
+ assert.equal(activity('list_resource_tools',{setups:[{status:'failed',reason:'test failed'}]}).state,'completed');
+});
+
 test('Action names are readable while unknown names retain their identity',()=>{
  assert.equal(toolLabel('present_task'),'更新计算流程');assert.equal(toolLabel('future_tool'),'future tool');
 });

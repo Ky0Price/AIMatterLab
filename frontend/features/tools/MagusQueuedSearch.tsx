@@ -1,3 +1,4 @@
+import Notice from '../../ui/Notice';
 import {t} from '../../ui/i18n';
 import type {ClusterRun} from '../../../contracts/dto/runs';
 
@@ -12,5 +13,5 @@ export function QueueLimits({params,change,queue}:{params:Values;change:(p:Value
 export function QueueChildren({run}:{run:ClusterRun}){
  return <section data-testid="magus-search-child-review"><h4>{t('搜索生成子作业')}</h4><p>{t('最多并行子作业')}：{Number(run.parameters?.fanout??2)} · {t('整次搜索的子作业上限')}：{Number(run.parameters?.max_children??4)}</p><p>{t('每个子作业')}：1 CPU · {run.resources.memory_mb} MiB · {run.max_seconds} s · {run.resources.queue}</p>
   {run.engine==='private.magus-search-queue-train-nep'&&<p>{t('初始训练池（mlpool）由 CPU 子作业生成。参考计算、NEP 训练及 ML 弛豫在父作业的 GPU 分配中运行。')}</p>}
-  {run.generation_issue&&<p role="status">{run.generation_issue}</p>}{!!run.generation_children?.length&&<ul>{run.generation_children.map(c=><li key={c.run_id}><code>{c.chunk}</code> · Job ID {c.job_id||t('等待核对')} · {c.status}{c.delivered?' · '+t('轨迹已返回父搜索'):''}</li>)}</ul>}</section>;
+  {run.generation_issue&&<Notice compact>{run.generation_issue}</Notice>}{!!run.generation_children?.length&&<ul>{run.generation_children.map(c=><li key={c.run_id}><code>{c.chunk}</code> · Job ID {c.job_id||t('等待核对')} · {c.status}{c.delivered?' · '+t('轨迹已返回父搜索'):''}</li>)}</ul>}</section>;
 }

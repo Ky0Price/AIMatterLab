@@ -42,9 +42,6 @@ export function reviseResources(graph) {
     '点击「清除覆盖值」后移除这个节点的旧值，继续使用工作流选定的结构。其余草稿保留，等待用户保存。',clearOverride,
     [source('features/pygas/PygasComposer.tsx','function unset(')]);
   add('term.ssh.listing','term.ssh.issue','原连接回执或终端缺失','auto','Windows ConPTY 运行时的缓存路径超过本机支持范围。','显示 ConPTY 缓存路径过长提示并保留原 SSH 档案。',source('features/compute/ssh-connection-types.ts','terminal_runtime_path_too_long:'));
-  const applyJson=source('features/compute/ProjectAuthorizationForm.tsx','onClick={applyJson}');
-  add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权缺少绝对输入目录','点击后显示缺失输入目录的字段错误，保留可编辑的授权草稿。',applyJson);
-  add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权有效','将 JSON 中的名称和授权范围同步到表单。用户仍可核对并决定是否保存。',applyJson);
   Object.assign(variant('ops.auth.error'),{see:'认证或本机登录终端启动失败时，连接行显示原因、详情和可用的重试入口。',can:'展开详情核对失败发生在本机终端启动还是 SSH 登录，再针对原连接重试。',src:source('features/compute/ssh-connection-types.ts','terminal_start_failed:')});
   function drop(stateId, label) {
     const state = owner.get(stateId);
@@ -58,6 +55,23 @@ export function reviseResources(graph) {
   }
 
   const guide = marker => source('features/onboarding/SetupAssistant.tsx', marker);
+  const setupCompute={see:'远程集群、暂不连接、SSH 登录观测及集群实操续作入口。',can:'选择配置 SSH 或稍后继续；已有课节可按原目标恢复。',src:guide('className="setup-routes"')};
+  Object.assign(owner.get('setup.compute'),setupCompute);
+  Object.assign(variant('setup.compute'),setupCompute);
+  rename('setup.compute','本机 WSL／远程集群／暂不连接','远程集群／暂不连接',setupCompute.src);
+  rename('setup.compute','选择 WSL 发行版／配置 SSH 连接','配置 SSH 连接',guide('function openConnection('));
+  for (const e of owner.get('setup.compute').edges) for (const c of e.cases) {
+    if(e.button==='远程集群／暂不连接')Object.assign(c,{when:'算力步骤可见，当前未保存进度。',gain:'改变此步所选路线；不启动连接。'});
+    if(e.button==='配置 SSH 连接') Object.assign(c,{
+      when:'用户选择远程集群，SSH 配置入口可用，当前引导及 Agent 均不忙。',
+      gain:'打开 SSH 连接选择器。查看设置不会自动登录，暂不连接也能继续引导。',
+      otherSources:[guide('connectNext?openConnection()')],
+    });
+    if(e.button==='继续／稍后配置') Object.assign(c,{
+      src:guide('setup-text setup-defer'),when:'用户选择暂不连接，或已访问／登录原 SSH 后继续，或明确按「稍后配置」。',
+      gain:'保存进入开始页的引导进度，不启用本地服务或替用户选择 SSH。',
+    });
+  }
   const ready = owner.get('setup.ready'), links = guide('data-testid="setup-first-resource-tool"');
   ready.variants = ready.variants.filter(v => v.id !== 'setup.ready.tools');
   delete graph.variantToState['setup.ready.tools'];
@@ -72,6 +86,11 @@ export function reviseResources(graph) {
     add(state,'ops.environments','登记已有环境','nav','可离开当前工作页。','打开已有环境的登记入口和可返回的课节。',guide("onVisit('environments')"));
     add(state,'app.packages','获取工具与安装说明','nav','可离开当前工作页。','打开工具包及版本说明。',guide("onVisit('extensions')"));
   }
+  const practice=guide('data-testid="setup-terminal-practice"');
+  for (const e of ready.edges.filter(e=>e.button==='用对话练习终端操作')) for (const c of e.cases) Object.assign(c,{
+    src:practice,
+    ...(e.to==='ops.chooser'?{when:'还没有已保存的 SSH 指导目标，且 Agent 不忙。',gain:'打开 SSH 连接选择器；尚不开始练习，也不启动本地终端。'}:{}),
+  });
   const tour = guide('className="setup-tour-start"');
   const resume=guide('data-testid="setup-resume-cluster"');
   const savedLesson=owner.get('setup.cluster.resume');
@@ -92,20 +111,165 @@ export function reviseResources(graph) {
   }
 
   const connections = marker => source('features/compute/ComputeConnectionChooser.tsx',marker);
-  for(const from of ['ops.chooser','ops.chooser.sshOnly']){
-    add(from,from,'打开／刷新连接列表／重试','action','已有读取或保存回执，本次刷新连接列表失败。','保留已确认的连接和版本，提示重试读取列表。',connections('data-testid="compute-profile-refresh-warning"'));
+  for (const from of ['ops.chooser','ops.chooser.sshOnly'].filter(id=>owner.has(id))) {
+    add(from,from,'打开／刷新连接列表／重试','action','已有读取或保存回执，本次刷新连接列表失败。','保留已确认的 SSH 档案和版本，提示重试读取列表。',connections('data-testid="compute-profile-refresh-warning"'));
   }
   rename('ops.chooser','添加 SSH 集群','手动填写 SSH',connections('data-testid="compute-choice-ssh"'));
-  rename('ops.chooser','导入已有连接','导入已有 SSH',connections('data-testid="compute-import-ssh"'));
-  add('ops.chooser','ops.chooser','较早的连接列表返回','auto','已有 WSL 保存回执，随后收到保存前发出的连接列表。','保留已确认的新连接版本，下一次主动刷新仍可使用。',connections('A list read started before this save'));
-  const connectSaved=connections("'saved-ssh':'saved-wsl'");
-  const sshConnect=owner.get('ops.chooser').edges.find(e=>e.button==='连接／恢复 SSH 连接／查看连接');
-  for(const item of sshConnect.cases)Object.assign(item,{when:'列表显示保存的 SSH 档案，且对应连接按钮可用。',src:connectSaved});
-  add('ops.chooser','ops.wsl.loading','连接本地 WSL','action','列表显示保存的 WSL 档案，且该行的「连接」按钮可用。','按该行的档案 ID 和版本读取连接。收到匹配回执后进入 WSL 连接向导；读取失败时留在选择器并显示原因。',connectSaved);
-  const imports = owner.get('ops.chooser').edges.find(e => e.button === '导入已有 SSH');
-  for (const c of imports.cases) Object.assign(c,{when:'普通连接选择器或 SSH 引导中，连接列表已就绪。',gain:'只读查询本机已有 SSH 来源，随后选择一项填入表单。'});
+  drop('ops.chooser','导入已有连接');
+  graph.states=graph.states.filter(state=>state.id!=='ops.chooser.import');
+  delete graph.variantToState['ops.chooser.import'];
+  const cluster=marker=>source('features/cluster/ClusterPage.tsx',marker);
+  drop('ops.cluster','导入本机已有连接');
+  drop('ops.cluster','导入完成');
+  rename('ops.cluster','读取失败／导入取消','读取失败',cluster('}catch(e){if(current())onError(e);}'));
+  for(const item of owner.get('ops.cluster').edges.find(edge=>edge.button==='读取失败').cases) Object.assign(item,{when:'当前档案读取失败。',gain:'保留当前表单并显示读取异常。'});
+  owner.get('ops.cluster').can=owner.get('ops.cluster').can.replace('选择、导入、编辑','选择、新增、编辑');
+  variant('ops.cluster').can=variant('ops.cluster').can.replace('选择/导入/新增连接','选择/新增连接');
+  variant('ops.cluster.profileLoading').see='正在读取连接配置。';
+  add('ops.chooser','ops.chooser','较早的连接列表返回','auto','已有 SSH 保存回执，随后收到保存前发出的连接列表。','保留已确认的新档案版本，下一次主动刷新仍可使用。',connections('A list read started before this save'));
+  for (const e of owner.get('app.home').edges.filter(e=>e.button==='连接计算资源'&&e.to==='ops.chooser')) {
+    for (const c of e.cases) c.gain='打开已保存 SSH 连接的选择器，等待用户选择原连接或填写新连接。';
+  }
+  const connectSaved=connections('onClick={()=>void connect(profile)}');
+  const savedChoice=source('features/compute/ssh-connection-types.ts','function savedSshChoice(');
+  const chooser=owner.get('ops.chooser');
+  const readSaved=connections('async function connect('), saveSsh=connections('async function save(');
+  Object.assign(variant('ops.chooser.connecting'),{see:'正在核对保存的 SSH 档案及版本。',can:'等待原档案读取回执；不打开其他连接。',src:readSaved});
+  const sshConnect=chooser.edges.find(e=>e.button==='连接／恢复 SSH 连接／查看连接');
+  sshConnect.button='交互式登录／密钥自动登录／继续原连接／核对原连接／恢复 SSH 连接';
+  for(const item of sshConnect.cases)Object.assign(item,{when:'列表显示保存的 SSH 档案，且对应登录或恢复入口可用。',gain:'重读选中档案的 ID 与版本，再按该档案的认证方式打开或复用原登录。',src:connectSaved,otherSources:[savedChoice,readSaved]});
+  const serviceLogin=source('features/compute/IndependentSshServiceSettings.tsx','data-testid="ssh-service-login"');
+  drop('ops.chooser.service','打开登录终端');
+  for (const from of ['ops.chooser.service','ops.chooser.serviceReading']) {
+    add(from,'term.main','打开登录终端','nav',
+      '作业服务设置的登录入口可用；原 SSH 档案及版本重读成功，当前连接操作仍可进行。',
+      '按该档案版本打开底部；先核对可复用的登录，不改用相似档案。',serviceLogin,[readSaved]);
+    add(from,'ops.chooser.service','打开登录终端','action',
+      '从作业服务设置点开登录，但原档案未能核对或读取时变为忙碌。',
+      '保留当前设置和诊断，不用其它档案登录。',serviceLogin,[readSaved]);
+  }
+  for(const e of chooser.edges.filter(e=>e.button==='SSH 档案就绪'))for(const c of e.cases) {
+    Object.assign(c,{src:readSaved,otherSources:[source('app/App.tsx',"connectionMode:options?.plain?'plain':'managed'")]});
+  }
+  for(const e of chooser.edges.filter(e=>e.button==='档案读取拒绝')) for (const c of e.cases) Object.assign(c,{
+    when:'原 SSH 档案已删除、版本变化，或读取期间连接操作变为忙碌。',gain:'保留选择器，提示刷新并重新核对原档案；不会改用另一档案。',src:readSaved,
+  });
+  const chooserListError=connections('!listing&&listError?<ErrorState');
+  const chooserRefresh=connections('className="icon-button compute-resource-refresh"');
+  Object.assign(variant('ops.chooser.loading'),{src:connections('!listing&&loading?<LoadingState')});
+  Object.assign(variant('ops.chooser.error'),{src:chooserListError});
+  for(const e of chooser.edges.filter(e=>e.button==='打开／刷新连接列表／重试'))for(const c of e.cases.filter(row=>row.toVariant==='ops.chooser.loading')) {
+    Object.assign(c,{src:chooserRefresh,when:'连接列表页可见，刷新按钮可用。',gain:'重读保存的 SSH 档案和默认配置。'});
+  }
+  add('ops.chooser.error','ops.chooser.loading','打开／刷新连接列表／重试','action','连接列表读取失败且没有已有列表；重试按钮可用。',
+    '重读 SSH 档案，不创建连接。',chooserListError,[chooserRefresh]);
+  add('ops.chooser','ops.chooser.loading','读取保存连接','auto','连接选择器首次打开，列表尚未载入。',
+    '读取已保存的 SSH 档案；打开选择器本身不登录。',connections('async function load(explicit=false,afterSave=false)'));
+  const sshList=connections('data-testid="compute-resource-manager"');
+  Object.assign(chooser,{
+    see:'连接选择器显示保存的 SSH 档案与作业服务摘要，以及列表读取中或读取失败的提示。',
+    mergeReason:'列表、刷新和连接前核对共用同一选择器；选中档案后才进入原 SSH 登录或服务设置。',src:sshList,
+  });
+  Object.assign(variant('ops.chooser'),{
+    see:'保存的 SSH 档案、服务登记概要、按连接状态显示的登录或恢复入口和当前连接标记。',
+    can:'手动填写 SSH；可编辑、登录、核对作业服务或删除未在用的档案。',src:sshList,
+  });
+  for (const e of chooser.edges.filter(e=>e.button==='手动填写 SSH')) for (const c of e.cases) c.when='SSH 连接列表已就绪，当前不忙。';
+  const clients=connections('className="ssh-client-choice"'), editor=connections('data-testid="compute-profile-editor"');
+  const linuxClient=connections('data-testid="compute-profile-use-linux-client"'),windowsClient=connections('data-testid="compute-profile-use-windows-client"');
+  for (const state of [owner.get('ops.chooser.sshEditor'),variant('ops.chooser.sshEditor')]) state.src=editor;
+  const advancedConnection=connections("summary={t('高级连接设置：客户端、密钥、端口与路由')}");
+  for (const e of owner.get('ops.chooser.sshEditor').edges) for (const c of e.cases) {
+    if (e.button==='编辑 SSH 字段／登录方式') c.src=connections('data-testid="compute-profile-host"');
+    if (e.button==='登录客户端设置') Object.assign(c,{src:clients,gain:'可填写客户端或明确选择 Windows／WSL Linux OpenSSH；此选项只改变远端 SSH 登录所用客户端。'});
+    if (e.button==='明确选用 WSL/Linux 客户端') Object.assign(c,{src:linuxClient,
+      when:'登录客户端设置已展开；当前草稿未选 Linux 客户端，且未忙。',
+      gain:'在 SSH 草稿中填入 /usr/bin/ssh，并探测 SSH 客户端所属的 WSL 发行版；不连接本地作业服务。'});
+    if (e.button==='使用 Windows OpenSSH') Object.assign(c,{src:windowsClient,
+      when:'登录客户端设置已展开；探测到的默认 Windows 客户端不同于草稿中的客户端，且未忙。',
+      gain:'只将草稿切换到 Windows OpenSSH；保留密钥引用、不迁移凭据。'});
+    if (e.button==='高级连接设置：客户端、密钥、端口与路由') Object.assign(c,{src:advancedConnection,
+      gain:'展开远端 SSH 端口、密钥与路由字段；它们不配置本机作业服务。'});
+    if (e.button==='重新检测') Object.assign(c,{src:connections('onClick={()=>void inventory()}'),
+      when:'已展开登录客户端设置并选用 WSL/Linux 客户端；发行版探测失败或无结果，入口可用。',
+      gain:'重读 SSH 客户端的发行版；仍可手动填写，不启动本地服务。'});
+    if (e.button==='保存连接'||e.button==='保存并登录'){
+      c.src=e.button==='保存连接'?connections('type="submit"'):connections('data-testid="compute-save-login"');
+      c.otherSources=[saveSsh];
+    }
+  }
+  const saving=owner.get('ops.chooser.saving');
+  for(const state of [saving,variant('ops.chooser.saving')])state.src=saveSsh;
+  for(const e of saving.edges.filter(e=>['保存成功','保存并登录成功','SSH 保存失败'].includes(e.button)))for(const c of e.cases)c.src=saveSsh;
+  const removeConfirm=connections('testId="compute-profile-delete-confirm"');
+  Object.assign(owner.get('ops.chooser.remove'),{src:removeConfirm});
+  Object.assign(variant('ops.chooser.remove'),{src:removeConfirm});
+  for(const e of owner.get('ops.chooser.remove').edges.filter(e=>e.button==='删除保存的连接'))for(const c of e.cases) {
+    Object.assign(c,{src:removeConfirm,otherSources:[connections('async function remove()')]});
+  }
+  for (const e of owner.get('ops.chooser.discard').edges.filter(e=>e.to==='ops.chooser.sshEditor')) {
+    for (const c of e.cases) c.gain='保留原 SSH 档案草稿，回到编辑表单。';
+  }
   const resources = marker => source('features/compute/ComputeResourceConsole.tsx',marker);
-  rename('ops.resources','重试','重试读取状态',resources('const refreshStatus='));
+  const consoleView=resources('data-testid="compute-resource-console"');
+  const soloTerminals=resources('className="compute-console-standalone"');
+  const consoleDetail=resources('function ResourceDetail(');
+  const consoleRefresh=resources('const refreshStatus=');
+  const consoleStale=resources('<Notice severity="warning" data-testid="compute-console-read-error"');
+  const consoleReadError=resources("<ErrorState title={'无法读取计算资源状态。'");
+  for (const [id,src] of [['ops.resources',consoleView],['ops.resources.refresh',consoleRefresh],['ops.resources.stale',consoleStale],
+    ['ops.resources.readError',consoleReadError],['ops.resources.detail',consoleDetail],['ops.resources.pending',resources('{feedback && <Notice>')],
+    ['ops.resources.confirm',resources("testId:'compute-console-confirm'")]]) {
+    variant(id).src=src;
+    if(owner.get(id).id===id)owner.get(id).src=src;
+  }
+  drop('ops.resources','断开服务连接');
+  drop('ops.resources.detail','断开服务连接');
+  drop('ops.resources.detail','连接现有服务');
+  rename('ops.resources.confirm','断开主连接／断开服务连接／释放通道','断开主连接／释放通道',resources('await confirm({...options'));
+  Object.assign(variant('ops.resources'),{see:'SSH 资源清单、最近核对时间、独立 SSH 终端和选中项；无保存连接时显示空态。',src:resources('data-testid="compute-resource-console"')});
+  for (const e of owner.get('ops.resources').edges.filter(e=>e.button==='选择资源行')) {
+    for (const c of e.cases) if(c.fromVariant==='ops.resources.stale') c.gain='按上次观测选择原资源查看，实时状态仍待核对。';
+  }
+  const openTerminal=source('app/App.tsx','function openConsoleTerminal('),connectConsole=source('app/App.tsx','function connectConsoleSsh(');
+  const detail=owner.get('ops.resources.detail');
+  const sshAction=detail.edges.find(e=>e.button==='连接 SSH／恢复 SSH 连接');
+  const openSshAction=resources('onClick={onConnectSsh}');
+  sshAction.button='连接 SSH';
+  for(const c of sshAction.cases)Object.assign(c,{src:openSshAction,otherSources:[connectConsole],
+    when:'当前版本的 SSH 档案尚无主连接 ID，亦未显示主连接在线或准备中。',
+    gain:'按该档案版本展开底部，核对可恢复连接；只有确认为没有可恢复连接才开始新的登录。',
+  });
+  // The recovery button carries the existing view-ssh operation ID, unlike
+  // the read-only panel entry that already specifies an exact master.
+  add('ops.resources.detail','term.main','恢复 SSH 连接','nav','SSH 档案为当前版本、已有主连接 ID，且控制台观测该连接已失联。',
+    '按该档案版本请求恢复；先核对可复用连接，明确无可用连接时才开始登录。',openSshAction,[connectConsole]);
+  for (const id of ['ops.resources','ops.resources.detail']) for (const e of owner.get(id).edges) {
+    if (e.button==='打开原终端') {
+      for (const c of e.cases) Object.assign(c,{
+        src:resources('onClick={()=>onOpen(terminal)}'),otherSources:id==='ops.resources'?[soloTerminals,openTerminal]:[openTerminal],
+        when:'独立 SSH 会话的观测状态为在线、由用户操作，且该行的按钮可用。',
+        gain:'在底部核对原共享会话 ID 及保存的档案版本；目标失效时不自动另开。',
+      });
+      if(id==='ops.resources.detail'){
+        // The detail's terminal rows belong to a master connection. The plain
+        // terminal diagnostic is emitted only by the standalone terminal route.
+        for(const c of e.cases)Object.assign(c,{when:'原主连接下的 SSH 会话已核对在线并由用户操作。',gain:'展开底部，按主连接、档案版本及精确会话 ID 核对原 Shell；不另开。'});
+      }
+    }
+    if (e.button==='查看 SSH 连接／打开认证终端') for (const c of e.cases) Object.assign(c,{
+      src:resources('onClick={()=>onOpenTerminal()}'),otherSources:[openTerminal],
+      when:'已有原 SSH 主连接，控制台观察为在线或准备中。',
+      gain:'按原 SSH 连接与档案版本打开底部终端；不会改选相似档案。',
+    });
+  }
+  rename('ops.resources','重试','重试读取状态',consoleRefresh);
+  for (const [id,controls] of [
+    ['ops.resources',{'刷新状态':consoleRefresh,'选择资源行':resources('data-resource-key={row.key}'),'添加或配置连接':resources('onClick={onConnections}')}],
+    ['ops.resources.detail',{'刷新状态':consoleRefresh,'断开主连接':resources('onClick={openDisconnect}'),'释放':resources('onClick={()=>release(channel)}'),
+      '准备作业服务':resources("void run('compute.console-prepare-service'"),'用于当前流程':resources('data-testid="compute-console-use-workflow"')}],
+    ['ops.resources.pending',{'刷新状态':consoleRefresh}],
+  ]) for(const e of owner.get(id).edges.filter(e=>Object.hasOwn(controls,e.button))) for(const c of e.cases)c.src=controls[e.button];
   Object.assign(variant('ops.resources.readError'),{see:'无法读取计算资源状态。手动刷新失败时显示该操作的报错编号。'});
   Object.assign(variant('ops.resources.stale'),{see:'保留上次观测；实时状态不可用。手动刷新失败时显示该操作的报错编号。'});
   for (const state of graph.states.filter(s => s.id.startsWith('ops.cluster'))) {
@@ -114,6 +278,19 @@ export function reviseResources(graph) {
     drop(state.id,'科学环境');
   }
   Object.assign(variant('ops.cluster'),{see:'当前集群、三个可点击的分区步骤，各自的状态与核对时间；私有连接字段默认遮罩。'});
+  const recoverCompute=source('app/App.tsx','async function connectWorker(');
+  for (const [from,guard,src] of [
+    ['ops.cluster','集群配置尚未连接作业服务',source('features/cluster/ClusterPage.tsx','data-guide-target="cluster-connect-worker"')],
+    ['work.run','原记录未返回，当前没有可同步的记录来源',source('app/App.tsx','data-testid="run-record-unavailable"')],
+  ]) for (const [to,when,gain] of [
+    ['ops.chooser','没有流程或流程尚未绑定，且没有可复用的活动 SSH。','打开 SSH 连接选择器；不自动登录或替换历史来源。'],
+    ['ops.chooser.service','流程已绑定原 SSH 档案，但当前没有匹配且可复用的活动 SSH。','打开原档案版本的作业服务设置，等待核对原连接。'],
+    ['term.main','当前已有与流程原绑定一致的活动 SSH，或没有绑定的流程而已有活动 SSH。','显示现有 SSH 终端，不开启新认证或提交作业。'],
+  ]) add(from,to,'连接计算资源','nav',guard+'；'+when,gain,src,[recoverCompute]);
+  for(const [from,src] of [['ops.cluster',source('features/cluster/ClusterPage.tsx','data-guide-target="cluster-connect-worker"')],
+    ['work.run',source('app/App.tsx','data-testid="run-record-unavailable"')]]) add(from,from,'连接计算资源','action',
+    '连接入口可见，但原流程使用已退役的本地服务，或没有可核对的原来源。',
+    '在当前页提示原来源不可接入，不改绑、另开连接或重提作业。',src,[source('app/App.tsx','function showOriginalSourceUnavailable(')]);
   add('ops.cluster.environment','ops.cluster.envForm','定位科学环境','nav','当前已打开环境探测分区。','焦点移动到同一页的科学环境编辑区。',source('features/cluster/ClusterPage.tsx','scienceEditor.current?.focus()'));
   const collect=source('features/cluster/ClusterResults.tsx','data-testid="collect-cluster-results"');
   Object.assign(variant('ops.clusterRun.results'),{see:'当前作业的结果回收区和回收按钮。有回执后列出文件数、传输状态、大小与散列，允许再次核对原作业。',src:collect});
@@ -124,17 +301,22 @@ export function reviseResources(graph) {
   const shared = source('features/terminal/SharedTerminalPanel.tsx','data-testid="shared-terminal-disconnect"');
   const human='term.shared.human',agent='term.shared.agent',handoffPending='term.shared.ownership';
   const plain='term.shared.human.plainSsh',plainAgent='term.shared.agent.plainSsh',plainPending='term.shared.ownership.plainSsh';
-  for (const id of [human,agent]) rename(id,'关闭终端／断开连接','关闭当前 SSH 终端／结束此 SSH 会话／关闭终端',shared);
+  for (const id of [human,agent]) {
+    rename(id,'关闭终端／断开连接','关闭当前 SSH 终端',shared);
+    for(const e of owner.get(id).edges.filter(e=>e.button==='关闭当前 SSH 终端'))for(const c of e.cases) {
+      c.when='已选原 SSH 终端仍有效，关闭按钮可用，且不是服务通道故障的「结束此 SSH 会话」。';
+    }
+  }
   const plainMode=source('features/terminal/SharedTerminalPanel.tsx','const plainSsh=');
   const ownerControl=source('features/terminal/SharedTerminalPanel.tsx','data-testid="shared-terminal-handoff"');
   const ownerRequest=source('features/terminal/SharedTerminalPanel.tsx',"invokeTyped('sharedTerminal.owner'");
   const sharedHuman = owner.get(human);
-  Object.assign(sharedHuman,{label:'共享终端由用户操作',see:'当前终端输出、会话和操作权。',can:'输入、关闭或分离终端。具备共享权限的通道也可交接。',src:plainMode});
-  Object.assign(variant(human),{label:'本地或可交接的共享终端由用户操作',see:'当前终端输出、会话和操作权。',src:plainMode});
+  Object.assign(sharedHuman,{label:'SSH 终端由用户操作',see:'当前 SSH 终端输出、会话和操作权。',can:'可用时输入或关闭终端；满足交接条件时可交给 Agent。',src:plainMode});
+  Object.assign(variant(human),{label:'支持服务交接的 SSH 终端由用户操作',see:sharedHuman.see,can:sharedHuman.can,src:plainMode});
   addVariant(human,plain,'普通 SSH 终端由用户操作','普通 SSH 终端、运行中的会话和人工操作权。','输入、关闭、分离或在登录后明确交给 Agent。',plainMode);
   addVariant(agent,plainAgent,'普通 SSH 终端由 Agent 操作','共享当前会话的终端操作权。','显式收回控制或关闭会话。',ownerControl);
   addVariant(handoffPending,plainPending,'普通 SSH 终端交接待回执','等待当前终端的操作权确认。','同一请求完成后根据原终端回执更新。',ownerRequest);
-  const plainActions = new Set(['终端键盘输入','关闭当前 SSH 终端／结束此 SSH 会话／关闭终端','会话操作','终端结束或失效','收起底部／运行队列']);
+  const plainActions = new Set(['终端键盘输入','关闭当前 SSH 终端','会话操作','终端结束或失效']);
   for (const edge of sharedHuman.edges.filter(e => plainActions.has(e.button))) {
     for (const item of edge.cases.filter(c => c.fromVariant===human)) {
       add(plain,item.toVariant===human?plain:item.toVariant,edge.button,edge.kind,item.when,item.gain,item.src);
@@ -148,7 +330,7 @@ export function reviseResources(graph) {
     add(from,plain,button,edge.kind,'普通 SSH 模式，且'+when,'显示普通 SSH 终端，保留人工输入。',plainMode);
   }
   const handoff = sharedHuman.edges.find(e => e.button==='交给 Agent／登录完成，交给 Agent');
-  for (const item of handoff.cases) Object.assign(item,{when:'当前显示为本地或已托管的共享终端，且'+item.when,src:ownerControl});
+  for (const item of handoff.cases) Object.assign(item,{when:'当前 SSH 通道支持服务交接，且'+item.when,src:ownerControl});
   add(plain,plainPending,'登录完成，交给 Agent','action','用户明确确认已登录；当前终端存活、未过期、不忙，当前对话允许共享。','等待已排队的人工输入完成，再向同一会话按当前操作权版本发起终端交接。',ownerControl);
   add(plainPending,plainAgent,'交给 Agent','auto','原对话、资源和终端一致，终端操作权版本得到确认。','仅向该对话授予交接后的终端访问；服务设置和作业权限仍独立。',ownerRequest);
   add(plainAgent,plainPending,'我来操作','action','原终端存活、未过期并且没有交接请求在途。','请求撤销 Agent 的终端读写并收回同一终端。',ownerControl);
@@ -158,11 +340,6 @@ export function reviseResources(graph) {
     for(const c of [...e.cases].filter(c=>c.fromVariant===agent))add(plainAgent,c.toVariant,e.button,e.kind,c.when,c.gain,c.src);
   }
   rename('term.ssh.shell','关闭 SSH 连接','断开主连接',source('features/terminal/SshConnectionPanel.tsx','data-testid="ssh-connection-close"'));
-  drop('term.ssh.shell','已打开的终端');
-  const selectedConnection=source('features/terminal/SshConnectionPanel.tsx','candidates.map((value,index)');
-  add('term.ssh.more','term.ssh.authenticated','选择已打开的连接','nav','所选已认证原连接尚未附加可用的 Shell。','恢复该连接，可打开终端或交给工作台。',selectedConnection);
-  add('term.ssh.more','term.ssh.shell','选择已打开的连接','nav','所选原连接和人工 Shell 均可恢复。','附加原 Shell，不创建新连接。',selectedConnection);
-  add('term.ssh.more','term.ssh.auth','选择已打开的连接','nav','所选原连接仍在认证。','继续原登录终端的人工输入。',selectedConnection);
   rename('term.ssh.closingConfirm','关闭 SSH 连接','断开主连接',source('features/terminal/SshConnectionPanel.tsx',"confirmLabel:t('断开主连接')"));
 
   const workspace = marker => source('features/compute/ResourceWorkspaceReview.tsx',marker);
@@ -313,6 +490,17 @@ export function reviseResources(graph) {
     '保留已显示的记录，重新读取当前页。',historySource);
   const serviceSettings=variant('ops.chooser.service'),stopControl=sshSettings('data-testid="ssh-service-stop"');
   const stopGuard=sshSettings('function serviceStopAction(');
+  const serviceControls={
+    '刷新作业服务设置':sshSettings("aria-label={t('刷新作业服务设置')}"),
+    '已登录的连接':sshSettings('data-testid="ssh-service-connection"'),
+    '首次设置并登记服务':sshSettings('data-testid="ssh-service-setup"'),
+    '连接已登记服务':sshSettings('data-testid="ssh-service-reuse"'),
+    '检查作业服务':sshSettings('data-testid="ssh-service-check"'),
+    '更新作业服务':sshSettings('data-testid="ssh-service-update"'),
+  };
+  for(const e of owner.get(serviceSettings.id).edges.filter(e=>Object.hasOwn(serviceControls,e.button))) {
+    for(const c of e.cases)c.src=serviceControls[e.button];
+  }
   serviceSettings.can+='。有活动通道、可取消的接入尝试或待核对的通道时，才显示对应的断开操作。';
   const closeServiceEdge=owner.get(serviceSettings.id).edges.find(edge=>edge.button==='只停止作业服务');
   if(!closeServiceEdge)throw Error('Missing independent SSH service stop transition');
@@ -329,6 +517,16 @@ export function reviseResources(graph) {
     '原连接的作业服务结果不确定，或失败后仍有活动通道证据。',
     '只核对和关闭原接入通道；回执丢失继续显示待核对，不自动重试。',stopControl,[stopGuard]);
   const discoveryFailure='ops.chooser.serviceDiscoveryFailed';
+  const startupFailure='ops.chooser.serviceStartupFailed',startupNotice=sshSettings("t('作业服务启动失败。')");
+  addVariant(serviceSettings.id,startupFailure,'作业服务启动失败',
+    '原 SSH 登录保留，已确认启动失败，显示返回的失败原因。',
+    '核对失败阶段；没有活动服务通道时可以明确重试。',startupNotice);
+  add('ops.chooser.servicePending',startupFailure,'收到启动失败回执','auto',
+    '原尝试返回启动失败，而非结果待核对。',
+    '显示启动失败及可用原因，保留原 SSH 登录。',startupNotice);
+  add('ops.chooser.serviceReading',startupFailure,'读到启动失败','auto',
+    '刷新原连接时读到了已确认的失败。',
+    '恢复同一条失败提示，不发送启动请求。',startupNotice);
   addVariant(serviceSettings.id,discoveryFailure,'未启动作业服务',
     '工作区发现失败且作业服务通道未启动；SSH 已认证，原服务身份仍待核对。',
     '在原登录只读核对工作区与作业服务。此时不显示断开或停止操作。',stopGuard);
@@ -447,6 +645,7 @@ export function reviseResources(graph) {
   const settingsSelection=sshSettings('async function selectConnection(');
   const settingsActionFailure=sshSettings('setNotice(resultFailed?operationErrorMessage(operation');
   const settingsActionException=sshSettings("setNotice(operationErrorMessage(settled?'compute.ssh-service-refresh'");
+  Object.assign(variant('ops.chooser.service'),{src:sshSettings('data-testid="ssh-service-settings"')});
   Object.assign(variant('ops.chooser.serviceReading'),{src:sshSettings('async function refresh(')});
   Object.assign(variant('ops.chooser.servicePending'),{src:sshSettings('async function operate(')});
   add('ops.chooser.serviceReading','ops.chooser.service','读取作业服务设置失败','auto',
@@ -467,11 +666,23 @@ export function reviseResources(graph) {
 
   const settings = marker => source('features/settings/SettingsPage.tsx',marker);
   const save = settings('async function save()'), settingsState = owner.get('app.settings');
+  drop('app.settings','本地 WSL');
+  const connectionSettings={see:'计算资源管理、会话终端空闲时长和可展开的已有集群设置。',can:'管理计算资源、编辑终端空闲时长，或在高级设置进入 SSH 手动配置。',src:settings('data-testid="settings-connect-resources"')};
+  Object.assign(variant('app.settings.connections'),connectionSettings);
+  const advancedSsh=settings("summary={t('已有集群与高级设置')}");
+  const advancedSettings='app.settings.connections.advanced';
+  addVariant('app.settings',advancedSettings,'已有集群与高级设置','计算连接分类内显示已有集群配置入口。','打开 SSH 手动配置，或收起，继续编辑终端空闲时长。',advancedSsh);
+  add('app.settings.connections',advancedSettings,'已有集群与高级设置','nav','计算连接分类可见，摘要尚未展开。','展开已有集群设置入口，不连接作业服务。',advancedSsh);
+  add(advancedSettings,'app.settings.connections','已有集群与高级设置','close','当前区块已展开。','收起已有集群设置；保留其他设置草稿。',advancedSsh);
+  for (const e of settingsState.edges) for (const c of e.cases) {
+    if(e.kind==='nav'&&c.toVariant==='app.settings.connections')c.gain=connectionSettings.see;
+    if(e.button==='管理计算资源')Object.assign(c,{src:connectionSettings.src,when:'计算连接分类可见且没有保存操作在途。'});
+    if(e.button==='SSH 手动配置')Object.assign(c,{fromVariant:advancedSettings,src:settings('data-testid="settings-connect-ssh"'),when:'计算连接分类的「已有集群与高级设置」已展开，且没有设置保存操作在途。'});
+  }
   const sections = settingsState.variants.filter(v => v.id !== 'app.settings').map(v => v.id);
   const errors = [
-    ['port','端口需要更正','connections','作业服务端口无效。','展开两层高级设置，聚焦端口输入框。',settings('id="settings-worker-port" testId=')],
-    ['idle','终端空闲时长需要更正','connections','端口和审批工作区有效，终端空闲时长超出范围。','切到计算连接，聚焦终端空闲时长并显示有效范围。',settings('id="settings-terminal-idle" testId=')],
-    ['approval','审批工作区需要选择','agent','端口有效，完全权限缺少 SSH 工作区。','切到 Agent 设置，聚焦所需工作区选择框。',source('features/settings/DeveloperComputeOptions.tsx','data-testid="developer-compute-workspace"')]
+    ['idle','终端空闲时长需要更正','connections','审批工作区检查通过，终端空闲时长超出范围。','切到计算连接，聚焦终端空闲时长并显示有效范围。',settings('id="settings-terminal-idle" testId=')],
+    ['approval','审批工作区需要选择','agent','完全权限缺少 SSH 工作区。','切到 Agent 设置，聚焦所需工作区选择框。',source('features/settings/DeveloperComputeOptions.tsx','data-testid="developer-compute-workspace"')]
   ];
   const saveEdge = settingsState.edges.find(e=>e.button==='保存设置');
   saveEdge.cases = saveEdge.cases.filter(c=>c.when==='保存成功');
@@ -548,6 +759,17 @@ export function reviseResources(graph) {
   // Remap baseline receipts for rows replaced or split by the current controls.
   const results = marker => source('features/cluster/ClusterResults.tsx', marker);
   const clusterRun = marker => source('features/cluster/ClusterRunPage.tsx', marker);
+  const clusterDetails=owner.get('ops.clusterRun');
+  const validationView='计算节点检查与科学验证按回执分别显示，有限差分有明确结果时单独显示。旧回执只有节点检查成败时，科学验证显示未记录。旧预检中单列的科学状态保留为历史原文。独立科学回执须对应当前作业、引擎、检查范围和检查项。节点检查的失败原因仍可读。';
+  variant('ops.clusterRun').see+='。'+validationView;
+  clusterDetails.see+='。'+validationView;
+  const validationReceipt=clusterRun("t('科学验证')");
+  for(const edge of clusterDetails.edges.filter(edge=>['原记录读取成功','状态和日志读取'].includes(edge.button))){
+    for(const entry of edge.cases.filter(entry=>entry.toVariant==='ops.clusterRun')){
+      entry.gain+='。按原作业回执更新计算节点检查、科学验证和已记录的有限差分状态。';
+      entry.otherSources=[...entry.otherSources??[],validationReceipt];
+    }
+  }
   const unconfirmed='ops.clusterRun.submissionUnconfirmed';
   const unconfirmedNotice=clusterRun('data-testid="cluster-submission-unconfirmed"');
   const submissionGuard=clusterRun('const canContinue=()=>current()');
@@ -598,11 +820,9 @@ export function reviseResources(graph) {
     ['frontend/features/onboarding/SetupAssistant.tsx:126',tour],
     ['frontend/features/onboarding/SetupAssistant.tsx:129',tabSrc],
     ['frontend/features/onboarding/SetupAssistant.tsx:131',guide('id="setup-tour-panel" role="tabpanel"')],
-    ['frontend/features/terminal/SharedTerminalPanel.tsx:177',source('features/terminal/SharedTerminalPanel.tsx','const selected=compatible.find')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:66',workspace('data-testid="resource-workspace-resolved"')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:58',workspace("operation.stage='handoff';setPending(operation.stage)")],
     ['frontend/features/compute/ComputeConnectionChooser.tsx:48',connections('async function load(explicit=false,afterSave=false)')],
-    ['frontend/features/compute/ComputeConnectionChooser.tsx:114',connections("operationErrorMessage(loginAfter?'compute.profile-save-and-login'")],
     ['frontend/app/App.tsx:594',source('app/App.tsx',"operationFailed('environment.save-json',error)")],
     ['frontend/app/App.tsx:933',source('app/App.tsx',"connectionMode:options?.plain?'plain':'managed'")],
     ['frontend/features/cluster/ClusterRunPage.tsx:198',source('features/cluster/ClusterRunPage.tsx',"await perform(submitting?'run.cluster-submit'")],
@@ -619,9 +839,7 @@ export function reviseResources(graph) {
     for (const edge of state.edges) for (const item of edge.cases) {
       if (!item.src.startsWith('e4c2190@')) continue;
       const old=item.src.slice('e4c2190@'.length);
-      if (old==='frontend/features/compute/ComputeConnectionChooser.tsx:154')
-        item.src=connections(edge.button==='保存并登录'?'data-testid="compute-save-login"':'type="submit" variant={draft.kind');
-      else if (old==='frontend/app/App.tsx:1480') item.src=source('app/App.tsx',edge.button==='终端'?'aria-controls="workspace-terminal"':'data-testid="toggle-bottom-panel"');
+      if (old==='frontend/app/App.tsx:1480'&&edge.button!=='终端') item.src=source('app/App.tsx','data-testid="toggle-bottom-panel"');
       else if (old==='frontend/features/cluster/ClusterResults.tsx:18')
         item.src=results(edge.button==='回收成功'?'if(current())setCollection(result)':'catch(error){if(current())onError(error)');
       else if (old==='frontend/features/cluster/ClusterResults.tsx:20')
@@ -634,4 +852,96 @@ export function reviseResources(graph) {
       for (const entry of edge.cases) entry.when='原作业处于终态，原服务已连接且有写入权限。';
     }
   }
+  // Previously exposed compute projects no longer select the scope of new work.
+  const retired=new Set(['app.projects','app.projNew','app.projEdit','ops.resources.project','app.settings.permissions','ops.cluster.grantPending','ops.cluster.queuePolicy','ops.cluster.queuePaid','ops.cluster.queueApprove']);
+  graph.states=graph.states.filter(state=>!retired.has(state.id));
+  for(const state of graph.states){
+    state.variants=state.variants.filter(v=>!retired.has(v.id));
+    for(const e of state.edges)e.cases=e.cases.filter(c=>!retired.has(c.fromVariant)&&!retired.has(c.toVariant));
+    state.edges=state.edges.filter(e=>e.cases.length&&!retired.has(e.to)&&!['设置项目授权','核对原流程的项目授权','创建检查项目'].includes(e.button));
+  }
+  for(const [id,see,can] of [
+    ['ops.cluster.queues','登记的队列、环境、启用状态、实际资源上限及可选的站点时限。','编辑队列登记，选择环境和引擎，起草队列测试。'],
+    ['work.deploy','会话的计算资源、目录、输入来源、时限、GPU、队列和复核建议。','编辑部署、准备输入快照、运行或恢复原连接。'],
+    ['work.editor',variant('work.editor').see,'打开和编辑输入，写入当前工作区或另存到 Windows。'],
+    ['work.asset_search',variant('work.asset_search').see,'搜索实际结构，导入当前会话的工作区。']
+  ]){Object.assign(variant(id),{see,can});Object.assign(owner.get(id),{see,can});}
+  for(const state of graph.states)for(const edge of state.edges)for(const c of edge.cases){
+    if(c.fromVariant==='ops.cluster.saving'&&edge.button==='保存完成')c.gain='读取新版本并刷新当前分区。';
+    if(c.fromVariant==='ops.cluster.queueTarget'&&edge.button==='队列／使用类型／启用')c.gain='修改已登记队列目标的草稿。';
+  }
+  const jobFilters=source('features/runs/JobsPage.tsx','className="jobs-filters"');
+  rename('app.runs','搜索任务 / 位置 / 状态 / 时间 / 项目','搜索任务 / 位置 / 状态 / 时间',jobFilters);
+  for(const edge of owner.get('app.runs').edges.filter(e=>e.button==='搜索任务 / 位置 / 状态 / 时间')){
+    for(const c of edge.cases)Object.assign(c,{when:'运行记录页面已打开。',gain:'按文本、计算位置、状态及创建时间筛选已读取的作业记录。',src:jobFilters});
+  }
+  for(const from of ['work.assets','work.editor']){
+    add(from,from,'使用会话工作区','action','当前会话已连接作业服务，需要准备文件工作区。','读取或创建本会话用于资料与文件的工作区。',source('app/App.tsx','async function openFileWorkspace()'));
+    add(from,'chat.composer.draft','打开会话','nav','尚无当前会话。','打开普通对话输入框。',source('app/App.tsx','data-testid="use-conversation-workspace"'));
+  }
+  for(const edge of owner.get('ops.cluster.skill').edges.filter(edge=>edge.button==='查看注册的 SKILL.md')){
+    for(const c of edge.cases)Object.assign(c,{when:'已选定集群档案和原版本，有当前会话或原绑定。',gain:'读取该版本的真实提交指南。切换会话或档案后丢弃迟到回执。',src:source('features/cluster/ClusterPage.tsx','async function readClusterSkill()')});
+  }
+  add('work.roadmap_node','app.rt.custom','登记临时后处理工具','nav','当前会话的流程步骤可使用后处理脚本，已选择集群及其作业服务。','打开原集群的临时工具配置，读取本会话可用的环境和队列。',source('app/App.tsx','function openMissingResourceTool('));
+  add('app.rt.receipt','work.roadmap_node','将已测试工具关联到此步骤','action','原会话已收到当前集群对应工具的激活及测试通过回执。','核对原流程步骤的草稿快照、集群和服务，关联已测试的工具。',source('app/App.tsx','async function bindTemporaryTool('));
+  const clusterFiles=source('features/cluster/ClusterFiles.tsx',"'conversation.clusterFiles.browse'");
+  for(const id of ['ops.cluster.files','ops.cluster.filesPreview']){
+    for(const edge of owner.get(id).edges.filter(edge=>edge.button==='浏览 / 预览'||edge.button==='上一级目录'||edge.button==='下载文件')){
+      for(const c of edge.cases)Object.assign(c,{when:'当前会话、已保存的原集群档案版本和目录范围已核对；下载使用实际预览的文件摘要。',src:edge.button==='下载文件'?source('features/cluster/ClusterFiles.tsx',"'conversation.clusterFiles.download'"):clusterFiles});
+    }
+  }
+  add('ops.cluster.queues','ops.cluster.queues','编辑站点时限规则','input','正在编辑已登记的队列目标。','记录站点是否要求时限和可选的默认秒数、最长时限。站点规定未知可留空。改变草稿不提交作业。',source('features/cluster/ClusterQueueSettings.tsx','queue-requires-walltime-'));
+  const queueTest=source('features/cluster/ClusterQueueSettings.tsx','function boundedTest(');
+  for(const state of graph.states){
+    for(const edge of state.edges){
+      for(const c of edge.cases){
+        if(edge.button==='新建队列测试任务')Object.assign(c,{when:'已保存原队列目标并选定引擎，当前无在途操作。',gain:'在原会话填入受限测试的草稿，由用户发送。',src:queueTest});
+        if(edge.button==='让 Agent 准备集群任务')Object.assign(c,{when:'有选定的实际集群配置。',gain:'在普通会话中准备集群任务的输入与脚本。',src:source('features/cluster/ClusterPage.tsx',"'让 Agent 准备集群任务'")});
+      }
+    }
+  }
+  add('work.deploy','work.deploy','填写本次付费说明（可选）','input','已明确选择本次付费队列。','根据当前会话的付费声明和已知计价信息估算费用，未另设时限时按站点规定提交。',source('features/workflows/DeploymentPanel.tsx',"'本次付费说明（可选）'"));
+  for(const route of ['fresh','custom','existing']){
+    add('app.rt.'+route,'app.rt.'+route,'填写本次付费说明（可选）','input','已明确选择资源工具测试的付费队列。','可补充本次费用说明。测试使用所选队列的计价信息与本次会话的授权。',tool('data-testid="resource-tool-paid-conditions"'));
+  }
+  const list=tool("const result=await request('tools.resource.list'");
+  for(const id of ['app.resourceTool','app.rt.fresh','app.rt.existing','app.rt.custom']){
+    Object.assign(variant(id),{see:'已安装工具列出名称、版本及最小测试的环境和队列。选中该集群的会话可调用工具，并用自己的输入运行；私有配置仍在原会话查看。',src:list});
+  }
+  add('app.pkgTarget','chat.composer.draft','打开会话','nav','尚无会话，工具包准备配置。','打开普通对话，可建立本次配置的会话。',source('features/tools/ToolPackagesPanel.tsx',"'打开会话'"));
+  const pkgTarget=owner.get('app.pkgTarget');
+  Object.assign(pkgTarget,{see:'当前会话和所选版本化环境的配置目标。',can:'选择计算环境并生成配置计划。',src:source('features/tools/ToolPackagesPanel.tsx','data-testid="tool-configuration-target"')});
+  Object.assign(variant('app.pkgTarget'),{see:pkgTarget.see,can:pkgTarget.can,src:pkgTarget.src});
+  for(const e of pkgTarget.edges.filter(e=>e.button==='生成配置计划'))for(const c of e.cases)Object.assign(c,{when:'当前会话存在且已选择登记的计算环境。',src:pkgTarget.src});
+  for(const e of owner.get('app.rt.manual').edges.filter(e=>e.button==='核对配置与最小测试'))for(const c of e.cases)Object.assign(c,{when:'当前会话已选定计算环境与测试队列，配置字段完整。',src:tool('data-testid="resource-tool-plan"')});
+
+}
+
+// Remove the retired *local compute* UI after composing all baseline revisions.
+// WSL/Linux SSH clients and read-only views of historical records are not part
+// of this removal. Use IDs, not a keyword test of all WSL labels or receipts.
+export function pruneRetiredLocalCompute(graph) {
+  const retired=id=>/^ops\.wsl(?:\.|$)/.test(id)||id==='ops.chooser.wslEditor'||id==='app.settings.error.port';
+  graph.states=graph.states.filter(state=>!retired(state.id));
+  graph.starts=graph.starts.filter(id=>!retired(id));
+  for (const state of graph.states) {
+    state.variants=state.variants.filter(variant=>!retired(variant.id));
+    state.edges=state.edges.filter(edge=>!retired(edge.to)).flatMap(edge=>{
+      edge.cases=edge.cases.filter(c=>!retired(c.fromVariant)&&!retired(c.toVariant));
+      return edge.cases.length?[edge]:[];
+    });
+  }
+  for (const id of Object.keys(graph.variantToState)) if(retired(id)||retired(graph.variantToState[id])) delete graph.variantToState[id];
+  // This former dual-purpose action still reads an available original record.
+  // Drop the local reconnect branch, not the retained record sync.
+  const run=graph.states.find(state=>state.id==='work.run');
+  for (const edge of run.edges.filter(e=>e.button==='同步记录 / 连接 WSL')) {
+    edge.button='同步记录';
+    for (const c of edge.cases) Object.assign(c,{src:source('app/App.tsx','data-testid="run-record-unavailable"'),
+      when:'该记录尚待核对，且有选定的记录服务或当前已连接的原作业服务。',
+      gain:'重新读取记录并核对能否查看原作业；不启动本地服务、不提交或改绑作业。'});
+  }
+  const queue=graph.states.find(state=>state.id==='app.tool.detail').variants.find(variant=>variant.id==='app.tool.queue');
+  Object.assign(queue,{see:'队列与任务监视工具仍提供「运行记录」入口；工具目录的旧本机队列说明不代表可以连接本地 WSL。',
+    can:'打开现有作业记录或固定此工具入口；不启动本地 WSL 作业服务。',src:source('features/workflows/workflow-catalog.mjs',"id:'queue'")});
 }

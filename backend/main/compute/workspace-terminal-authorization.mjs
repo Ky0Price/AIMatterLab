@@ -15,7 +15,7 @@ const readModes = new Set(['read','read_pipeline','read_batch','cwd']);
 const observations = new Set([...readModes,'job_preview','copy_target']);
 
 function words(text) {
-  const tokens = /\s+|'[^']*'|"\$(?:HOME|\{HOME\})(?:\/[^"$`\\]*)?"|"[^"$`\\]*"|\$(?:HOME|\{HOME\})(?:\/[A-Za-z0-9_.\/\-,:+@%*=~?!]*)?|\\[()]|[A-Za-z0-9_.\/\-,:+@%*=~?!]+/gy;
+  const tokens = /\s+|'(?:[^']|'"'"')*'|"\$(?:HOME|\{HOME\})(?:\/[^"$`\\]*)?"|"[^"$`\\]*"|\$(?:HOME|\{HOME\})(?:\/[A-Za-z0-9_.\/\-,:+@%*=~?!]*)?|\\[()]|[A-Za-z0-9_.\/\-,:+@%*=~?!]+/gy;
   const output = [];
   let end = 0, previous = ' ';
   for (const match of text.matchAll(tokens)) {
@@ -27,7 +27,7 @@ function words(text) {
     }
     if (previous !== ' ') return null;
     previous = match[0];
-    if(previous[0]==="'")output.push(previous.slice(1,-1));
+    if(previous[0]==="'")output.push(previous.slice(1,-1).replaceAll(`'"'"'`,"'"));
     else{
       const value=previous[0]==='"'?previous.slice(1,-1):previous.replace(/^\\([()])$/, '$1');
       output.push(value.replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/,'~'));
@@ -89,15 +89,26 @@ function readBatch(command){
   return Buffer.byteLength(shell)<=8192?shell:null;
 }
 
-// Path-bearing directives (for example --output or -o) need the ordinary
-// review. The scheduler processes them before the workspace sandbox starts.
-function workspaceJobDirectives(script,scheduler){
+// Allow standard Slurm/LSF directives including relative workspace output/error paths.
+function workspaceJobDirectives(script,scheduler,root=''){
   const prefix=scheduler==='sbatch'?'#SBATCH':'#BSUB';
+  const safePath=/^[a-zA-Z0-9_./,-]+$/.test.bind(/^[a-zA-Z0-9_./,-]+$/);
   const allowed=scheduler==='sbatch'
     ? /^(?:--(?:partition|qos|account|time|nodes|ntasks|ntasks-per-node|cpus-per-task|gpus|gres|mem|mem-per-cpu|job-name)[=\s]+|-[pAtNncJ]\s*)[a-zA-Z0-9_.:,+=-]+$/
     : /^-(?:q|P|W|n|J|M)\s+[a-zA-Z0-9_.:,+=-]+$/;
+  const ioFlag=scheduler==='sbatch'
+    ? /^(?:--(?:output|error)[=\s]+|-[oe]\s+)(\S+)$/
+    : /^-(?:o|e)\s+(\S+)$/;
   return script.split(/\r?\n/).filter(line=>line.trimStart().startsWith(prefix))
-    .every(line=>allowed.test(line.trim().slice(prefix.length).trim()));
+    .every(line=>{
+      const rest=line.trim().slice(prefix.length).trim();
+      if(allowed.test(rest))return true;
+      const ioMatch=ioFlag.exec(rest);
+      if(!ioMatch)return false;
+      const target=ioMatch[1];
+      if(target.includes('..')||!safePath(target))return false;
+      return !target.startsWith('/')||root&&inside(root,posix.normalize(target));
+    });
 }
 
 export function classifyWorkspaceCommand(text, root, cwd) {
@@ -142,18 +153,29 @@ export function classifyWorkspaceCommand(text, root, cwd) {
   }
   const literal = (command.match(/(?:^|[\s=><])(?:'[^'\n]*'|"[^"\n]*"|\/[^\s'";|&<>]+)(?=$|[\s;|&])/g) || [])
     .map(value => value.trim().replace(/^[=><]/, '').replace(/^['"]|['"]$/g, '')).filter(value => value.startsWith('/'));
-  const destructive = /(?:^|[;|&\s])(?:\/[\w/-]+\/)?(?:rm|rmdir|unlink|mv|truncate|dd|scancel|bkill|chmod|chown)(?=\s|$)/.test(command)||
+  const externalDestructive=/(?:^|[;|&\s])(?:\/[\w/-]+\/)?(?:scancel|bkill)(?=\s|$)/.test(command);
+  const workspaceDestructive=/(?:^|[;|&\s])(?:\/[\w/-]+\/)?(?:rm|rmdir|unlink|mv|truncate|chmod|chown)(?=\s|$)/.test(command)||
     /(?:^|[;&|\s])(?:\/[^\s]+\/)?find\s[^\n]*\s-(?:delete|fprint0?|fprintf|fls)(?=\s|$)/.test(command);
-  const directories = /(?:^|[;&|\n])\s*cd\s+(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
-  const redirects = /(?:^|[\s\d])>>?\s*(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
-  const outsidePath = ([, double, single, plain]) => !inside(root,posix.normalize(double||single||plain));
-  const outside = [...command.matchAll(directories)].some(outsidePath)||
-    [...command.matchAll(redirects)].some(match=>!match.slice(1).includes('/dev/null')&&outsidePath(match));
-  return {mode:'approved', args:[command], paths:[...new Set(literal)],
-    reason: destructive ? 'destructive' : !inside(root, cwd) || outside ? 'outside_workspace' : 'unverified_effects'};
+  const directories=/(?:^|[;&|\n])\s*cd\s+(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
+  const redirects=/(?:^|[\s\d])>>?\s*(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
+  const tildeRedirects=/(?:^|[\s\d])>>?\s*~(?:\/[^\s'";|&<>]*)?/g;
+  const outsidePath=(_,double,single,plain,allowNull=false)=>{
+    const p=posix.normalize(double||single||plain||'');
+    return !!p&&!inside(root,p)&&!p.startsWith('/tmp/')&&(!allowNull||p!=='/dev/null');
+  };
+  const outside=[...command.matchAll(directories)].some(m=>outsidePath(...m,false))||
+    [...command.matchAll(redirects)].some(m=>!m.slice(1).includes('/dev/null')&&outsidePath(...m,true))||
+    tildeRedirects.test(command);
+  const destructiveTargetsOutside=workspaceDestructive&&literal.some(p=>!inside(root,p)&&!p.startsWith('/tmp/'));
+  const explicitOutsideWrite=!inside(root,cwd)||outside||destructiveTargetsOutside;
+  const reason=externalDestructive||destructiveTargetsOutside?'destructive'
+    :explicitOutsideWrite?'outside_workspace'
+    :workspaceDestructive?'workspace_mutation'
+    :'unverified_effects';
+  return {mode:'approved',args:[command],paths:[...new Set(literal)],reason};
 }
 
-export function createWorkspaceTerminalAuthorization({workspace, connections, current, developerCompute, permissions, catalog, emit = () => {}, now = Date.now, uuid = randomUUID}) {
+export function createWorkspaceTerminalAuthorization({workspace, connections, current, developerCompute, permissions, catalog, reviewSchedulerBilling, emit = () => {}, now = Date.now, uuid = randomUUID}) {
   const stages = new Map(), approvals = new Map();
   function settle(row, decision) {
     clearTimeout(row.timer);
@@ -194,16 +216,15 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
   function review({scope, ref, guard, root, cwd, commands, paths, reason}) {
     guard();
     const owner = owning(scope);
-    if (owning(current()) !== owner) fail('ssh_terminal_approval_changed');
     if ([...approvals.values()].some(row => row.owner === owner)) fail('ssh_terminal_approval_pending');
     const approvalId = uuid(), at = now(), expiresAt = at + 120000;
+    const highRisk=['outside_workspace','destructive'].includes(reason);
     const view = {approvalId, provider:scope.provider, threadId:scope.threadId, resourceName:ref.resourceName,
-      connectionId:ref.connectionId, workspaceRoot:root, cwd, commands, paths, reason, expiresAt};
-    const revision = current()?.revision;
+      connectionId:ref.connectionId, workspaceRoot:root, cwd, commands, paths, reason, expiresAt,
+      ...(highRisk?{riskLevel:'high',boundaryReason:reason,resolvedTarget:paths?.[0]??cwd,impact:reason==='outside_workspace'?'可能修改、覆盖或删除用户工作区之外的文件或系统目录':'可能删除、覆盖或截断目标文件'}:{})};
     const approvalGuard = () => {
       guard();
-      const fresh = current();
-      if (owning(fresh) !== owner || revision !== fresh?.revision || now() >= expiresAt) fail('ssh_terminal_approval_changed');
+      if (now() >= expiresAt) fail('ssh_terminal_approval_changed');
     };
     return new Promise(resolve => {
       const row = {owner, view, guard:approvalGuard, resolve, at};
@@ -239,7 +260,7 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     };
     let {mode, args, paths, reason, scheduler} = classifyWorkspaceCommand(command, root, cwd);
     const commands = [command];
-    let response, replacement;
+    let response, replacement,billing;
     const approvalMode=developerCompute?.approvalMode(scope,registered.workspaceId)??'manual';
     const full=approvalMode==='full';
     const workspaceWrite=permissions?.compute('write',root,cwd)===true;
@@ -264,10 +285,15 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
       args=[entry.previousCwd];
     }
     const fullMutation=confinedMutation();
-    if (reason === 'unverified_effects' || fullMutation) {
+    if (reason === 'unverified_effects' || reason === 'workspace_mutation' || fullMutation) {
       response = await execute('confined', args,fullMutation?automaticGuard:guard);
-      if (response.status === 'result' && ['landlock','bubblewrap'].includes(response.confinement)) reason = null;
-      else if (response.status !== 'unavailable') throw Error('ssh_command_confinement_unconfirmed');
+      if (response.status === 'result' && ['landlock','bubblewrap','workspace-direct'].includes(response.confinement)) reason = null;
+      else if (response.status === 'unavailable' && inside(root, cwd)) {
+        // Two-tier permission model: inside the selected workspace, commands whose primary targets
+        // remain inside workspaceRoot run directly even when the HPC host lacks Landlock/bubblewrap.
+        response = await execute('approved', [command], automaticGuard);
+        reason = null;
+      } else if (response.status !== 'unavailable') throw Error('ssh_command_confinement_unconfirmed');
     }
     if (mode === 'job_preview') {
       response = await execute(mode, args);
@@ -279,6 +305,8 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
         reason = 'independent_job';
         mode = 'job';
         args = [path, sha, scheduler];
+        billing=await reviewSchedulerBilling?.(scope,ref,{script:lines.join('\n'),scheduler,digest:sha},guard);
+        guard();billing?.assertCurrent?.();
       } else if (response.status === 'outside') {
         reason = 'outside_workspace';
         paths = [...paths, response.output.trim()];
@@ -311,19 +339,20 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     }
     if (replacement) {
       const result=await execute('confined_overwrite',replacement,automaticGuard);
-      if(result.status==='result'&&['landlock','bubblewrap'].includes(result.confinement)){response=result;reason=null;}
+      if(result.status==='result'&&['landlock','bubblewrap','workspace-direct'].includes(result.confinement)){response=result;reason=null;}
+      else if(result.status==='unavailable'&&inside(root,cwd)){response=await execute('approved',[command],automaticGuard);reason=null;}
       else if(result.status!=='unavailable')throw Error('ssh_command_confinement_unconfirmed');
     }
-    if(full&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler)){
-      // The remote helper reserves this exact script before submission, including in full mode.
-      response=await execute('job',[...args,uuid()],automaticGuard);
+    if((full||inside(root,cwd)&&(!billing||billing.submit_delegated===true))&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler,root)){
+      // Workspace-scoped scheduler jobs auto-approve unless explicit paid billing confirmation is required.
+      response=await execute('job',[...args,uuid()],()=>{automaticGuard();billing?.assertCurrent?.();});
       reason=null;
     }
     if (reason) {
       const approval=await review({...config, commands, paths, reason});
       if (approval.decision !== 'approved') return {accepted:false, execution_status:'denied', approval_status:approval.decision, cwd};
       if(mode==='job')args=[...args,approval.approvalId];
-      response = await execute(mode, args, approval.guard);
+      response = await execute(mode, args, ()=>{approval.guard();billing?.assertCurrent?.();});
     }
     if (response.status === 'result' && response.code === 0 && mode==='cwd') {
       const actualPath=response.output.replace(/\r?\n$/,'');
@@ -334,17 +363,17 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     const jobReceipt=scheduler==='bsub'?/\bJob <([0-9]+)>/:/^([0-9]+)(?:;[^\s;]+)?$/;
     const job=mode==='job'&&response.code===0?response.output.split('\n').map(line=>jobReceipt.exec(line.trim())).find(match=>match)?.[1]:null;
     return {accepted:true, execution_status:response.status==='submission_unconfirmed'?'submission_unconfirmed':response.code !== 0 ? 'failed' : mode==='job' ? job?'submitted':'submission_unconfirmed' : 'completed',
-      exit_code:response.code, output:response.output, cwd:entry.cwd,...response.output_truncated===true?{output_truncated:true,output_bytes:response.output_bytes}:{},...job?{job_id:job}:{},...response.confinement?{confinement:response.confinement}:{}};
+      exit_code:response.code, output:response.output, cwd:entry.cwd,...response.output_truncated===true?{output_truncated:true,output_bytes:response.output_bytes}:{},...job?{job_id:job}:{},...billing?{billing:Object.fromEntries(Object.entries(billing).filter(([key])=>key!=='assertCurrent'))}:{},...response.confinement?{confinement:response.confinement}:{}};
   }
   async function operate({scope, ref, input, channel, assertCurrent, verifyConnection}) {
     const registered = workspace.forTerminal(ref, scope);
-    const modeRevision=developerCompute?.revision(registered.workspaceId);
+    const modeRevision=developerCompute?.revision(registered.workspaceId,scope);
     // Authoring can narrow the grant while retaining the same PTY and owner epoch.
     const scopeBinding = JSON.stringify([scope.taskId, scope.projectId, scope.environmentId, scope.inputRoot]);
     const key = JSON.stringify([owning(scope), ref.connectionId, channel]);
     const guard = () => {
       assertCurrent();
-      if(modeRevision!==developerCompute?.revision(registered.workspaceId))fail('ssh_terminal_approval_changed');
+      if(modeRevision!==developerCompute?.revision(registered.workspaceId,scope))fail('ssh_terminal_approval_changed');
       const fresh = workspace.forTerminal(ref, scope);
       if (fresh.workspaceId !== registered.workspaceId || fresh.path !== registered.path) fail('ssh_workspace_changed');
     };
@@ -423,10 +452,10 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
           throw error;
         }
         if (claimed) {
-          const {accepted,execution_status,exit_code,job_id,approval_status} = result;
+          const {accepted,execution_status,exit_code,job_id,approval_status,billing} = result;
           try {
             catalog.put('ssh-command-receipt',receiptId,{digest,receipt:{accepted,execution_status,
-              ...exit_code!==undefined?{exit_code}:{},...job_id?{job_id}:{},...approval_status?{approval_status}:{}}});
+              ...exit_code!==undefined?{exit_code}:{},...job_id?{job_id}:{},...approval_status?{approval_status}:{},...billing?{billing}:{}}});
           } catch {
             // Keep the original dispatch record when a completed receipt cannot be saved.
           }

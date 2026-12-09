@@ -43,6 +43,14 @@ function receiptView(receipt, status) {
   return {status, resourceId, workspaceId, root, path, date, taskNumber, checkedAt};
 }
 
+export function matchesResourceWorkspaceReceipt(receipt, workspace, owner) {
+  return !!receipt && receipt.resource_id === workspace.resourceId && receipt.workspace_id === workspace.workspaceId &&
+    receipt.provider === owner.provider && receipt.thread_id === owner.threadId && receipt.root === workspace.root &&
+    /^\d{4}-\d{2}-\d{2}$/.test(receipt.date || '') && Number.isSafeInteger(receipt.task_number) && receipt.task_number >= 1 &&
+    receipt.path === posix.join(workspace.root, 'workfile', receipt.date, 'task-' + receipt.task_number) &&
+    Number.isSafeInteger(receipt.checked_at) && receipt.checked_at > 0;
+}
+
 export const resourceSessionWorkspaceTool = {
   name: managedComputeSetupNames.workspace,
   description: 'Find the actual confirmed workfile path for this conversation on its compute resource. A conversation receives a directory when the first calculation workflow is confirmed. Returns the last confirmed path if offline. Pass a saved profile_id to select among this conversation鈥檚 resources. Does not create files or issue a job.',
@@ -517,11 +525,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     return {identity, request: async (...args) => { guard(); const result = await worker.request(...args); guard(); return result; }};
   }
   function verifiedReceipt(receipt, saved, owner) {
-    if (!receipt || receipt.resource_id !== saved.resourceId || receipt.workspace_id !== saved.workspaceId ||
-        receipt.provider !== owner.provider || receipt.thread_id !== owner.threadId || receipt.root !== saved.root ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(receipt.date || '') || !Number.isSafeInteger(receipt.task_number) || receipt.task_number < 1 ||
-        receipt.path !== posix.join(saved.root, 'workfile', receipt.date, 'task-' + receipt.task_number) ||
-        !Number.isSafeInteger(receipt.checked_at) || receipt.checked_at <= 0) fail('ssh_workspace_unconfirmed');
+    if (!matchesResourceWorkspaceReceipt(receipt, saved, owner)) fail('ssh_workspace_unconfirmed');
     return receipt;
   }
   function executionRegistration(task, identity) {
@@ -533,6 +537,11 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     const saved = prior ? registrationOf(prior.workspaceId, identity.profileId) : active;
     if (!saved || active.resourceId !== saved.resourceId) fail('ssh_workspace_changed');
     return {key, saved, prior};
+  }
+  function toolExecutionTarget(task) {
+    if(worker.identity?.kind!=='ssh')return null;
+    const {saved}=executionRegistration(task,worker.identity);
+    return {resourceId:'ssh:'+worker.identity.profileId,workspaceId:saved.workspaceId};
   }
   function knownForExecution(task) {
     if (worker.identity?.kind !== 'ssh') return null;
@@ -599,6 +608,6 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (results.length === 1) return results[0];
     return results.length ? {status: 'multiple', workspaces: results} : {status: 'unassigned'};
   }
-  return {read, preview, confirm, cancel, reviewMigration, migrate, migrationHistory, assertHandoff, forService, resolveHostedResourceWorkspace, resolveHistoricalWorkspace, registerWithWorker, knownForExecution, forExecution, forSession, forTerminal,
+  return {read, preview, confirm, cancel, reviewMigration, migrate, migrationHistory, assertHandoff, forService, resolveHostedResourceWorkspace, resolveHistoricalWorkspace, registerWithWorker, toolExecutionTarget, knownForExecution, forExecution, forSession, forTerminal,
     publicWorkspace, callSessionTool: (args, scope) => { exact(args, [], ['profile_id']); return forSession(args.profile_id === undefined ? {} : {profileId: args.profile_id}, scope); }};
 }

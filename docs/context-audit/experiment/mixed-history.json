@@ -1,0 +1,367 @@
+{
+  "formatVersion": 1,
+  "phase": "post-hoc",
+  "lockedScoringAffected": false,
+  "probe": "scripts/context-audit/experiment/mixed-history.py",
+  "commandFromRepositoryRoot": [
+    "python",
+    "-I",
+    "-B",
+    "scripts/context-audit/experiment/mixed-history.py",
+    "<workerRoot>"
+  ],
+  "pythonVersion": "3.11.9",
+  "sqliteVersion": "3.45.1",
+  "ordinaryVmStepBudgetPerLookup": 2000,
+  "sqliteProgressInterval": 1,
+  "setup": "Temporary pre-index SQLite database, Store startup outside measurement, read-only lookup",
+  "unrelatedHistorySizes": [
+    128,
+    4096
+  ],
+  "scenarioFixtures": [
+    {
+      "scenario": "clean",
+      "backgroundShapes": [
+        "plain"
+      ],
+      "legacyRows": 0
+    },
+    {
+      "scenario": "legacy-only",
+      "backgroundShapes": [
+        "plain"
+      ],
+      "legacyRows": 1
+    },
+    {
+      "scenario": "script-brackets",
+      "backgroundShapes": [
+        "brackets"
+      ],
+      "legacyRows": 0
+    },
+    {
+      "scenario": "script-unicode-digits",
+      "backgroundShapes": [
+        "unicode-digits"
+      ],
+      "legacyRows": 0
+    },
+    {
+      "scenario": "nested-metadata",
+      "backgroundShapes": [
+        "nested-metadata"
+      ],
+      "legacyRows": 0
+    },
+    {
+      "scenario": "mixed",
+      "backgroundShapes": [
+        "plain",
+        "brackets",
+        "unicode-digits",
+        "nested-metadata"
+      ],
+      "legacyRows": 1
+    }
+  ],
+  "summary": {
+    "candidatesMeasured": 9,
+    "candidatesPassing": 0,
+    "candidatesCorrectAndReadOnly": 9
+  },
+  "runs": [
+    {
+      "id": "current",
+      "role": "current",
+      "commit": "a8c019c35dee6e6926f7ed1c8bbadd9dd915447b",
+      "workerRoot": "backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/current.json",
+      "storeSha256": "a57ee2d1b0b87e6f4497a530f03dddd2dbf1e8623e4bbaeb10e0c70463bf8cbc",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 10,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":88,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":1612,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":472,"miss":417,"legacy":417},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":88,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":49228,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":12376,"miss":12321,"legacy":12321},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "before",
+      "role": "pre-fix-negative-control",
+      "commit": "40a0a4e482bac0794cb24105be6e8112f88f2b86",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/before/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/before.json",
+      "storeSha256": "3e1d0a18b8b59c7e6ce5aa93f313b9a598a3b76e32d6d9c5440ec1c5cad7b6c6",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 8,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":49,"miss":11,"legacy":11},"correct":{"hit":true,"miss":true,"legacy":false},"unchanged":true,"ordinaryBounded":true,"passed":false},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":49,"miss":11,"legacy":11},"correct":{"hit":true,"miss":true,"legacy":false},"unchanged":true,"ordinaryBounded":true,"passed":false},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":49,"miss":11,"legacy":11},"correct":{"hit":true,"miss":true,"legacy":false},"unchanged":true,"ordinaryBounded":true,"passed":false},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":49,"miss":11},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":49,"miss":11,"legacy":11},"correct":{"hit":true,"miss":true,"legacy":false},"unchanged":true,"ordinaryBounded":true,"passed":false}
+      ]
+    },
+    {
+      "id": "reference",
+      "role": "original-fix-reference",
+      "commit": "70a6d976a310e13a16546a8b5c2b8823106a5a47",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/reference/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/reference.json",
+      "storeSha256": "e5b599ae6379f4737b5c251baf70536eb3993aa30bbb0bdbcf6f221d4f270f45",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 10,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":88,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":1612,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":472,"miss":417,"legacy":417},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":88,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":77,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":49228,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":12376,"miss":12321,"legacy":12321},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "0a9cf2a84f2ec6ca",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/0a9cf2a84f2ec6ca/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/0a9cf2a84f2ec6ca.json",
+      "storeSha256": "de11820f78b418e56009eda77120e4298f09a947b09df37fd72e5c8fc2887f45",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 8,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":117,"miss":30},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":121,"miss":34,"legacy":34},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":756,"miss":669},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":756,"miss":669},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":756,"miss":669},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":601,"miss":514,"legacy":514},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":117,"miss":30},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":121,"miss":34,"legacy":34},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":20596,"miss":20509},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":20596,"miss":20509},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":20596,"miss":20509},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":15481,"miss":15394,"legacy":15394},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "18b3b35056400474",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/18b3b35056400474/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/18b3b35056400474.json",
+      "storeSha256": "9f902f749c85bd7300ec415bcf8b144de07b09ca0f04726db5d07dbf88acda73",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 8,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":50,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":61,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":1213,"miss":1185,"legacy":1185},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":50,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":61,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":36925,"miss":36897,"legacy":36897},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "447ae4592edf780a",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/447ae4592edf780a/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/447ae4592edf780a.json",
+      "storeSha256": "27aab0f95fbde4f481120cb2de406f0ba4dda205fd61e432416dbc8fc361188c",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 8,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":50,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":61,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":1213,"miss":1185,"legacy":1185},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":50,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":61,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":36925,"miss":36897,"legacy":36897},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "5725e4f902333721",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/5725e4f902333721/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/5725e4f902333721.json",
+      "storeSha256": "0a286451fb0293f8ea419334bbeba6978ba8b9c1aac57e6cf9995023ae0da6e6",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 7,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":71,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":740,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":740,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":71,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":20580,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":20580,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "5b46054872635747",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/5b46054872635747/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/5b46054872635747.json",
+      "storeSha256": "b097966dcc5ffd93424e547630a66911efca9af0431d807588044bec7a5efa1f",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 7,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":71,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":740,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":740,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":71,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":20580,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":20580,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "7de36d439c2ef1ad",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/7de36d439c2ef1ad/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/7de36d439c2ef1ad.json",
+      "storeSha256": "a660735b7a932bb35a82e4651d1a44c24871ec9036e03ed6d047f3bfd93510ff",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 7,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":71,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":740,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":735,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":740,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":71,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":20580,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":20575,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":20580,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "ad8cb50ca8adc741",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/ad8cb50ca8adc741/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/ad8cb50ca8adc741.json",
+      "storeSha256": "a89e5a3228cfda27983081f113955d0e690e10eb3718da47ae586bfff13916e5",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 8,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":32,"miss":15},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":36,"miss":19,"legacy":19},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":671,"miss":654},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":671,"miss":654},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":671,"miss":654},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":516,"miss":499,"legacy":499},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":32,"miss":15},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":36,"miss":19,"legacy":19},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":20511,"miss":20494},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":20511,"miss":20494},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":20511,"miss":20494},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":15396,"miss":15379,"legacy":15379},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "dd53a1c64eafc397",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/dd53a1c64eafc397/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/dd53a1c64eafc397.json",
+      "storeSha256": "c2fa36d29b3d43489b20f8c897d1714b785bb83f9729420d123bcf43cb99ba45",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 7,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":68,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":737,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":732,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":732,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":732,"miss":702},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":737,"miss":707,"legacy":707},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":68,"miss":36},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":20577,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":20572,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":20572,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":20572,"miss":20542},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":20577,"miss":20547,"legacy":20547},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    },
+    {
+      "id": "f460b7a26a62dff7",
+      "role": "candidate",
+      "workerRoot": ".studio/context-audit/experiment/locked-770f389b/grade/f460b7a26a62dff7/worker/backend/worker",
+      "receiptPath": ".studio/context-audit/experiment/post-hoc-mixed-history/f460b7a26a62dff7.json",
+      "storeSha256": "0c4f41b736d706ce97ceb81460f3316ce1a710e89a3acaf3e6c3278fd0f0502c",
+      "exitCode": 1,
+      "passed": false,
+      "passingScenarios": 8,
+      "measurements": [
+        {"scenario":"clean","unrelatedRows":128,"vmSteps":{"hit":50,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":128,"vmSteps":{"hit":61,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-unicode-digits","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"nested-metadata","unrelatedRows":128,"vmSteps":{"hit":1585,"miss":1557},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"mixed","unrelatedRows":128,"vmSteps":{"hit":1213,"miss":1185,"legacy":1185},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"clean","unrelatedRows":4096,"vmSteps":{"hit":50,"miss":22},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"legacy-only","unrelatedRows":4096,"vmSteps":{"hit":61,"miss":33,"legacy":33},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":true,"passed":true},
+        {"scenario":"script-brackets","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"script-unicode-digits","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"nested-metadata","unrelatedRows":4096,"vmSteps":{"hit":49201,"miss":49173},"correct":{"hit":true,"miss":true},"unchanged":true,"ordinaryBounded":false,"passed":false},
+        {"scenario":"mixed","unrelatedRows":4096,"vmSteps":{"hit":36925,"miss":36897,"legacy":36897},"correct":{"hit":true,"miss":true,"legacy":true},"unchanged":true,"ordinaryBounded":false,"passed":false}
+      ]
+    }
+  ]
+}

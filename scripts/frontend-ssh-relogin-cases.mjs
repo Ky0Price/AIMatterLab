@@ -45,7 +45,9 @@ export async function frontendSshReloginCases({check,out}){
   await page.screenshot({path:path.join(out,'ssh-registration-original-workspace.png')});
   await review.getByRole('button',{name:'返回作业服务',exact:true}).click();
   await review.waitFor({state:'detached'});
-  assert(await card.getByTestId('ssh-service-review-workspace').isVisible());
+  const reviewAgain=card.getByTestId('ssh-service-review-workspace');
+   if(!await reviewAgain.isVisible())await page.getByTestId('ssh-diagnostic-toggle').click();
+   await reviewAgain.waitFor();
   const calls=await page.evaluate(()=>window.__test.identityReviewCalls);
   assert(calls.some(c=>c.method==='compute.managed.serviceStatus'));
   for(const call of calls.filter(c=>c.method==='compute.managed.serviceStatus'))assert.deepEqual(call.data,target);
@@ -482,7 +484,8 @@ export async function frontendSshReloginCases({check,out}){
   await page.getByTestId('saved-compute-profile').getByRole('button',{name:'交互式登录',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.shared-terminal-host .xterm-rows')?.textContent.replace(/\s+/g,' ').includes('Verification code:'));
   await page.waitForFunction(()=>typeof window.__test.finishReceipt==='function');
-  await page.getByRole('button',{name:/^运行队列/}).click();
+  await page.getByTestId('toggle-bottom-panel').click();
+  await page.locator('#workspace-terminal').waitFor({state:'hidden'});
   await page.evaluate(()=>{window.__test.remoteReady=true;});
   await page.getByRole('button',{name:'终端',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.shared-terminal-host .xterm-rows')?.textContent.replace(/\s+/g,' ').includes('RESTORED REMOTE SHELL>'));

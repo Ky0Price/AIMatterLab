@@ -190,6 +190,21 @@ test('a named workspace from the real WSL service is inherited by the next draft
  assert.equal(registered.name,next.workspace.name);
 });
 
+test('default outside read lists files without also authorizing their transfer to a worker',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'workflow-outside-read-'));
+ const file=path.join(directory,'model.xyz');await fs.writeFile(file,modelBytes);
+ t.after(async()=>{await fs.unlink(file);await fs.rmdir(directory);});
+ const approvals=[],worker={connection:{},connectionEpoch:1,request:()=>assert.fail('Transfer was declined')};
+ const current=()=>({id:'task',request:'Find my input',authoring:{projectId:'project',inputRoot:'/worker/input'}});
+ const tools=createWorkflowInputSources({worker,current,userRequest:()=>current().request,
+  permissions:{inDesktopWorkspace:()=>false,desktop:action=>action==='read',allowsDesktopRead:()=>false},
+  requestApproval:async(_scope,operation)=>{approvals.push(operation);return false;}});
+ const listing=await tools('find_local_input_files',{project_id:'project',directory},{});
+ assert.equal(listing.entries[0].name,'model.xyz');assert.deepEqual(approvals,[]);
+ await assert.rejects(tools('import_workflow_input',{project_id:'project',local_file:file},{}),/declined/);
+ assert.deepEqual(approvals,['import']);
+});
+
 test('a desktop listing approval does not grant reading the listed file or survive a worker change',async t=>{
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'workflow-approval-'));
  const file=path.join(directory,'model.xyz');await fs.writeFile(file,modelBytes);

@@ -187,6 +187,12 @@
     background: var(--sidebar);
   }
 
+  .agent-panel .approval.approval-high-risk {
+    border-color: var(--danger);
+    border-inline-start: 3px solid var(--danger);
+    background: var(--danger-bg);
+  }
+
   .agent-panel .approval .button-row {
     flex-wrap: wrap;
   }
@@ -747,6 +753,15 @@
     overflow-wrap: anywhere;
   }
 
+  .agent-terminal-approval.approval-high-risk {
+    border-color: var(--danger);
+    background: var(--danger-bg);
+  }
+
+  .agent-terminal-approval.approval-high-risk>strong {
+    color: var(--danger);
+  }
+
   .agent-terminal-approval strong {
     display: flex;
     gap: var(--space-3);
@@ -943,14 +958,8 @@
   .composer-bottom[data-follow-up] { flex-wrap: wrap; }
   .composer-bottom > .agent-follow-up-actions { margin-inline-start: auto; }
 
-  .composer-plan-toggle .plan-label-short { display: none; }
-  @container conversation-panel (max-width: 410px) {
-    .composer-plan-toggle .plan-label-full { display: none; }
-    .composer-plan-toggle .plan-label-short { display: inline; }
-  }
-  @container conversation-panel (max-width: 300px) {
-    .composer-plan-toggle .plan-label-short { display: none; }
-    .composer-plan-toggle { inline-size: 28px; justify-content: center; padding: 0; }
+  @container conversation-panel (max-width: 430px) {
+    .agent-panel .composer-bottom { flex-wrap: wrap; }
   }
 
   .agent-panel .composer-bottom>.send {

@@ -5,12 +5,14 @@ import shutil
 import sys
 from pathlib import Path
 from studio_worker.infrastructure.util import contained, digest, run_json
-from studio_worker.tools import magus_adapter as magus
+from studio_worker.tools.engine_contracts import CONTRACTS
+
+MAGUS_ENGINES = tuple(name for name in CONTRACTS['engines'] if name.startswith('magus.'))
 LEGACY_ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
            "pydyn.sampling", "nep.train", "nep.eval", "nep.analyze", "hotpp.train", "hotpp.eval",
            "hotpp.export", "pygas.reweight", "pygas.opes-reweight", "trajectory.density",
            "hotham.datasets", "hotham.train", "hotham.eval", "hotham.export", "hotham.diagonalize")
-ENGINES = LEGACY_ENGINES + magus.ENGINES
+ENGINES = LEGACY_ENGINES + MAGUS_ENGINES
 # Installer-only fixed scripts are not scientific engine choices or defaults.
 SUPPORTED_ENGINES = ENGINES + ("installation.check",)
 HOTHAM_PREDICTION_MODES = {"hotham.train": (-1, 0), "hotham.eval": (1,), "hotham.export": (2,)}
@@ -31,7 +33,15 @@ PACKAGE_ROOT = Path(__file__).parent.parent
 SCIENTIFIC = PACKAGE_ROOT / "scientific.py"
 
 
-def process_env(environment, gpu=None, *, base=None):
+from studio_worker.tools.preset_overlay import (
+    apply_engine_argv,
+    engine_overlay,
+    extract_overlay_env,
+    provenance_record,
+    validate_preset_overlay,
+)
+
+def process_env(environment, gpu=None, *, base=None, extra_env=None):
     env = os.environ.copy() if base is None else dict(base)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if gpu is not None:
@@ -43,30 +53,40 @@ def process_env(environment, gpu=None, *, base=None):
             raise ValueError("Unsupported loader variable: " + key)
         if key=="PYTHONDONTWRITEBYTECODE" and str(value)!="1":raise ValueError("Scientific source bytecode writes are disabled")
         env[key] = str(value)
+    if extra_env:
+        validate_preset_overlay({"schemaVersion": 1, "engines": {"env.default": {"env": extra_env}}, "schedulers": {}})
+        for key, value in extra_env.items():
+            if key == "PYTHONDONTWRITEBYTECODE" and str(value) != "1":
+                raise ValueError("Scientific source bytecode writes are disabled")
+            env[str(key)] = str(value)
     return env
 
 
 def allocated_gpu(run):
     """Legacy GPU ordinals remain unchanged; fixed CPU checks reserve no GPU."""
-    if magus.trains_nep(run) or magus.inference_gpu(run):return run.get('gpu')
-    return None if run.get("engine") in ("installation.check","trajectory.density",*magus.ENGINES) else run.get("gpu")
+    if run.get('engine') in MAGUS_ENGINES:
+        from studio_worker.tools import magus_adapter as magus
+        return run.get('gpu') if magus.trains_nep(run) or magus.inference_gpu(run) else None
+    return None if run.get("engine") in ("installation.check","trajectory.density",*MAGUS_ENGINES) else run.get("gpu")
 
 
 def run_process_env(run):
     gpu = allocated_gpu(run)
     bound = (run.get("studio_workflow_binding") or {}).get("schema_version")==2
     base = {"PATH":os.defpath,"LANG":"C","LC_ALL":"C"} if bound else None
-    if run.get("engine") in magus.ENGINES:
+    if run.get("engine") in MAGUS_ENGINES:
+        from studio_worker.tools import magus_adapter as magus
         env=magus.process_environment(run["environment_snapshot"], lambda env, ordinal: process_env(env, ordinal, base=base),gpu=gpu,inference=magus.inference_gpu(run))
         if run['engine']=='magus.tool' and (run.get('parameters') or {}).get('mode')=='analyze':
             env.update(MPLBACKEND='Agg',MPLCONFIGDIR=str(Path(run['directory'])/'mpl-cache'))
         return env
-    return process_env(run["environment_snapshot"], "" if gpu is None else gpu, base=base)
+    extra_env = extract_overlay_env(run.get("preset_overlay_config"), run.get("engine"))
+    return process_env(run["environment_snapshot"], "" if gpu is None else gpu, base=base, extra_env=extra_env)
 
 
 class Adapter:
     def __init__(self, engine):
-        if engine not in SUPPORTED_ENGINES:
+        if engine not in SUPPORTED_ENGINES and not (isinstance(engine, str) and engine.startswith("custom.")):
             raise ValueError("Unsupported engine")
         self.engine = engine
 
@@ -97,7 +117,8 @@ class Adapter:
         return {"status":"passed", "executable":target, "sha256":digest(target), "scope":"Target ELF library/version resolution only; dynamic symbols, CUDA/artifact/engine checks still required"}
 
     def probe(self, environment):
-        if self.engine in magus.ENGINES:
+        if self.engine in MAGUS_ENGINES:
+            from studio_worker.tools import magus_adapter as magus
             return magus.probe(self.engine, environment, SCIENTIFIC, process_env)
         runtime = self.runtime_check(environment)
         report = run_json(self.executable(environment, "python"), SCIENTIFIC, "probe",
@@ -201,26 +222,35 @@ class Adapter:
 
     def _declaration_argv(self, spec, environment):
         """Declaration-driven production argv for the migration set; None means fallback built-in adapter."""
-        if self.engine in magus.ENGINES:
+        if self.engine in MAGUS_ENGINES:
+            from studio_worker.tools import magus_adapter as magus
             return magus.prepare(self.engine, spec, environment)
         binding = self._declaration_binding(spec, environment)
         return None if binding is None else binding["argv"]
 
     def prepare(self, spec, environment):
-        """Prepare a production argv. A declaration may replace argv construction only.
-
-        The built-in adapter path always validates required inputs, required/optional
-        parameters, single-walker policy and numerical validation controls. When a
-        declaration exists, those checks still run through the built-in path before the
-        declaration-bound argv is returned, so a thinner declaration cannot silently
-        accept an unprepared task.
-        """
-        if self.engine in magus.ENGINES:
+        """Prepare a production argv, applying validated preset overlay adjustments when present."""
+        overlay = spec.get("preset_overlay_config")
+        validate_preset_overlay(overlay)
+        eng_overlay = engine_overlay(overlay, self.engine)
+        if self.engine.startswith("custom."):
+            if not eng_overlay:
+                raise ValueError("Custom workflow step requires an active preset overlay definition: " + self.engine)
+            required = eng_overlay.get("required_inputs") or ()
+            if required:
+                self.require(spec.get("inputs") or {}, required)
+            script_info = eng_overlay.get("script")
+            script_name = script_info.get("filename") if isinstance(script_info, dict) else None
+            base_argv = [self.executable(environment, "python"), script_name] if script_name else [self.executable(environment, "python")]
+            return apply_engine_argv(base_argv, overlay, self.engine, spec, environment, script_name=script_name)
+        if self.engine in MAGUS_ENGINES:
+            from studio_worker.tools import magus_adapter as magus
             return magus.prepare(self.engine, spec, environment)
         if self.engine == "trajectory.density":
             self.require(spec["inputs"], ("trajectory.xyz",))
             script = Path(__file__).with_name("trajectory_density.py")
-            return [self.executable(environment, "python"), "-I", "density-analysis.py" if spec.get("studio_workflow_binding") else str(script)]
+            base_argv = [self.executable(environment, "python"), "-I", "density-analysis.py" if spec.get("studio_workflow_binding") else str(script)]
+            return apply_engine_argv(base_argv, overlay, self.engine, spec, environment)
         binding = self._declaration_binding(spec, environment)
         if binding is not None:
             from studio_worker.tools import engine_contracts
@@ -228,12 +258,14 @@ class Adapter:
             repository_key = engine_contracts.repository_key(binding["declaration"].get("tool_id"))
             if repository_key and repository_key not in validation_environment["repositories"]:
                 validation_environment["repositories"][repository_key] = binding["declaration"]["repository"]
-            self._builtin_prepare(binding["spec"], validation_environment)
-            return binding["argv"]
-        return self._builtin_prepare(spec, environment)
+            self._builtin_prepare(binding["spec"], validation_environment, eng_overlay=eng_overlay)
+            return apply_engine_argv(binding["argv"], overlay, self.engine, spec, environment)
+        base_argv = self._builtin_prepare(spec, environment, eng_overlay=eng_overlay)
+        return apply_engine_argv(base_argv, overlay, self.engine, spec, environment)
 
-    def _builtin_prepare(self, spec, environment):
+    def _builtin_prepare(self, spec, environment, *, eng_overlay=None):
         assets, p, engine = spec["inputs"], spec.get("parameters", {}), self.engine
+        eng_overlay = eng_overlay or engine_overlay(spec.get("preset_overlay_config"), engine)
         if engine == "installation.check":
             if set(assets) != {"run.py"} or set(p) != {"installation_case"} or p["installation_case"] not in INSTALLATION_CHECKS:
                 raise ValueError("Only shipped worker/reference installation cases are accepted")
@@ -243,7 +275,7 @@ class Adapter:
         if p.get("mode") == "opes":
             from studio_worker.tools.derivative_selection import validate_controls
             validate_controls(p, engine)
-        if engine.endswith(".sampling"):
+        if engine.endswith(".sampling") and not eng_overlay.get("relax_single_walker"):
             walkers = p.get("sampling", {}).get("walkers", p.get("walkers", 1))
             if type(walkers) is not int or walkers != 1:
                 raise ValueError("Single-job single-walker sampling only; multiple walkers are not implemented")
@@ -386,7 +418,8 @@ class Adapter:
         return {"status":"passed" if checked else "not_run", "checked_fields":checked, "scope":"declared simple GPUMD input controls only"}
 
     def validate(self, spec, environment, directory, *, probe_report=None, cell_derivative_contract=None, execution_only=False):
-        if self.engine in magus.ENGINES:
+        if self.engine in MAGUS_ENGINES:
+            from studio_worker.tools import magus_adapter as magus
             return magus.validate_input(self.engine, spec, environment, directory, magus.process_environment(environment, process_env))
         # A provenance-only failure may be cached by local Service; the execution
         # gate must inspect the native loader again for every new validation.
@@ -491,16 +524,22 @@ class Adapter:
                     raise ValueError("Selected environment has no pydyn.sampling integration")
             if execution_only:
                 return {"status":"passed", "artifact_status":"passed", "scientific_status":"not_run", "scope":"Serialized artifact load and actual target integration only; numerical findings are independent", "native_runtime":runtime}
-            derivatives = {"status":"not_run", "reason":"OPES stateful finite-difference validation is not implemented; only serialized ABI/state checks were performed"} if p["mode"] == "opes" else None
-            if p["mode"] != "opes" and not p["bias_file"].endswith(".pt2"):
+            if p["mode"] == "opes":
+                derivatives = {"status": "not_run", "reason": "OPES stateful finite-difference validation is not implemented; only serialized ABI/state checks were performed"}
+                scope = "serialized OPES ABI/state checks only; finite differences not_run"
+            elif p["bias_file"].endswith(".pt2"):
+                derivatives = {"status": "not_run", "reason": "The AOTI validation path checks the serialized artifact ABI only"}
+                scope = "serialized AOTI bias ABI checks only, finite differences not_run"
+            else:
                 payload = {**p, "engine":self.engine, "bias_file":str(directory / p["bias_file"]), "structure_file":str(directory / p["structure_file"]), "_studio_cell_contract":cell_derivative_contract}
                 if p.get("validation_history"):
                     payload["validation_history"] = str(directory / p["validation_history"])
                 print("AIMatterLab validation: sampled force/virial check started", file=sys.stderr, flush=True)
                 derivatives = run_json(self.executable(environment,"python"),SCIENTIFIC,"derivatives",payload,process_env(environment,spec["gpu"]),timeout=120)
                 print("AIMatterLab validation: sampled force/virial check passed", file=sys.stderr, flush=True)
+                scope = "serialized bias ABI and sampled finite differences"
             return {"status": "passed", "native_runtime":runtime, "artifact_status":"passed", "scientific_status":"not_run", "output": result.stdout[-12000:], "derivatives":derivatives,
-                    "scope": ("serialized OPES ABI/state checks only; finite differences not_run; target-engine and restart parity require run evidence" if p["mode"] == "opes" else "serialized bias ABI and sampled finite differences; target-engine and restart parity require run evidence")}
+                    "scope": scope + "; target-engine and restart parity require run evidence"}
         if self.engine == "pygas.build" and p.get("output_file", "").endswith(".pt2"):
             raise ValueError("AOTI needs explicit dual export and target-toolchain preflight")
         if self.engine == "pydyn.md":

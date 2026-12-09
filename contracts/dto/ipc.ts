@@ -1,5 +1,5 @@
 import type {ManagedSnapshot,ManagedSchedule,PublishedSshResource,ComputeConsoleSnapshot,ComputeConsoleRelease,ComputeConsoleSshRef,ComputeConsoleProfileRef,ComputeConsoleLocalRef} from './managed-compute';
-import type {Conversation} from './agent';
+import type {Conversation,ConversationPlanningRequest} from './agent';
 import type {TurnInputManifest,TurnInputIndex} from './turn-input-manifest';
 import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryItem,ConversationHistorySearchRequest,ConversationHistorySearchResult,ConversationTurnDirectoryPage} from './conversation-history';
 import type {AgentQueueRequest,AgentQueueResult} from './agent-queue';
@@ -10,8 +10,8 @@ import type {ResourceWorkspaceReference,ManagedSshServiceStatus,ManagedSshServic
 import type {UpdateAccess,UpdateSource,UpdateState} from './update';
 import type {WorkspaceMigrationHistoryRequest,WorkspaceMigrationHistory,WorkspaceMigrationReviewRequest,WorkspaceMigrationRequest,ResourceServiceMigrationReview,Project,ComputeResourceActivation,ComputeResourceState,BaseWorkspaceRequest,BaseWorkspaceResult,ResourceWorkspacePreviewRequest,ResourceWorkspaceConfirmRequest,ResourceWorkspaceReadRequest,ResourceWorkspaceReadResult,ResourceWorkspacePreview,SessionWorkspaceResult,TerminalWorkspaceApproval,TerminalWorkspaceDecision} from './compute';
 import type {Run,ClusterRun,ManagedRunRecords,ManagedRunRead} from './runs';
-import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest} from './workspace';
-import type {DeploymentContext,DeploymentDraftRequest,DeploymentSaveRequest,DeploymentProjectRequest,TaskRecord} from './deployment';
+import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest,TaskToolDisplayReceipt} from './workspace';
+import type {DeploymentContext,DeploymentDraftRequest,DeploymentSaveRequest,TaskRecord} from './deployment';
 import type {ToolWorkflowContext,ToolWorkflowCreate,ToolWorkflowReference,ToolWorkflowPrepare,ToolWorkflowExecute,ToolWorkflowRead,ToolWorkflowIndex,ToolWorkflowLocation} from './tool-workflows';
 import type {RoadmapEditRequest,RoadmapPreview,RoadmapExecution,RoadmapMissingTools,RoadmapEvidence} from './roadmap-execution';
 import type {ResourceToolRef,ResourceToolSetupRef,ResourceToolSetup,ResourceToolPlan,ResourceToolReview,ResourceToolFileRequest,ResourceToolDiscovery,ResourceToolLibrary,ResourceToolSourcePick} from './resource-tools';
@@ -28,12 +28,27 @@ export interface CodexEnvImportPrompt {
 export interface StudioIpcMap {
  'onboarding.resetPreferences':Route<Record<string,never>,import('./setup-guide').ResetPreferencesResult>;
  'diagnostics.frontendError':Route<FrontendErrorRequest,FrontendErrorResult>;
+ 'diagnostics.create':Route<{operationRef?:string|null;surface?:string;summary?:string;details?:unknown},{diagnostic_id:string;operation_ref:string|null;surface:string;summary:string;evidence_ref:string;created_at:number}>;
+ 'diagnostics.read':Route<{diagnostic_id:string},{diagnostic_id:string;operation_ref:string|null;surface:string;summary:string;evidence_ref:string;created_at:number;details:unknown}>;
+ 'presetOverlay.read':Route<{engine?:string;scheduler?:string},unknown>;
+ 'presetOverlay.edit':Route<{expectedRevision:number;changes:unknown[]},unknown>;
+ 'presetOverlay.validate':Route<{engine?:string;scheduler?:string;candidate?:unknown},unknown>;
+ 'presetOverlay.reset':Route<{expectedRevision:number;engine?:string;scheduler?:string},unknown>;
  'frontendFsm.read':Route<Record<string,never>,FrontendFsmSnapshot>;
  'frontendFsm.edit':Route<FrontendFsmEditRequest,FrontendFsmEditResult>;
  'frontendFsm.activate':Route<FrontendFsmActivateRequest,FrontendFsmActivateResult>;
  'agent.attachments.import':Route<import('./chat-attachments').ChatImportRequest,import('./chat-attachments').ChatAttachmentRef[]>;
  'agent.attachments.preview':Route<import('./chat-attachments').ChatPreviewRequest,import('./chat-attachments').ChatAttachmentPreview>;
  'sharedTerminal.owner':Route<SharedTerminalOwnerRequest,SharedTerminalOwnerResult>;
+ 'conversation.run.prepare':Route<{conversationId:string;spec:Pick<Run,'engine'|'gpu'|'max_seconds'|'inputs'|'environment_id'|'name'> & {idempotency_key:string;parameters:Record<string,unknown>;project_id?:string}},Run>;
+ 'conversation.approvalMode.read':Route<Pick<Conversation,'provider'|'threadId'>,{agentApprovalMode:import('./settings').AgentApprovalMode;developerComputeWorkspaceId:string|null}>;
+ 'conversation.approvalMode.save':Route<Pick<Conversation,'provider'|'threadId'> & {agentApprovalMode:import('./settings').AgentApprovalMode;developerComputeWorkspaceId:string|null},{agentApprovalMode:import('./settings').AgentApprovalMode;developerComputeWorkspaceId:string|null}>;
+ 'conversation.clusterFiles.skill':Route<{conversationId:string;profile_version:number;cluster_id:string},{version:number;cluster_id:string;source:string}>;
+ 'conversation.clusterFiles.browse':Route<import('./assets').ConversationClusterFileRef,import('./assets').ClusterFilePreview>;
+ 'conversation.clusterFiles.download':Route<import('./assets').ConversationClusterFileRef & {expected_sha256:string},import('./assets').ClusterDownloadReceipt|null>;
+ 'conversation.workspace.ensure':Route<{conversationId:string},{conversationId:string;project:Project}>;
+ 'workspace.projectStatus':Route<{taskId:string},import('./workspace').DraftProjectStatus|null>;
+ 'workspace.recoverProject':Route<import('./workspace').DraftProjectRecoveryRequest,import('./workspace').DraftProjectRecoveryResult>;
  'conversation.history.inputs':Route<{conversationId:string;turnIds:string[];unlinked:boolean}|{conversationId:string;attemptId:string},TurnInputManifest|TurnInputIndex|null>;
  'conversation.history.page':Route<{conversationId:string;before?:string},ConversationHistoryPage>;
  'conversation.history.directory':Route<{conversationId:string;before?:string},ConversationTurnDirectoryPage>;
@@ -44,6 +59,7 @@ export interface StudioIpcMap {
  'agent.queue':Route<AgentQueueRequest,AgentQueueResult>;
  'conversation.activity.list':Route<Record<string,never>,ConversationActivity[]>;
  'conversation.activity.markRead':Route<ConversationReadReceipt,{acknowledged:boolean}>;
+ 'conversation.setPlanning':Route<ConversationPlanningRequest,Conversation>;
  'conversation.approvals':Route<ConversationApprovalOwner,ConversationApproval[]>;
  'conversation.revokeApproval':Route<ConversationApprovalOwner & {id:string},ConversationApproval[]>;
  'chat.evidence.stage':Route<ChatEvidenceStageRequest,import('./chat-attachments').ChatAttachmentRef[]>;
@@ -54,7 +70,7 @@ export interface StudioIpcMap {
  'codex.envImport.decide':Route<{requestId:string;mode:CodexEnvImportMode;useModelDefaults?:boolean;useSystemProxy?:boolean},null>;
  'compute.managed.refresh':Route<Record<string,never>,ManagedSnapshot>;
  'compute.managed.snapshot':Route<Record<string,never>,ManagedSnapshot>;
- 'compute.managed.observeToolRun':Route<{toolCallId:string},{state:'observed'|'unconfirmed'|'not_started';jobId?:string;observedSourceId?:string;observedRunId?:string;reconciliationEvidence?:{conflict:string;job_ids?:string[]}}>;
+ 'compute.managed.observeToolRun':Route<{toolCallId:string}|{attemptId:string},import('../compute/run-operation-receipt.mjs').SubmissionObservation>;
  'compute.managed.runRecords':Route<ResourceWorkspaceReference,ManagedRunRecords|null>;
  'compute.managed.readRun':Route<ManagedRunRead,unknown>;
  'compute.managed.publish':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
@@ -101,6 +117,7 @@ export interface StudioIpcMap {
  'task.roadmap.snapshot':Route<{taskId:string;executionId:string},RoadmapPreview>;
  'task.roadmap.evidence':Route<{conversationId:string;turnId:string},RoadmapEvidence>;
  'task.read':Route<{id:string},TaskRecord>;
+ 'task.toolDisplay':Route<{taskId:string},TaskToolDisplayReceipt>;
  'task.edit':Route<TaskEditRequest,TaskRecord>;
  'task.input.read':Route<TaskInputReadRequest,TaskInputReadResult>;
  'task.linkRun':Route<TaskLinkRunRequest,TaskRecord>;
@@ -109,7 +126,6 @@ export interface StudioIpcMap {
  'task.deployment.open':Route<{taskId:string},{conversation:Conversation;task:TaskRecord}>;
  'task.deployment.draft':Route<DeploymentDraftRequest,TaskRecord>;
  'task.deployment.save':Route<DeploymentSaveRequest,TaskRecord>;
- 'task.deployment.createProject':Route<DeploymentProjectRequest,{project:Project;task:TaskRecord}>;
  'task.deployment.prepare':Route<{taskId:string},Run|ClusterRun>;
  'tools.workflows.context':Route<{task_id:string},ToolWorkflowContext>;
  'tools.workflows.list':Route<{task_id:string},ToolWorkflowIndex[]>;

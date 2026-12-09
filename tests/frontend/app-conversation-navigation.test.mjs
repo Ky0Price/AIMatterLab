@@ -7,6 +7,41 @@ import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {fixtureTreeNodes} from '../helpers/frontend-component-loader.mjs';
 
+test('a temporary postprocessor follows the open conversation and cluster when historical project metadata changes',async()=>{
+ const storage=memoryStorage(),chat={...conversation('codex','temporary-tool'),taskId:'flow'};
+ const step={id:'post',tool:'other.analysis',inputs:[{resource:'input'}],outputs:[{resource:'result'}]};
+ const roadmap={steps:[step]},config={target:'cluster',targetId:'cluster-A',projectId:'previous-project'};
+ const workerBinding={kind:'ssh',version:2,profileId:'registered-site',profileVersion:3,root:'/fixture/work',runtime:'/fixture/v1',runtimeId:'v1',hostIdentity:{hostname:'synthetic',machineId:'worker-A',uid:102}};
+ let task={id:'flow',provider:chat.provider,threadId:chat.threadId,name:'Review tools',workerSourceId:'worker-A',roadmap,
+  deployment:{config,workerBinding},parameters:{},steps:[],artifacts:[]};
+ storage.setItem('studio.conversation',chat.id);storage.setItem('studio.section','agent-task:'+task.id);
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [chat];
+  if(method==='conversation.select')return chat;
+  if(method==='task.list')return [task];
+  if(method==='task.roadmap.edit')return task;
+  return standard(method,data);
+ }});
+ const page=()=>h.find(node=>node.type==='./AgentTaskPage').props;
+ const modal=()=>h.find(node=>node.type==='./ResourceToolSetup').props;
+ const open=async()=>{page().onMissingTool(task,step.tool,step.id);await h.flush();};
+ const update=async changes=>{task={...task,...changes};h.emit({method:'studio/taskUpdated',params:{task}});await h.flush();};
+ try{
+  await h.flush();await open();
+  assert.equal(modal().conversationId,chat.id);assert.equal(modal().temporary.clusterId,'cluster-A');
+  assert.equal(Object.hasOwn(modal().temporary,'projectId'),false);
+  await update({workerSourceId:undefined,deployment:{workerBinding,config:{...config,projectId:'changed-metadata'}}});
+  await modal().onBindTemporary('private.verified');await h.flush();
+  const edits=()=>h.calls.filter(call=>call.method==='task.roadmap.edit');
+  assert.deepEqual(edits().map(call=>call.data),[{taskId:'flow',stepId:'post',base:roadmap,tool:'private.verified'}]);
+  await open();await update({deployment:{workerBinding,config:{...config,targetId:'cluster-B'}}});
+  await assert.rejects(modal().onBindTemporary('private.verified'),/目标已变化/);
+  await update({deployment:{workerBinding:{...workerBinding,root:'/different/work'},config}});
+  await assert.rejects(modal().onBindTemporary('private.verified'),/目标已变化/);
+  assert.equal(edits().length,1);
+ }finally{h.unmount();}
+});
+
 test('older history keeps its visible order when the provider cycles cursors across clicks',()=>checkGenerated(async ({index,integer,string})=>{
  const chat=conversation('codex','history-cycle-'+index);
  const depth=integer(2,6),loopAt=integer(0,depth-2);
@@ -90,11 +125,11 @@ test('cfbdf798: selecting a saved ordinary chat from a workflow brings the compo
  }finally{h.unmount();}
 }));
 
-for(const planning of [false,true])test('explicit fresh selection waits for main acknowledgement and rejects late old Agent owner callbacks '+planning,async()=>{
+test('sidebar new conversation waits for main acknowledgement and rejects late old Agent owner callbacks',async()=>{
  const storage=memoryStorage(),original={...conversation('codex','original'),name:'Original workflow',taskId:'owned-task',projectId:'owned-project'},task={id:'owned-task',provider:'codex',threadId:'original',name:'Old flow',parameters:{temperature:310},artifacts:[],steps:[]};storage.setItem('studio.conversation',original.id);storage.setItem('studio.section','agent-task:owned-task');let acknowledge;const ready=new Promise(resolve=>acknowledge=resolve);
  const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [original];if(method==='conversation.select')return data.new?ready:original;if(method==='task.list')return [task];return standard(method,data);}});await h.flush();const props=()=>h.find(n=>n.type==='./Agent').props,old=props(),oldNonce=old.sessionSelection.nonce;
- const action=h.find(n=>n.props?.['data-testid']===(planning?'new-computation':'new-conversation')).props.onClick();await h.flush();assert.equal(props().sessionSelection.pending,true);old.onConversation(original,oldNonce);assert.equal(storage.getItem('studio.conversation'),original.id);assert(!h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));
- acknowledge({fresh:true});await action;old.onConversation(original,oldNonce);await h.flush();assert.equal(props().sessionSelection.new,true);assert.equal(props().sessionSelection.pending,undefined);assert.equal(storage.getItem('studio.conversation'),null);old.onConversation(original,oldNonce);await h.flush();assert.equal(storage.getItem('studio.conversation'),null);assert.equal(props().planningMode,planning);assert.equal(task.parameters.temperature,310);
+ const action=h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await h.flush();assert.equal(props().sessionSelection.pending,true);old.onConversation(original,oldNonce);assert.equal(storage.getItem('studio.conversation'),original.id);assert(!h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));
+ acknowledge({fresh:true});await action;old.onConversation(original,oldNonce);await h.flush();assert.equal(props().sessionSelection.new,true);assert.equal(props().sessionSelection.pending,undefined);assert.equal(storage.getItem('studio.conversation'),null);old.onConversation(original,oldNonce);await h.flush();assert.equal(storage.getItem('studio.conversation'),null);assert.equal(props().planningMode,false);assert.equal(task.parameters.temperature,310);
  h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===original.name).props.onClick();await h.flush();assert.equal(props().sessionSelection.conversation.taskId,'owned-task');assert.equal(storage.getItem('studio.conversation'),original.id);h.unmount();
 });
 
@@ -103,7 +138,7 @@ test('fresh failure restores previous UI only after normal main selection acknow
  let rejectFresh,restore;const fresh=new Promise((_r,j)=>rejectFresh=j),rollback=new Promise(r=>restore=r);let selected=false;const f=freshFailureFixture((data,standard)=>{if(data.new)return fresh;if(selected)return rollback;selected=true;return standard();});await f.h.flush();const action=f.h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await f.h.flush();rejectFresh(Error('fresh failed'));await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.h.calls.filter(c=>c.method==='conversation.select'&&c.data.id===f.original.id).length,2);restore(f.original);await action;await f.h.flush();assert.equal(f.props().sessionSelection.pending,undefined);assert.equal(f.props().sessionSelection.conversation.id,f.original.id);f.h.unmount();
 });
 test('failed fresh and failed rollback leave a non-sending retryable selection; retry waits for fresh acknowledgement',async()=>{
- let freshAttempts=0,oldAttempts=0;const f=freshFailureFixture((data,standard)=>{if(data.new){freshAttempts++;return freshAttempts===1?Promise.reject(Error('fresh failed')):{fresh:true};}oldAttempts++;return oldAttempts===1?standard():Promise.reject(Error('rollback failed'));});await f.h.flush();await f.h.find(n=>n.props?.['data-testid']==='new-computation').props.onClick();await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.props().sessionSelection.error,'新对话尚未准备好，请重试。');f.props().onBusyChange(true);await f.h.flush();await f.props().onNewConversation();await f.h.flush();assert.equal(f.props().sessionSelection.new,true);assert.equal(f.props().sessionSelection.pending,undefined);assert.equal(f.props().planningMode,true);assert.equal(freshAttempts,2);assert(!f.h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));f.h.unmount();
+ let freshAttempts=0,oldAttempts=0;const f=freshFailureFixture((data,standard)=>{if(data.new){freshAttempts++;return freshAttempts===1?Promise.reject(Error('fresh failed')):{fresh:true};}oldAttempts++;return oldAttempts===1?standard():Promise.reject(Error('rollback failed'));});await f.h.flush();await f.h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.props().sessionSelection.error,'新对话尚未准备好，请重试。');f.props().onBusyChange(true);await f.h.flush();await f.props().onNewConversation();await f.h.flush();assert.equal(f.props().sessionSelection.new,true);assert.equal(f.props().sessionSelection.pending,undefined);assert.equal(f.props().planningMode,false);assert.equal(freshAttempts,2);assert(!f.h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));f.h.unmount();
 });
 test('late fresh rejection cannot request rollback over a later user selection',async()=>{
  let rejectFresh;const fresh=new Promise((_r,j)=>rejectFresh=j),f=freshFailureFixture((data,standard)=>data.new?fresh:standard());await f.h.flush();const action=f.h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await f.h.flush();f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.other.name).props.onClick();await f.h.flush();rejectFresh(Error('late fresh failed'));await action;await f.h.flush();assert.equal(f.props().sessionSelection.conversation.id,f.other.id);assert.equal(f.h.calls.filter(c=>c.method==='conversation.select'&&c.data.id===f.original.id).length,1);f.h.unmount();
@@ -126,7 +161,7 @@ for(const scenario of ['split','single','empty-home','hidden-agent'])test('modeb
  assert.equal(typeof agent().onCollapse, switchable?'undefined':'function');
  if(scenario==='empty-home')assert.equal(h.find(n=>n.type==='./Agent').props.hidden,false,'wide empty home retains both content and Agent');
  for(const id of ['priority-chat','priority-workflow'])assert.equal(has(id),true,'priority retained');
- h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.props?.['aria-label']==='设置');h.find(n=>n.props?.['data-testid']==='open-conversation-history');
+ h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.props?.['aria-label']==='设置');h.find(n=>n.props?.['data-testid']==='open-conversation-search');
  assert(h.text(h.find(n=>n.props?.['data-testid']==='workspace-modebar')).length>0);
  if(switchable){
   h.find(n=>n.props?.['data-testid']==='show-agent').props.onClick();await h.flush();assert.equal(agent().hidden,false);
@@ -147,26 +182,30 @@ function queueFreshFixture(select){
  const props=()=>h.find(n=>n.type==='./Agent').props;
  const open=async()=>{props().onOpenCluster();await h.flush();return h.find(n=>n.type==='./ClusterPage').props.onQueueTest;};return {h,props,open,storage,original,other,task};
 }
-test('queue test is a fresh planning chat, atomically prefills only after main ack and preserves original task/draft',async()=>{
- let ack;const ready=new Promise(r=>ack=r),f=queueFreshFixture(()=>ready);await f.h.flush();const a=agentHarness({storage:f.storage,props:f.props(),override:(m,d,standard)=>m==='conversation.remember'?f.original:standard(m,d)});await a.flush();const old=f.props(),action=(await f.open())('Queue bounded test draft');await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.props().sessionSelection.initialPrompt,undefined);a.render(f.props());await a.flush();assert(!f.h.calls.some(c=>c.method==='task.create'||c.method==='task.execute'));
- ack({fresh:true});await action;await f.h.flush();const fresh=f.props();assert.equal(fresh.planningMode,true);assert.equal(fresh.sessionSelection.initialPrompt,'Queue bounded test draft');assert.equal(fresh.intent,undefined);old.onConversation(f.original,old.sessionSelection.nonce);await f.h.flush();a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Queue bounded test draft');a.type('Edited new queue test draft');a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Edited new queue test draft');assert.equal(f.task.parameters.temperature,310);await f.h.flush();
- f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.original.name).props.onClick();await f.h.flush();a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Preserve original unsent OPES draft');assert.equal(f.props().sessionSelection.initialPrompt,undefined);assert(![...f.h.calls,...a.calls].some(c=>c.method==='task.create'||c.method==='task.execute'||c.method==='agent.rpc'&&c.data.method==='turn/start'));a.unmount();f.h.unmount();
-});
-test('late queue fresh acknowledgement cannot prefill a subsequently selected chat',async()=>{
- let ack;const ready=new Promise(r=>ack=r),f=queueFreshFixture(()=>ready);await f.h.flush();const action=(await f.open())('Do not enter other chat');await f.h.flush();f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.other.name).props.onClick();await f.h.flush();ack({fresh:true});await action;await f.h.flush();assert.equal(f.props().sessionSelection.conversation.id,f.other.id);assert.equal(f.props().sessionSelection.initialPrompt,undefined);assert.equal(f.props().intent,undefined);f.h.unmount();
-});
-test('failed queue fresh selection rolls back main before restoring the original chat without queue seed',async()=>{
- const f=queueFreshFixture(()=>Promise.reject(Error('fresh bind failed')));await f.h.flush();const a=agentHarness({storage:f.storage,props:f.props(),override:(m,d,standard)=>m==='conversation.remember'?f.original:standard(m,d)});await a.flush();await (await f.open())('Never overwrite original');await f.h.flush();assert.equal(f.props().sessionSelection.conversation.id,f.original.id);assert.equal(f.props().sessionSelection.initialPrompt,undefined);a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Preserve original unsent OPES draft');assert.equal(f.h.calls.filter(c=>c.method==='conversation.select'&&c.data.id===f.original.id).length,2);a.unmount();f.h.unmount();
-});
-test('an ongoing reply permits a fresh queue chat and a failed first selection can be retried explicitly',async()=>{
- let attempts=0;const h=appWorkerHarness({override:(m,d,standard)=>m==='conversation.select'&&d.new?++attempts===1?Promise.reject(Error('fresh failed')):{fresh:true}:standard(m,d)});
+test('a queue test proposal stays in the original conversation and preserves the existing draft',async()=>{
+ const f=queueFreshFixture(()=>assert.fail('A queue draft must not select a fresh conversation'));await f.h.flush();
+ const agent=agentHarness({storage:f.storage,props:f.props(),override:(m,d,standard)=>m==='conversation.remember'?f.original:standard(m,d)});
  try{
-  await h.flush();const props=()=>h.find(n=>n.type==='./Agent').props;props().onOpenCluster();await h.flush();
-  props().onBusyChange(true);await h.flush();await h.find(n=>n.type==='./ClusterPage').props.onQueueTest('Retry queue test');await h.flush();
-  assert.equal(attempts,1);assert.equal(props().sessionSelection.pending,true);assert.equal(props().sessionSelection.initialPrompt,undefined);
-  await props().onNewConversation();await h.flush();assert.equal(props().planningMode,true);assert.equal(props().sessionSelection.initialPrompt,'Retry queue test');
-  assert.equal(attempts,2);assert(!h.calls.some(c=>c.method==='task.create'||c.method==='task.execute'));
- }finally{h.unmount();}
+  await agent.flush();(await f.open())('Queue bounded test draft');await f.h.flush();
+  assert.equal(f.props().sessionSelection.conversation.id,f.original.id);assert.equal(f.props().intent.threadId,f.original.threadId);
+  agent.render(f.props());await agent.flush();assert.equal(agent.textarea().props.value,'Preserve original unsent OPES draft');
+  agent.click('agent-prompt-append');await agent.flush();assert.equal(agent.textarea().props.value,'Preserve original unsent OPES draft\n\nQueue bounded test draft');
+  assert.equal(f.task.parameters.temperature,310);assert(![...f.h.calls,...agent.calls].some(c=>c.method==='task.create'||c.method==='task.execute'||c.method==='agent.rpc'&&c.data.method==='turn/start'));
+ }finally{agent.unmount();f.h.unmount();}
+});
+test('switching to another conversation discards a pending queue proposal for the original owner',async()=>{
+ const f=queueFreshFixture(()=>assert.fail('Unexpected fresh selection'));try{
+  await f.h.flush();(await f.open())('Do not enter other chat');await f.h.flush();
+  f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.other.name).props.onClick();await f.h.flush();
+  assert.equal(f.props().sessionSelection.conversation.id,f.other.id);assert.equal(f.props().intent,undefined);
+ }finally{f.h.unmount();}
+});
+test('an ongoing reply retains a queue draft proposal without selecting a thread or sending it',async()=>{
+ const f=queueFreshFixture(()=>assert.fail('Unexpected fresh selection'));try{
+  await f.h.flush();const add=await f.open();f.props().onBusyChange(true);await f.h.flush();add('Queue draft while busy');await f.h.flush();
+  assert.equal(f.props().intent.text,'Queue draft while busy');assert.equal(f.props().intent.threadId,f.original.threadId);
+  assert.equal(f.props().sessionSelection.conversation.id,f.original.id);assert(!f.h.calls.some(c=>c.method==='task.execute'||c.method==='conversation.select'&&c.data.new));
+ }finally{f.h.unmount();}
 });
 
 test('deleting a conversation clears active rename modal state for that conversation',async()=>{
@@ -299,7 +338,7 @@ test('reused sidebar rows keep group order, search, and the current history-dial
  const isRow=node=>node.type==='button'&&node.props?.className?.startsWith?.('conversation-item');
  const label=node=>node.props.children[0].props.children;
  const sidebar=()=>h.find(node=>node.props?.['data-testid']==='conversation-sidebar');
- const history=()=>h.find(node=>node.type==='Modal'&&node.props?.title==='历史会话');
+ const history=()=>h.find(node=>node.type==='Modal'&&node.props?.title==='搜索会话');
  const go=page=>h.find(node=>node.props?.['data-testid']==='navigate-'+page).props.onClick();
  const sidebarRows=()=>collect(sidebar(),isRow);
  try{
@@ -308,12 +347,14 @@ test('reused sidebar rows keep group order, search, and the current history-dial
   assert.deepEqual(before.map(label),expected.map(row=>row.name));
   go('runs');await h.flush();
   for(const [position,node] of sidebarRows().entries())assert.equal(node,before[position]);
-  const search=h.find(node=>node.type==='input'&&node.props?.['aria-label']==='搜索会话');
+  h.find(node=>node.props?.['data-testid']==='open-conversation-search').props.onClick();await h.flush();
+  const search=h.find(node=>node.props?.['data-testid']==='conversation-search-input');
   search.props.onChange({target:{value:'cHoOsE'}});await h.flush();
-  assert.deepEqual(sidebarRows().map(label),[alternate.name]);
+  assert.deepEqual(collect(history(),isRow).map(label),[alternate.name]);
+   assert.deepEqual(sidebarRows().map(label),expected.map(row=>row.name));
   search.props.onChange({target:{value:''}});await h.flush();
   const reused=sidebarRows().find(node=>label(node)===alternate.name);
-  h.find(node=>node.props?.['data-testid']==='open-conversation-history').props.onClick();await h.flush();
+  h.find(node=>node.props?.['data-testid']==='open-conversation-search').props.onClick();await h.flush();
   const historyRows=collect(history(),isRow);
   assert.deepEqual(historyRows.map(label),[original,alternate,orphan,archived].map(row=>row.name));
   const chosen=historyRows.find(node=>label(node)===alternate.name);

@@ -4,8 +4,8 @@
 
 ## 准备签名附件
 
-1. 确定正式版本号 `X.Y.Z`，对齐 `package.json` 的 `version`、`build.directories.output` 和 `installation/manifest.json` 的 `version`、`release_revision`、`source_ref`。同步安装说明中的版本和标签，更新 `CHANGELOG.md` 和对应的 `docs/releases/` 版本记录。修订已发布的安装包时使用新的版本号。
-2. 在持有项目签名私钥的 Windows 发布机上，从仓库根目录运行 `pnpm run pack`。打包命令把成品写入 `release/vX.Y.Z/`。按下表取出更新附件并保留原名。清单登记了 `appPayload` 时一并分发应用载荷。[打包配置](../../package.json) · [签名清单生成脚本](../../scripts/package-companions.mjs)
+1. 确定正式版本号 `X.Y.Z`，对齐 `package.json` 的 `version`、`build.directories.output` 和 `installation/manifest.json` 的 `version`、`release_revision`、`source_ref`。同步安装说明中的版本和标签，在 `CHANGELOG.md` 中为每项用户可见的变化写一条简短说明，并更新对应的 `docs/releases/` 版本记录。修订已发布的安装包时使用新的版本号。发标前从仓库根目录用拟发布的实际标签运行 `node scripts/check-repository-policy.mjs --tag=vX.Y.Z`。该检查同时核对 Git 索引及忽略规则、发行元数据和版本记录。[仓库检查](../../scripts/check-repository-policy.mjs)
+2. 在持有项目签名私钥的 Windows 发布机上，从仓库根目录运行 `pnpm run pack`。打包命令把成品写入 `release/vX.Y.Z/`，签名发行清单前会按当前包版本再次核对仓库和发行记录。按下表取出更新附件并保留原名。清单登记了 `appPayload` 时一并分发应用载荷。[打包配置](../../package.json) · [签名清单生成脚本](../../scripts/package-companions.mjs)
 
 | 附件 | 客户端用途 |
 | --- | --- |
@@ -21,7 +21,7 @@
 这项回归适用于每个版本标签，包括开发版和内测版。准备标签的维护者在本版 `docs/releases/` 记录中填写以下三项结果。
 
 1. **核对当前操作。** 沿每份内置 SKILL.md 及其引用，检查科学功能目录、系统提示和逐轮提示。涉及按钮时从当前窗口入口走到对应操作，写明何时出现。涉及工具时对照实际名称、参数、返回字段和授权范围。检查普通聊天、已有工作流与显式共享终端各自的入口，也检查恢复旧对话后的新提示。源码版本有变的科学参考需核对相应解析器或声明，记录适用版本。把有变化的指引和已复核可继续使用的指引分别记入版本记录。
-2. **运行源码回归。** 在准备打标签的源码上运行下面的命令。`python3` 表示 Python 3 解释器，Windows 上也可使用 `py -3`。检查覆盖契约副本、开发者分发 ZIP、文档链接、引擎与技能路由、代表性界面控件、产品源码引用摘要及内置文档实际读回。主仓库在版本标签、Pull Request 和默认分支推送时运行源码检查。外部工具及个人技能按实际登记和共享范围处理。[GitHub Actions 配置](../../.github/workflows/check-source.yml)
+2. **运行源码回归。** 在准备打标签的源码上运行下面的命令。`python3` 表示 Python 3 解释器，Windows 上也可使用 `py -3`。检查覆盖契约副本、开发者分发 ZIP、文档链接、引擎与技能路由、代表性界面控件、产品源码引用摘要及内置文档实际读回。GitHub 在 Pull Request 和默认分支推送时检查仓库路径，版本标签推送时再核对实际标签的发行元数据。手动检查可指定现有标签或完整提交 SHA，检出后使用当时已有的检查。手动指定现有标签时也核对该标签的发行元数据，只指定 SHA 时检查仓库路径。外部工具及个人技能按实际登记和共享范围处理。[GitHub Actions 配置](../../.github/workflows/check-source.yml)
 
    ```powershell
    node scripts/sync-tool-contracts.mjs --check
@@ -67,6 +67,16 @@
 ## 应用更新包
 
 已安装工作区和目标发行版具有相同的 `runtimeAbiVersion` 时，更新器优先选择经过签名的 `appPayload`。Electron 壳、原生运行时和安装器结构变化时会使用签名安装包。应用更新成功后，差分仍按最近一次 NSIS 安装版本查找基准包和块索引。应用更新交接要在退出旧进程前确认文件和权限。新版工作台未能启动时，更新辅助进程恢复应用文件，下一次检查继续使用安装包。[应用更新实现](../../desktop/platform/layered-update.mjs)
+
+## 核对 NSIS 实际安装的文件
+
+改动解包器或安装路径处理时，用同一份候选安装器分别安装到两个全新的隔离工作区。一处用短路径，另一处让程序文件的绝对路径超过 260 个字符；保留两次安装的目标路径长度、TEMP 路径长度及退出码。从同一次构建取程序清单和最终的 `win-unpacked`。对每个实际安装目录运行：
+
+```powershell
+node scripts/check-installed-workspace.mjs <版本-win.files> <win-unpacked> <已安装工作区> --report <本次新建的回执.json>
+```
+
+清单在 `.studio/installer/`。回执逐项记录程序文件的预期及实装 SHA-256，并核对清单目录。分别查看两份 `win10-arm64` ConPTY 文件的记录。用户配置、项目和缓存按各自的保留要求检查。
 
 ## 发布后验收
 

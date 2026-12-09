@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import {t} from '../../ui/i18n';
 import type {MagusQeReport} from '../../../contracts/dto/runs';
 
@@ -9,7 +10,7 @@ export function QeScfResults({report:r}:{report:MagusQeReport}){
  return <section className="magus-smfr-results" data-testid={`${r.mode}-results`}>
    <h4>Quantum ESPRESSO · PWscf {r.frames[0].pwscf}</h4><p>{t(relax?'离子与电子均已收敛':'电子自洽已收敛')} · {r.ecutwfc_Ry} Ry</p>
    <table><thead><tr>{heads.map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{r.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td>{relax&&<td>{f.bfgs_steps}</td>}<td>{f.iterations}</td><td>{f.energy_eV.toFixed(8)}</td><td>{f.max_force_eV_A.toFixed(6)}</td></tr>)}</tbody></table>
-   {relax&&<details data-testid="qe-ionic-history"><summary>{t('离子步记录')}</summary>{r.frames.map(f=><div key={f.frame}><p>{t('帧')} {f.frame+1} · {t('最大位移')} {f.max_displacement_A!.toFixed(6)} Å</p><ol>{f.history!.map((v,i)=><li key={i}>SCF × {v.scf_iterations} · {v.energy_eV.toFixed(8)} eV · {v.max_force_eV_A.toFixed(6)} eV/Å</li>)}</ol></div>)}</details>}
-   <details><summary>{t('应力、赝势和程序版本')}</summary><p>{t('QE 应力以压缩为正，顺序为 xx、yy、zz、yz、xz、xy。')} (eV/Å³)</p>{r.frames.map(f=><p key={f.frame}>{f.frame+1} · {f.stress_QE_eV_A3.map(v=>v.toFixed(7)).join(', ')}</p>)}<p>pw.x · SHA-256 <code>{r.program_sha256}</code></p>{r.potentials.map(p=><p key={p.element}>{p.element} · {p.name} · <code>{p.sha256}</code></p>)}</details>
+   {relax&&<Disclosure data-testid="qe-ionic-history" summary={<> {t('离子步记录')}</>}>{r.frames.map(f=><div key={f.frame}><p>{t('帧')} {f.frame+1} · {t('最大位移')} {f.max_displacement_A!.toFixed(6)} Å</p><ol>{f.history!.map((v,i)=><li key={i}>SCF × {v.scf_iterations} · {v.energy_eV.toFixed(8)} eV · {v.max_force_eV_A.toFixed(6)} eV/Å</li>)}</ol></div>)}</Disclosure>}
+   <Disclosure summary={<> {t('应力、赝势和程序版本')}</>}><p>{t('QE 应力以压缩为正，顺序为 xx、yy、zz、yz、xz、xy。')} (eV/Å³)</p>{r.frames.map(f=><p key={f.frame}>{f.frame+1} · {f.stress_QE_eV_A3.map(v=>v.toFixed(7)).join(', ')}</p>)}<p>pw.x · SHA-256 <code>{r.program_sha256}</code></p>{r.potentials.map(p=><p key={p.element}>{p.element} · {p.name} · <code>{p.sha256}</code></p>)}</Disclosure>
  </section>;
 }

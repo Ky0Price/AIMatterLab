@@ -64,20 +64,21 @@ export function validateDeploymentQos(target,qos){
 export function validDeployment(value){
  if(!value||!['local','cluster'].includes(value.target)||value.projectId!==undefined&&typeof value.projectId!=='string'||typeof value.targetId!=='string'||!value.targetId)throw Error('请选择已登记的计算资源');
  if(!['local','remote'].includes(value.inputSource||'local')||value.target==='local'&&value.inputSource==='remote')throw Error('无效的输入来源');
- if(!Number.isSafeInteger(value.maxSeconds)||value.maxSeconds<1||value.maxSeconds>604800)throw Error('请设置有效的墙钟时长上限');
+ if(!(value.target==='cluster'&&value.maxSeconds==null)&&(!Number.isSafeInteger(value.maxSeconds)||value.maxSeconds<1||value.maxSeconds>604800))throw Error('请设置有效的墙钟时长上限');
  if(typeof value.directoryName!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value.directoryName))throw Error('工作目录名仅允许字母、数字、下划线和连字符');
  const gpu=value.gpu===undefined?0:value.gpu;
  if(value.target==='local'&&!isLocalGpuId(gpu))throw Error('无效的部署资源：gpu');
  const resources=value.resources||{};for(const [k,min] of [['cpus',1],['gpus',0],['memory_mb',1]])if(!Number.isSafeInteger(resources[k])||resources[k]<min)throw Error('无效的部署资源：'+k);
  if(value.queueSelection!==undefined&&value.queueSelection!=='policy')throw Error('无效的队列选择方式');
- if(value.localPurpose!==undefined&&(value.localPurpose!=='compute'||value.target!=='local'||!value.projectId))throw Error('正式本地计算需要选择已授权的计算项目');
+ if(value.paidConditions!==undefined&&(value.target!=='cluster'||typeof value.paidConditions!=='string'||value.paidConditions.length>2048||value.paidConditions.includes('\0')))throw Error('付费条件字段无效');
+ if(value.localPurpose!==undefined&&(value.localPurpose!=='compute'||value.target!=='local'))throw Error('正式本地计算需要选择本地执行环境');
  const queuePolicy=value.target==='cluster'&&value.queueSelection==='policy';
  if(value.queueSelection==='policy'&&value.target!=='cluster')throw Error('队列策略仅用于集群');
  if(value.target==='cluster'&&(!queuePolicy||resources.queue!==undefined&&resources.queue!=='')&&(typeof resources.queue!=='string'||!/^[A-Za-z0-9_.@:/+-]{1,128}$/.test(resources.queue)))throw Error('请选择队列或分区');
  if(resources.queue_target_id!==undefined&&resources.queue_target_id!==''&&(!queuePolicy||typeof resources.queue_target_id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(resources.queue_target_id)))throw Error('无效的队列环境目标');
  validateDeploymentQos(value.target,resources.qos);
  if(resources.account&& !/^[A-Za-z0-9_.@:/+-]{1,128}$/.test(resources.account))throw Error('无效的调度账户');
- return {target:value.target,...value.localPurpose?{localPurpose:value.localPurpose}:{},projectId:value.projectId??'',targetId:value.targetId,inputSource:value.inputSource||'local',maxSeconds:value.maxSeconds,directoryName:value.directoryName,...queuePolicy?{queueSelection:'policy'}:{},resources:{cpus:resources.cpus,gpus:resources.gpus,memory_mb:resources.memory_mb,...resources.qos?{qos:resources.qos}:{},...queuePolicy?{...resources.queue?{queue:resources.queue}:{},...resources.account?{account:resources.account}:{},...resources.queue_target_id?{queue_target_id:resources.queue_target_id}:{}}:{queue:resources.queue||'',account:resources.account||''}},gpu:isLocalGpuId(gpu)?gpu:0};
+ return {target:value.target,...value.paidConditions?.trim()?{paidConditions:value.paidConditions.trim()}:{},...value.localPurpose?{localPurpose:value.localPurpose}:{},projectId:value.projectId??'',targetId:value.targetId,inputSource:value.inputSource||'local',maxSeconds:value.maxSeconds??null,directoryName:value.directoryName,...queuePolicy?{queueSelection:'policy'}:{},resources:{cpus:resources.cpus,gpus:resources.gpus,memory_mb:resources.memory_mb,...resources.qos?{qos:resources.qos}:{},...queuePolicy?{...resources.queue?{queue:resources.queue}:{},...resources.account?{account:resources.account}:{},...resources.queue_target_id?{queue_target_id:resources.queue_target_id}:{}}:{queue:resources.queue||'',account:resources.account||''}},gpu:isLocalGpuId(gpu)?gpu:0};
 }
 
 // Called only after an explicit target/selection change. Saved drafts are never migrated on read.

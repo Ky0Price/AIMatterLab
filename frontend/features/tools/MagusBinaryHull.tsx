@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import type {MagusBinaryHull} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 
@@ -32,9 +33,9 @@ export default function BinaryHullResults({report:r}:{report:MagusBinaryHull}){
   </svg>
   <p>{t(r.sampled_both_endmembers?'形成焓以本次采样的两个纯元素最低焓为参照。':'未采到两个纯元素端元，仅报告采样范围内的凸包距离。')}</p>
   <p>{t('原生选择使用当时的种群；合并凸包不改变历代选择。')}</p>
-  {r.generations.map(g=><details key={g.generation}><summary>{t('代数')} {g.generation} · {t('原生最佳')} {g.best.join(', ')}</summary><p>{t('返回 / 候选')} · {g.returned} / {g.proposed}　Fmax &lt; {r.eps_eV_A} eV/Å</p>
+  {r.generations.map(g=><Disclosure key={g.generation} summary={<> {t('代数')} {g.generation} · {t('原生最佳')} {g.best.join(', ')}</>}><p>{t('返回 / 候选')} · {g.returned} / {g.proposed}　Fmax &lt; {r.eps_eV_A} eV/Å</p>
    {g.artificial_reference_calls>0&&<p>{t('原生算法曾因组成不足加入人工参考点。')} × {g.artificial_reference_calls}</p>}
    <div style={{overflowX:'auto'}}><table style={{borderSpacing:'12px 4px',textAlign:'left'}}><caption>{t('各代 good 种群，焓以 eV/atom 计')}</caption><thead><tr>{['候选编号','化学式','当时距凸包','合并后距凸包',...(r.sampled_both_endmembers?['形成焓']:[]),'力判据'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead>
-    <tbody>{g.good.map(p=>{const all=pooled.get(p.id);return <tr key={p.id}><td>{p.id}</td><td>{p.formula}</td><td>{p.native_ehull.toFixed(6)}</td><td>{all?.pooled_ehull.toFixed(6)??'—'}</td>{r.sampled_both_endmembers&&<td>{all?.formation_enthalpy?.toFixed(6)??'—'}</td>}<td>{t(p.max_force<r.eps_eV_A?'满足力判据':'未满足力判据')}</td></tr>;})}</tbody></table></div></details>)}
+    <tbody>{g.good.map(p=>{const all=pooled.get(p.id);return <tr key={p.id}><td>{p.id}</td><td>{p.formula}</td><td>{p.native_ehull.toFixed(6)}</td><td>{all?.pooled_ehull.toFixed(6)??'—'}</td>{r.sampled_both_endmembers&&<td>{all?.formation_enthalpy?.toFixed(6)??'—'}</td>}<td>{t(p.max_force<r.eps_eV_A?'满足力判据':'未满足力判据')}</td></tr>;})}</tbody></table></div></Disclosure>)}
  </section>;
 }

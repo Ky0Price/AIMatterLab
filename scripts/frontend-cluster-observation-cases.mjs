@@ -82,6 +82,61 @@ export async function frontendClusterObservationCases({check,out}){
    ['/api/cluster/submit',jobId,7,sourceId],['/api/cluster/submit',jobId,7,sourceId],
   ]);
  });
+ await check('cluster-observation-separates-aoti-scientific-status',async page=>{
+  await configureFixture(page);
+  const scope='serialized AOTI bias ABI checks only, finite differences not_run';
+  await page.evaluate(scope=>{
+   const f=window.__test;
+   f.job={...f.job,engine:'gpumd.sampling',scientific_validation:{status:'passed',artifact_status:'passed',scientific_status:'not_run',derivatives:{status:'not_run'},scope}};
+   return window.renderTest('ClusterRunPage',{id:f.job.id,onAgent(){},onError:error=>{throw error;}});
+  },scope);
+  const panel=page.getByTestId('cluster-review');
+  const scientific=panel.getByText(/^科学验证 · /);
+  await scientific.waitFor();
+  assert.equal(await scientific.innerText(),'科学验证 · not_run');
+  await panel.getByText('计算节点检查 · passed',{exact:true}).waitFor();
+  await panel.getByText('有限差分 · not_run',{exact:true}).waitFor();
+  await captureState(page,'ops.clusterRun','AOTI 节点检查通过，有限差分与科学验证未执行');
+
+  const inspect=panel.getByRole('button',{name:'核对作业与日志',exact:true});
+  const failure='Synthetic selected Bias ABI load failed';
+  const historicalScope='serialized bias ABI and sampled finite differences; target-engine and restart parity require run evidence';
+  for(const {receipt,preflight,science,detail,historical} of [
+   {receipt:{status:'failed',message:failure},preflight:'failed',science:'未记录',detail:failure},
+   {receipt:{status:'passed'},preflight:'passed',science:'未记录'},
+   {receipt:{status:'passed',scientific_status:'not_run',derivatives:null,scope:historicalScope},preflight:'passed',science:'not_run'},
+   {receipt:{status:'not_run'},preflight:'not_run',science:'not_run'},
+   {receipt:{status:'passed',scientific_status:'failed'},preflight:'passed',science:'未记录',historical:'failed'},
+   {receipt:{status:'passed',scientific_status:'passed'},preflight:'passed',science:'未记录',historical:'passed'},
+  ]){
+   await page.evaluate(receipt=>{window.__test.job={...window.__test.job,scientific_validation:receipt};},receipt);
+   await inspect.click();
+   await panel.getByText('计算节点检查 · '+preflight,{exact:true}).waitFor();
+   await panel.getByText('科学验证 · '+science,{exact:true}).waitFor();
+   if(historical)await panel.getByText('历史验证回执原文 · '+historical,{exact:true}).waitFor();
+   if(detail)await panel.getByText(detail,{exact:true}).waitFor();
+   assert.equal(await panel.getByText(historicalScope,{exact:true}).count(),0);
+  }
+  for(const status of ['passed','failed','blocked']){
+   await page.evaluate(status=>{
+    const f=window.__test;
+    f.job={...f.job,compute_node_validation:{status:'passed'},scientific_validation:{
+     run_id:f.job.id,engine:f.job.engine,status,scope:'fixture observed output',checks:[{name:'output_check',status}]}};
+   },status);
+   await inspect.click();
+   await panel.getByText('科学验证 · '+status,{exact:true}).waitFor();
+   assert.equal(await panel.getByText(/^历史验证回执原文 · /).count(),0);
+  }
+  await page.evaluate(()=>{
+   const f=window.__test;f.job={...f.job,legacy_compute_node_validation:true,compute_node_validation:{status:'failed'},scientific_validation:{status:'not_run'}};
+  });
+  await inspect.click();
+  await panel.getByText('计算节点检查 · failed',{exact:true}).waitFor();
+  await panel.getByText('科学验证 · 未记录',{exact:true}).waitFor();
+  assert.equal(await readCount(page,'/api/cluster/status'),10);
+  assert.equal(await readCount(page,'/api/cluster/submit'),0);
+ });
+
  await check('cluster-cancel-confirmation-preserves-original-job',async page=>{
   await configureFixture(page);
   await page.evaluate(()=>{
@@ -188,7 +243,9 @@ export async function frontendClusterObservationCases({check,out}){
   await page.evaluate(()=>{
    const f=window.__test,standard=window.studio.invoke;
    const chat={id:'codex:restore-cluster',provider:'codex',threadId:'restore-cluster',name:'Synthetic original conversation',projectId:'project',taskId:'original-flow'};
-   const task={id:chat.taskId,provider:chat.provider,threadId:chat.threadId,title:'Original flow',parameters:{},steps:[],artifacts:[{kind:'cluster-run',id:f.job.id}],deployment:{workerBinding:{distribution:'Ubuntu',root:'/original-fixture',port:8767}}};
+   const profile={id:'original-cluster-service',version:4,kind:'ssh',name:'Original cluster service',host:'fixture.invalid',username:'owner',port:22,ssh_client:'ssh.exe',mode:'interactive'};
+   const source={kind:'ssh',version:2,profileId:profile.id,profileVersion:profile.version,hostIdentity:{hostname:'original',uid:1001,machineId:'fixture-machine'},root:'/fixture/service',runtime:'/fixture/service/runtime',runtimeId:'original-worker'};
+   const task={id:chat.taskId,provider:chat.provider,threadId:chat.threadId,name:'Original flow',parameters:{},steps:[],artifacts:[{kind:'cluster-run',id:f.job.id}],deployment:{workerBinding:source}};
    f.conversation=chat;f.task=task;
    f.clusterList=[f.job];
    localStorage.setItem('studio.conversation',chat.id);localStorage.setItem('studio.agent','false');
@@ -197,10 +254,11 @@ export async function frontendClusterObservationCases({check,out}){
     if(method==='conversation.select'||method==='conversation.remember')return chat;
     if(method==='task.list')return [task];
     if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:chat.threadId,turns:[{items:[{id:'fixture-history',type:'agentMessage',text:'Synthetic original history'}]}]}};
-    if(method==='compute.connection.plan'){
-     f.originalRestoreRequest=data;
-     return {planId:'fixture-restore-plan',status:'review',scope:'task',intent:'standard',distributions:['Ubuntu'],target:{distribution:'Ubuntu',root:'/original-fixture',port:8767}};
-    }
+    if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
+    if(method==='compute.profiles.list')return {profiles:[profile],defaults:{ssh_client:'ssh.exe'}};
+    if(method==='compute.sshConnection.list')return {connections:[]};
+    if(method==='compute.sshService.registration'){f.originalRestoreRequest=data;return {profileId:profile.id,profileVersion:profile.version,status:'configured',registration:{root:source.root,runtime:source.runtime,workerJobFormat:'sqlite-v1'}};}
+    if(['compute.connection.plan','compute.connection.connect','compute.sshConnection.open','compute.sshService.connect'].includes(method)){f.unexpectedRestore=method;throw Error('Must not connect to a service during an observation');}
     if(method==='worker.status'||method==='worker.restore')return {status:f.offline?'disconnected':'connected',sourceId:'a'.repeat(64),serviceVersion:'current',checkedAt:1,taskId:task.id,conversationId:chat.id,...data};
     return standard(method,data);
    };
@@ -225,10 +283,11 @@ export async function frontendClusterObservationCases({check,out}){
   assert.equal(await review.getByRole('button',{name:'核对原作业连接',exact:true}).count(),0);
   await page.screenshot({path:path.join(out,'cluster-run-disconnected-retained.png')});
   await restore.click();
-  await page.getByTestId('compute-connection-guide').waitFor();
-  await captureState(page,'ops.wsl','正在复核原计算来源的 WSL 连接计划');
+  const service=page.getByTestId('ssh-service-settings');await service.getByText('Original cluster service · 作业服务设置',{exact:true}).waitFor();
+  await captureState(page,'ops.chooser.service','断开后只读核对原档案版本的 SSH 作业服务');
   await page.waitForFunction(()=>window.__test.originalRestoreRequest);
-  assert.deepEqual(await page.evaluate(()=>window.__test.originalRestoreRequest),{taskId:'original-flow'});
+  assert.deepEqual(await page.evaluate(()=>window.__test.originalRestoreRequest),{profileId:'original-cluster-service',profileVersion:4});
+  assert.equal(await page.evaluate(()=>window.__test.unexpectedRestore),undefined);
   assert.equal(await readCount(page,'/api/cluster/submit'),0);
   assert.equal(await readCount(page,'/api/cluster/cancel'),0);
  });

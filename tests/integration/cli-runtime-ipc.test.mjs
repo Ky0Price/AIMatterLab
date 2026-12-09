@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import path from 'node:path';
 import ts from 'typescript';
 import {cliRuntimeRequest} from '../../contracts/agent/cli-runtime.mjs';
+import {taskWorkerSource} from '../../contracts/compute/task-worker-binding.mjs';
 import {providerId} from '../../agent/providers/contracts.mjs';
 import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {ConversationAgentHub} from '../../agent/providers/conversation-agent-hub.mjs';
@@ -41,8 +42,8 @@ test('native chooser saves only a ready native selection and never accepts a ren
   assert.deepEqual(calls[0],{method:'inspect',value:{provider:'kimi',executable:selected}});assert.equal(calls.filter(call=>call.method==='save').length,status==='ready'?1:0);if(status==='ready')assert.equal(calls[1].value.kimiPath,selected);
  }
 });
-function connectFixture(t,connect){
- const events=[],rows=new Map(),catalog={
+function connectFixture(t,connect,{installationVerifying=false,installProvider=null}={}){
+ const events=[],observations=[],rows=new Map(),catalog={
   get:(kind,id)=>rows.get(kind+':'+id),
   put:(kind,id,value)=>{rows.set(kind+':'+id,value);return value;},
  };
@@ -56,15 +57,41 @@ function connectFixture(t,connect){
   },runSession:(identity,run)=>workflowContext.runInSession(identity,run),dropSession:id=>workflowContext.dropSession(id)});
  const workflowContext=createParallelAgentWorkflowContext({records,selectedProvider:()=>agents.foregroundProvider});
  t.after(()=>agents.close());
- const ports={providerId,workflowContext,agentConnectAttempts:new Map(),resourceRouting:{capture:()=>({selection:null,assertCurrent(){}})},
-  settings:{},catalog,agents,scientificTools:async()=>({status:'not_run'}),subscriptionRuntime:{envImport:{settings:()=>({defaults:null})}},
+ const ports={installationVerifying,installProvider,providerId,workflowContext,agentConnectAttempts:new Map(),resourceRouting:{capture:()=>({selection:null,assertCurrent(){}})},
+  settings:{workerRoot:'/retained'},catalog,agents,taskRecords:records,taskWorkerSource,worker:{identity:null},scientificTools:async(provider,threadId)=>{observations.push({provider,threadId});return {status:'not_run'};},subscriptionRuntime:{envImport:{settings:()=>({defaults:null})}},
   emit:(channel,event)=>{assert.equal(channel,'studio:event');events.push(event);}};
  const select=(provider,threadId)=>{
   if(threadId)records.remember({provider,threadId,name:threadId,projectId:null});
   return selectConversation({catalog,records,workflowContext,agents},threadId?{id:provider+':'+threadId}:{new:true,provider});
  };
- return {events,agents,select,run:compile(callback('agent.connect'),ports)};
+ return {events,observations,agents,select,saved:()=>catalog.get('settings','main'),run:compile(callback('agent.connect'),ports)};
 }
+
+test('actual agent.connect reserves the installation path for its selected provider and a fresh no-repair context',async t=>{
+ const calls=[],connect=async(provider,{threadId,checkLogin,assertCurrent})=>{assertCurrent();calls.push({provider,threadId,checkLogin});return {connected:true};};
+ const f=connectFixture(t,connect,{installationVerifying:true,installProvider:{provider:'kimi',explicit:true}});
+ assert.deepEqual(await f.run({provider:'kimi'}),{connected:true});
+ assert.deepEqual(calls,[{provider:'kimi',threadId:null,checkLogin:true}]);
+ assert.deepEqual(f.observations,[]);assert.deepEqual(f.events,[]);assert.equal(f.saved(),undefined);
+
+ // A renderer cannot opt in even by supplying flags or using the same provider in a bound chat.
+ const regular=connectFixture(t,connect,{installationVerifying:false,installProvider:{provider:'kimi',explicit:true}});
+ assert.deepEqual(await regular.run({provider:'kimi',installationVerifying:true}),{connected:true,tools:{status:'not_run'}});
+ assert.deepEqual(regular.observations,[{provider:'kimi',threadId:undefined}]);
+ assert.deepEqual(regular.saved(),{workerRoot:'/retained',agentProvider:'kimi'});
+
+ assert.deepEqual(await f.run({provider:'qwen'}),{connected:true,tools:{status:'not_run'}});
+ await f.select('kimi','owned-chat');
+ assert.deepEqual(await f.run({provider:'kimi',threadId:'owned-chat'}),{connected:true,tools:{status:'not_run'}});
+ assert.deepEqual(f.observations,[{provider:'qwen',threadId:undefined},{provider:'kimi',threadId:'owned-chat'}]);
+ assert.deepEqual(f.saved(),{workerRoot:'/retained',agentProvider:'kimi'});
+ const before=calls.length,events=f.events.length;
+ await assert.rejects(f.run({provider:'kimi',threadId:'foreign-chat',repairTools:true}),/原对话/);
+ await assert.rejects(f.run({provider:'kimi',repairTools:true}),/原 SSH 作业服务/);
+ await assert.rejects(f.run({provider:'not-a-provider'}),/Unsupported Agent provider/);
+ assert.equal(calls.length,before);assert.equal(f.events.length,events);assert.equal(f.observations.length,2);
+});
+
 test('main emits CLI installation prompt only for a current, actionable CLI failure',async t=>{
  for(const status of ['missing','incompatible','invalid','failed']){
   const readiness={provider:'kimi',status},failure=Object.assign(Error('fixture'),{readiness});

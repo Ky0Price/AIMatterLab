@@ -38,7 +38,43 @@ def target_for(service, original, project_id, engine, resources, seconds):
     return env
 
 
-def choices(service, workspace, definitions, projects):
+def permits_activation(service, workspace, active, project, owner=None):
+    """A setup-only scope can supply its tested installation, never its compute grant."""
+    if project.get('authoring_only'):
+        return False
+    consumer = project.get('conversation_scope') or {}
+    if consumer or project['id'].startswith('workflow-scope-'):
+        chat = consumer.get('conversation') or {}
+        if (not chat.get('provider') or not chat.get('thread_id') or not owner or consumer.get('owner') != owner or
+                fingerprint([chat['provider'],chat['thread_id']]) != owner or consumer.get('workflow') == 'resource-tool' or
+                consumer.get('workspaceId') != workspace['id'] or consumer.get('target') != 'cluster' or
+                consumer.get('targetId') != active['target']['cluster_id']):
+            return False
+    original_id = active['target']['project_id']
+    if original_id == project['id']:
+        return True
+    if not original_id.startswith('workflow-scope-'):
+        return False
+    setup = service.store.get('project', original_id, default={})
+    scope = setup.get('conversation_scope') or {}
+    return (scope.get('workflow') == 'resource-tool' and bool(scope.get('owner')) and
+            scope.get('workspaceId') == workspace['id'] and scope.get('target') == 'cluster' and
+            scope.get('targetId') == active['target']['cluster_id'] and
+            setup.get('policy', {}).get('engines') == ['installation.check'])
+
+
+def resolve_scientific_activation(service, workspace, active, project, parameters, owner=None):
+    # Resolve the full, private activation on its original installation target;
+    # caller separately verifies the consuming project's authorization on the very same queue.
+    if not permits_activation(service, workspace, active, project, owner):
+        raise PermissionError('The installation belongs to another project or workspace')
+    target = active['target']
+    return resolve_invocation(service, active['engine'], parameters, project_id=target['project_id'],
+                              cluster_id=target['cluster_id'], environment_id=target['environment_id'],
+                              queue=target['queue'], queue_target_id=target.get('queue_target_id'), activation_id=active['id'])
+
+
+def choices(service, workspace, definitions, projects, owner=None):
     by_id = {row['id']: row for row in definitions}
     result = []
     for active in service.store.list(ACTIVE):
@@ -48,7 +84,7 @@ def choices(service, workspace, definitions, projects):
         original, engine = active['target'], active['engine']
         for project in projects:
             policy = project['policy']
-            if (project['id'] != original['project_id'] or project.get('authoring_only') or engine not in policy['engines'] or
+            if (not permits_activation(service, workspace, active, project, owner) or engine not in policy['engines'] or
                     original['cluster_id'] not in policy.get('clusters', [])):
                 continue
             gpus = recipe_gpus(active['manifest']['id'])
@@ -57,7 +93,7 @@ def choices(service, workspace, definitions, projects):
             except (ValueError, PermissionError, KeyError):
                 continue
             result.append({**original, 'project_id': project['id'], 'project_name': project['name'],
-                'activation_id': active['id'], 'recipe_id': active['manifest']['id'], 'max_seconds': policy['max_seconds'],
+                'activation_id': active['id'], 'recipe_id': active['manifest']['id'], 'max_seconds': policy.get('max_seconds'),
                 'required_gpus': gpus, **({'magus_dftb':active['version']['magus_dftb']} if active['version'].get('magus_dftb') else {}), **({'magus_kim':active['version']['magus_kim']} if active['version'].get('magus_kim') else {}), **({'magus_lammps':active['version']['magus_lammps']} if active['version'].get('magus_lammps') else {}), **({'magus_phase':active['version']['magus_phase']} if active['version'].get('magus_phase') else {}), **({'magus_fixed_model':active['version']['magus_fixed_model']} if active['version'].get('magus_fixed_model') else {}), **({'magus_programs':active['version']['magus_programs']} if active['version'].get('magus_programs') else {}), **({'magus_ani':active['version']['magus_ani']} if active['version'].get('magus_ani') else {}), **({'magus_molecular':active['version']['magus_molecular']} if active['version'].get('magus_molecular') else {}), **({'magus_layer':active['version']['magus_layer']} if active['version'].get('magus_layer') else {}), **({'magus_binary_hull':active['version']['magus_binary_hull']} if active['version'].get('magus_binary_hull') else {}), **({'magus_xtb':active['version']['magus_xtb']} if active['version'].get('magus_xtb') else {}), **({'magus_tblite':active['version']['magus_tblite']} if active['version'].get('magus_tblite') else {}), **({'magus_qe':active['version']['magus_qe']} if active['version'].get('magus_qe') else {}), **({'magus_trainer':active['version']['magus_trainer']} if active['version'].get('magus_trainer') else {})})
     return result
 
@@ -68,7 +104,7 @@ def input_roots(service, project):
 
 def prepare(service, data):
     fields(data, ('resource_id', 'workspace_id', 'activation_id', 'request_id', 'project_id', 'cluster_id',
-                  'environment_id', 'inputs', 'parameters', 'resources', 'max_seconds', 'name'), ('input_manifest',))
+                  'environment_id', 'inputs', 'parameters', 'resources', 'max_seconds', 'name'), ('input_manifest','conversation_owner'))
     workspace = verified_workspace(service, data['resource_id'], data['workspace_id'])
     work = checked_folder(Path(workspace['root']), 'workfile')
     request_id = match(data['request_id'], REQUEST_ID, 'Use a stable scientific run request ID')
@@ -86,11 +122,10 @@ def prepare(service, data):
     required_gpus = recipe_gpus(active['manifest']['id'])
     if type(resources['gpus']) is not int or resources['gpus'] != required_gpus:
         raise ValueError(f'This tested MAGUS recipe requires {required_gpus} scheduler GPUs')
-    if type(data['max_seconds']) is not int:
+    if data['max_seconds'] is not None and type(data['max_seconds']) is not int:
         raise ValueError('Use integer run duration')
     env = target_for(service, original, project['id'], engine, resources, data['max_seconds'])
-    tool = resolve_invocation(service, engine, data['parameters'], project_id=project['id'], environment_id=env['id'],
-                              cluster_id=profile['id'], queue=original['queue'], queue_target_id=original.get('queue_target_id'), activation_id=active['id'])
+    tool = resolve_scientific_activation(service, workspace, active, project, data['parameters'], data.get('conversation_owner'))
     if not tool or tool['argv'] is None:
         raise ValueError('Review this MAGUS installation, parameters and environment on the selected resource')
     if active['manifest']['id'] in ('magus-mutate','magus-tool-inputslab'):
@@ -192,12 +227,26 @@ def prepare(service, data):
         p=json.loads(tool['argv'][-1]);checked=native.operation(native_op[0],p)
         if checked['device']!=native_op[1] or tool['argv'][1:5]!=[str(Path(__file__).with_name(native.DRIVER).resolve()),'queue',*native_op]:raise ValueError('Native operation differs from this project activation')
     roots, inputs, remaining = input_roots(service, project), {}, TRANSFER_TOTAL
+    # A scoped project may list an authorized external file, but not another chat's private work directory.
+    scoped = project.get('conversation_scope') or {}
+    def check_source(path):
+        if not scoped: return
+        from studio_worker.workspace import resource_workspace
+        from datetime import date
+        chat = scoped['conversation']
+        receipt = resource_workspace.session(service, {**chat, 'resource_id':workspace['resource_id'], 'workspace_id':workspace['id'], 'date':date.today().isoformat()}, allocate=True)
+        if receipt['workspace_id'] != workspace['id']:
+            raise PermissionError('The conversation is bound to another workspace')
+        current_dir = resource_workspace.verified_session_directory(service, receipt, **chat)
+        from .resource_tools import check_conversation_input
+        check_conversation_input(service, workspace, project, scoped, chat, current_dir, path)
     manifest_receipt = None
     if 'input_manifest' in data:
         if data['inputs'] != {}:
             raise ValueError('Select a project manifest or bind individual input files, not both')
         from .magus_project_inputs import load
         expected_names = {name for name, _ in ports.values()}
+        check_source(contained(absolute_path(data['input_manifest']), roots))
         mapped, manifest_receipt = load(data['input_manifest'], roots, None if validation_params is not None or external_backend or model_plan or staged_search or phase_job or lmp_style or dftb_elements or native_op else expected_names)
         if native_op:
             native.filenames(native_op[0],mapped);ports={n:(n,'data') for n in mapped}
@@ -224,6 +273,7 @@ def prepare(service, data):
     seed_budget=seeds.LIMIT if staged_search else 0
     for port, (name, _) in ports.items():
         path = contained(absolute_path(files[port]), roots)
+        check_source(path)
         if not path.is_file():
             raise ValueError('Missing project input: ' + port)
         is_seed=staged_search and name.startswith('Seeds/')
@@ -234,11 +284,13 @@ def prepare(service, data):
     base = checked_folder(work, '.aimatterlab-jobs', create=True)
     root = checked_folder(base, fingerprint([project['id'], workspace['id']]), create=True)
     owner = {'kind': 'magus-job', 'resource_id': data['resource_id'], 'workspace_id': workspace['id'], 'activation_id': active['id']}
+    if 'conversation_owner' in data:
+        owner['conversation_owner'] = match(data['conversation_owner'], SHA256, 'Use the original conversation owner')
     if manifest_receipt is not None:
         owner['magus_input_manifest'] = manifest_receipt
     spec = {'project_id': project['id'], 'cluster_id': profile['id'], 'engine': engine, 'parameters': data['parameters'],
             'name': string(data['name'], 120), 'max_seconds': data['max_seconds'], 'resources': dict(resources),
-            'idempotency_key': 'magus:' + request_id}
+            'idempotency_key': 'magus:' + (fingerprint([owner['conversation_owner'],request_id]) if 'conversation_owner' in owner else request_id)}
     if original.get('queue_target_id'):
         spec['resources']['queue_target_id'] = original['queue_target_id']
     return service.clusters.prepare_bound(spec, argv=tool['argv'], version=tool['version'], inputs=inputs, output_root=root, owner=owner)
@@ -250,19 +302,25 @@ def owned(run, workspace):
             owner.get('workspace_id') == workspace['id'])
 
 
-def recent(service, workspace, projects):
+def recent(service, workspace, projects, conversation_owner=None):
     grants = {p['id']: p['policy'].get('clusters', []) for p in projects}
-    rows = [run for run in service.store.list('cluster-run') if owned(run, workspace) and run['cluster_id'] in grants.get(run['project_id'], [])]
+    rows = [run for run in service.store.list('cluster-run') if owned(run, workspace) and run['cluster_id'] in grants.get(run['project_id'], [])
+            and run['bound_invocation']['owner'].get('conversation_owner') in (None, conversation_owner)]
     return [{k: run[k] for k in ('id', 'name', 'project_id', 'status', 'created_at')}
             for run in sorted(rows, key=lambda row: row['created_at'], reverse=True)[:30]]
 
 
 def access(service, data):
-    fields(data, ('resource_id', 'workspace_id', 'run_id', 'action'), ('name', 'frame'))
+    fields(data, ('resource_id', 'workspace_id', 'run_id', 'action'), ('name', 'frame','project_id','conversation_owner'))
     workspace = verified_workspace(service, data['resource_id'], data['workspace_id'])
     clusters = service.clusters
     run_id = match(data['run_id'], RUN_ID, 'Select a recorded scientific job')
     run = clusters.raw(run_id)
+    owner = (run.get('bound_invocation') or {}).get('owner', {})
+    if owner.get('conversation_owner') and owner['conversation_owner'] != data.get('conversation_owner'):
+        raise PermissionError('The scientific job belongs to another conversation')
+    if data.get('project_id') is not None and run['project_id'] != data['project_id']:
+        raise PermissionError('The scientific job belongs to another project')
     if not owned(run, workspace):
         raise PermissionError('The scientific job belongs to another resource or workspace')
     clusters.allowed(run['project_id'], run['cluster_id'])
@@ -295,14 +353,15 @@ def recheck(service, run):
     owner = bound['owner']
     workspace = verified_workspace(service, owner['resource_id'], owner['workspace_id'])
     active = service.store.get(ACTIVE, owner['activation_id'])
-    tool = resolve_invocation(service, run['engine'], run['parameters'], project_id=run['project_id'], environment_id=active['target']['environment_id'],
-                              cluster_id=run['cluster_id'], queue=active['target']['queue'], queue_target_id=active['target'].get('queue_target_id'), activation_id=active['id'])
+    project = service.store.get('project', run['project_id'])
+    if active['engine'] != run['engine'] or active['target']['cluster_id'] != run['cluster_id']:
+        raise ValueError('The original MAGUS target changed')
+    tool = resolve_scientific_activation(service, workspace, active, project, run['parameters'], owner.get('conversation_owner'))
     state = owner.get('restart')
     suffix = ['--restart',state['parent_run']] if state else []
     if (not tool or tool['version'] != bound['version'] or [*tool['argv'],*suffix] != run['command'] or
             active['workspace_id'] != workspace['id'] or active['resource_id'] != workspace['resource_id']):
         raise ValueError('The MAGUS activation changed; prepare a new draft')
-    project = service.store.get('project', run['project_id'])
     if project.get('authoring_only') or run['engine'] not in project['policy']['engines']:
         raise PermissionError('This project no longer permits scientific execution')
     base = checked_folder(checked_folder(Path(workspace['root']), 'workfile'), '.aimatterlab-jobs')

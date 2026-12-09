@@ -198,7 +198,7 @@ export async function frontendSelectedServiceRecordCases({check,out}){
   await page.getByTestId('cluster-cancellation-receipt').getByText('撤销命令的送达情况未知，请核对原作业。',{exact:true}).waitFor();
   await assertNoExecutionMutations(page);
  });
- await check('selected-service-records-experience-recent-queue-and-command-open-readonly-history',async page=>{
+ await check('selected-service-records-experience-recent-records-and-command-open-readonly-history',async page=>{
   await selectedServiceApp(page);
   await page.evaluate(()=>{const f=window.__test,original=f.history;f.history=id=>({...original(id),status:'queued'});});
   await page.getByRole('button',{name:'同步记录',exact:true}).click();
@@ -207,8 +207,8 @@ export async function frontendSelectedServiceRecordCases({check,out}){
   await recent.click();
   await page.getByTestId('run-readonly-observation').waitFor();
   await page.locator('nav [data-testid="navigate-runs"]:visible').click();
-  await page.locator('.bottom-tabs button').filter({hasText:'运行队列'}).click();
-  await page.locator('.queue-strip button').filter({has:page.getByText('History A',{exact:true})}).click();
+  assert.equal(await page.locator('.queue-strip').count(),0);
+  await page.locator('.job-record-open').filter({has:page.getByText('History A',{exact:true})}).click();
   await page.getByTestId('run-readonly-observation').waitFor();
   await page.keyboard.press('Control+k');await page.getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true}).fill('Cluster history A');
   await page.locator('.command-list button').filter({hasText:'Cluster history A'}).click();

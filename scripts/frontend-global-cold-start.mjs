@@ -10,40 +10,36 @@ let browser;try{browser=await playwright.chromium.launch({channel:process.env.ST
 const appVersion=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8')).version;
 const results=[];
 async function fixture(options={}){
- const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>console.error('Synthetic React page error',String(e)));
+ const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
+ await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());page.setDefaultTimeout(5000);page.on('pageerror',e=>console.error('Synthetic React page error',String(e)));
  await page.addInitScript(({cfg,appVersion})=>{
   const settings={distribution:'Fixture Ubuntu',workerRoot:'~/fixture',workerPort:8767,codexPath:'codex',cwd:'/fixture',skillRoots:[],theme:'dark',language:cfg.language||'zh-CN',agentProvider:'codex'};
   const project={id:'formal-project',name:'First unrelated formal project',policy:{engines:['pydyn.md'],gpus:[0],environments:['registered-env'],max_seconds:60,max_concurrent:1,input_roots:['/fixture']}};
   const run={id:'old-completed-run',name:'Original completed run',status:'succeeded',engine:'pydyn.md',project_id:project.id,environment_id:'registered-env',gpu:0,max_seconds:60,directory:'/fixture/run',validation:{status:'passed'},inputs:{'run.py':'/fixture/run.py'},command:[],parameters:{temperature:310},created_at:1,updated_at:1};
-  const conversation={id:'codex:saved-owner',provider:'codex',threadId:'saved-owner',name:'Saved owner',projectId:project.id,taskId:cfg.owner==='task'?'saved-task':null};
-  const task={id:'saved-task',provider:'codex',threadId:'saved-owner',name:'Original saved task',projectId:project.id,workflowVersion:2,parameterRevision:3,parameters:{engine:'pydyn.md',temperature:310},steps:[],artifacts:[],missingFields:[],review:{status:'not_run'},updatedAt:1};
-  const test=window.__test={cfg,settings,project,run,conversation,task,trace:[],events:[],bridgeReady:false,stateReady:!cfg.delayState,runsReads:0,version:cfg.serviceVersion===undefined?'current':cfg.serviceVersion};
-  const versionEvidence=()=>test.version==='missing'?{}:{serviceVersion:test.version};
+  const conversation={id:'codex:saved-owner',provider:'codex',threadId:'saved-owner',name:'Saved owner',projectId:project.id,taskId:cfg.owner==='task'||cfg.switchToTask?'saved-task':null};
+  const task={id:'saved-task',provider:'codex',threadId:'saved-owner',name:'Original saved task',projectId:project.id,workflowVersion:2,parameterRevision:3,parameters:{engine:'pydyn.md',temperature:310},steps:[],artifacts:[],missingFields:[],review:{status:'not_run'},updatedAt:1,...conversation.taskId?{deployment:{workerBinding:{kind:'wsl',distribution:'Historical Ubuntu',root:'/fixture/history'}}}:{}};
+  const profile={id:'fixture-ssh',version:7,kind:'ssh',name:'Saved SSH fixture',host:'ssh.fixture.invalid',username:'fixture',port:22,mode:'interactive',ssh_client:'ssh.exe'};
+  const identity={sourceKind:'ssh',profileId:profile.id,profileVersion:profile.version,connectionId:'fixture-connection',sourceId:'a'.repeat(64),...cfg.serviceVersion==='missing'?{}:{serviceVersion:cfg.serviceVersion??'current'}};
+  const test=window.__test={trace:[],events:[],bridgeReady:false,runsReads:0};
+  test.publishSsh=()=>{test.bridgeReady=true;test.events.forEach(fn=>fn({method:'studio/workerConnected',params:{}}));};
   localStorage.setItem('studio.section','task:'+run.id);if(cfg.owner)localStorage.setItem('studio.conversation',conversation.id);else localStorage.removeItem('studio.conversation');
-  localStorage.setItem('studio.composer.v1.'+JSON.stringify(['codex','new','fixture-new']),JSON.stringify({version:1,text:'Unsent global browsing draft'}));
-  const stateWaiters=[];test.releaseState=()=>{test.stateReady=true;for(const resolve of stateWaiters)resolve({settings:test.settings,threads:[],ssh:[]});};
   window.studio={onEvent:fn=>{test.events.push(fn);return()=>{test.events=test.events.filter(f=>f!==fn);};},invoke:async(method,data)=>{
    test.trace.push({method,data,ready:test.bridgeReady});
    if(method==='diagnostics.frontendError')return {reference:appVersion+'@'+data.edgeId,recorded:true};
    if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[],notices:[]};
-   if(method==='state')return test.stateReady?{settings:test.settings,threads:[],ssh:[]}:new Promise(resolve=>stateWaiters.push(resolve));
-   if(method==='conversation.list')return cfg.owner?[conversation]:[];if(method==='conversation.select')return conversation;if(method==='conversation.groups'||method==='workflow.list')return [];
-   if(method==='task.list')return cfg.owner==='task'?[task]:[];
-   if(method==='worker.status')return {status:test.bridgeReady?'connected':'disconnected',checkedAt:1,...versionEvidence()};
+   if(method==='state')return {settings,threads:[],ssh:[]};
+   if(method==='conversation.list')return cfg.owner||cfg.switchToTask?[conversation]:[];if(method==='conversation.select')return conversation;if(method==='conversation.groups'||method==='workflow.list')return [];
+   if(method==='task.list')return conversation.taskId?[task]:[];
+   if(method==='worker.status')return {status:test.bridgeReady?'connected':'disconnected',checkedAt:1,...identity};
    if(method==='worker.restore'){
-    if(data.scope==='global')return new Promise(resolve=>{test.releaseRestore=status=>{test.bridgeReady=status==='connected';resolve({status,scope:'global',checkedAt:2,...versionEvidence()});};});
-    return {...data,status:cfg.ownerOutcome||'disconnected',reason:'binding_missing',checkedAt:2};
+    if(data.scope==='global')return new Promise(resolve=>{test.releaseRestore=(status,reason)=>{if(status==='connected')test.bridgeReady=true;resolve({status,reason,scope:'global',checkedAt:2,...identity});};});
+    return {...data,status:'disconnected',reason:data.taskId?'local_compute_retired':'project_missing',checkedAt:2};
    }
    if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
-   if(method==='compute.profiles.list')return {profiles:[{id:'fixture-local',version:1,kind:'wsl',name:'Saved local fixture',distribution:test.settings.distribution,root:test.settings.workerRoot,port:test.settings.workerPort}],defaults:{distribution:test.settings.distribution,root:test.settings.workerRoot,port:test.settings.workerPort,ssh_client:'/usr/bin/ssh'}};
-   if(method==='compute.profiles.read')return {id:'fixture-local',version:1,kind:'wsl',name:'Saved local fixture',distribution:test.settings.distribution,root:test.settings.workerRoot,port:test.settings.workerPort};
-   const connectionView=()=>({planId:'fixture-plan',status:'review',phase:'review',scope:'global',taskId:null,locked:false,distributions:[test.settings.distribution],target:{distribution:test.settings.distribution,root:test.settings.workerRoot,port:test.settings.workerPort},connection:test.bridgeReady?'connected':'not_run',discovery:'not_run',finished:false,serviceVersion:test.version,canUpdate:test.bridgeReady&&test.version==='different'});
-   if(method==='compute.connection.plan')return connectionView();
-   if(method==='compute.connection.status')return connectionView();
-   if(method==='compute.connection.cancel')return {...connectionView(),status:'cancelled',finished:true};
-   if(method==='compute.connection.connect'){if(data.planId!=='fixture-plan'||typeof data.requestId!=='string')throw Error('Invalid synthetic plan commit');if(test.failConnect)return {...connectionView(),status:'failed',phase:'finished',connection:'unknown',finished:true,error:{code:'connection_failed',message:'Explicit synthetic failure'}};test.bridgeReady=true;test.version='current';test.events.forEach(fn=>fn({method:'studio/workerConnected',params:{}}));return {...connectionView(),status:'connected',phase:'finished',connection:'connected',finished:true};}
-   if(method==='worker.connect')throw Error('Legacy direct worker.connect is not a user entry');
-   if(method==='settings'){test.settings={...test.settings,...data};return test.settings;}
+   if(method==='compute.profiles.list')return {profiles:[profile,{id:'retired-local',version:1,kind:'wsl',name:'Retired local service',distribution:'Historical Ubuntu',root:'/fixture/history',port:8767}],defaults:{ssh_client:'ssh.exe'}};
+   if(method==='compute.profiles.read'&&data.id===profile.id&&data.version===profile.version)return profile;
+   if(['compute.sshConnection.list','sharedTerminal.list'].includes(method))return {connections:[],sessions:[]};
+   if(method==='diagnostics.performance')return {};
    if(method==='agent.connect')return {tools:{status:'ready',count:1}};if(method==='agent.tools')return {status:'ready',count:1};if(method==='agent.account')return {account:{type:'chatgpt'}};
    if(method==='agent.rpc'){if(data.method==='model/list')return {data:[{model:'fixture-model',isDefault:true,supportedReasoningEfforts:[]}]};if(['thread/read','thread/resume'].includes(data.method))return {thread:{id:conversation.threadId,turns:[]},model:'fixture-model'};throw Error('Forbidden synthetic model operation '+data.method);}
    if(method==='conversation.remember')return {...conversation,projectId:data.projectId};
@@ -63,53 +59,74 @@ async function fixture(options={}){
  },{cfg:options,appVersion});
  await page.goto(base+'/'+path.relative(root,path.join(out,'harness.html')).replaceAll('\\','/'),{timeout:30000});await page.waitForFunction(()=>window.mount);await page.evaluate(()=>window.mount());await page.waitForTimeout(80);return{page,context};
 }
-function safe(trace,connectionCommits=0){assert.equal(trace.filter(v=>v.method==='compute.connection.connect').length,connectionCommits);assert(!trace.some(v=>['compute.setup','task.create','task.deployment.prepare','task.execute','task.authoring.bindWorker'].includes(v.method)));assert(!trace.some(v=>v.method==='agent.rpc'&&['turn/start','thread/start'].includes(v.data?.method)));assert(!trace.some(v=>v.method==='worker.request'&&v.data.method!=='GET'&&!['/api/run/log','/api/runtime-guide'].includes(v.data.target)));}
-async function trace(page){return page.evaluate(()=>window.__test.trace);}
-async function waitRestore(page){await page.waitForFunction(()=>typeof window.__test.releaseRestore==='function');}
-async function openLocalGuide(page){await page.getByTestId('unified-compute-entry').click();await page.getByTestId('saved-compute-profile').getByRole('button',{name:'连接',exact:true}).click();await page.getByTestId('compute-connection-guide').waitFor();}
-async function commitLocalGuide(page,update=false){await page.getByTestId('compute-connection-guide').getByRole('button',{name:update?'按原来源更新作业服务':'确认并连接',exact:true}).click();}
-async function finishLocalGuide(page){await page.getByTestId('compute-connection-guide').getByRole('button',{name:'完成',exact:true}).click();}
-async function check(name,fn,options={}){if(process.env.STUDIO_GLOBAL_TEST_FILTER&&!new RegExp(process.env.STUDIO_GLOBAL_TEST_FILTER).test(name))return;let f;try{f=await fixture(options);await fn(f.page);results.push({name,status:'passed',trace:await trace(f.page)});}catch(error){results.push({name,status:'failed',error:String(error),trace:f?await trace(f.page):[]});if(f)await f.page.screenshot({path:path.join(out,name+'.png'),fullPage:true});}finally{await f?.context.close();}}
+function safe(calls){
+ const blocked=new Set(['worker.connect','compute.setup','compute.sshConnection.open','compute.sshService.connect','sharedTerminal.open','task.create','task.deployment.prepare','task.execute','task.authoring.bindWorker']);
+ assert.deepEqual(calls.filter(row=>blocked.has(row.method)||row.method.startsWith('compute.connection.')),[]);
+ assert(calls.filter(row=>row.method==='conversation.remember').every(({data})=>data.provider==='codex'&&data.threadId==='saved-owner'&&data.projectId==='formal-project'),'resume may remember only the selected owner and its saved project');
+ assert(!calls.some(row=>row.method==='agent.rpc'&&['turn/start','thread/start'].includes(row.data?.method)));
+ assert(!calls.some(row=>row.method==='worker.request'&&(!row.ready||row.data.method!=='GET'&&row.data.target!=='/api/run/log')));
+}
+const trace=page=>page.evaluate(()=>window.__test.trace),record=page=>page.getByTestId('run-record-unavailable'),status=page=>page.getByTestId('current-compute-resource-status');
+const waitRestore=page=>page.waitForFunction(()=>typeof window.__test.releaseRestore==='function');
+const settle=(page,outcome='connected',reason)=>page.evaluate(([outcome,reason])=>window.__test.releaseRestore(outcome,reason),[outcome,reason]);
+const afterPaint=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+const readCalls=calls=>calls.filter(row=>row.method==='worker.request');
+async function check(name,fn,options={}){if(process.env.STUDIO_GLOBAL_TEST_FILTER&&!new RegExp(process.env.STUDIO_GLOBAL_TEST_FILTER).test(name))return;let f;try{f=await fixture(options);await fn(f.page);const calls=await trace(f.page);safe(calls);results.push({name,status:'passed',trace:calls});}catch(error){results.push({name,status:'failed',error:String(error),trace:f?await trace(f.page):[]});if(f)await f.page.screenshot({path:path.join(out,name+'.png'),fullPage:true});}finally{await f?.context.close();}}
 try{
- for(const version of ['current','different','unconfirmed','missing','invalid'])await check('service-version-'+version+'-preserves-history-without-automatic-update',async p=>{await waitRestore(p);await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();const notice=p.getByTestId('worker-service-version');if(version==='current'){assert.equal(await notice.count(),0);assert.equal(await p.locator('.statusbar').getByText('WSL 已连接',{exact:true}).count(),1);}else{assert.equal(await notice.getAttribute('data-version'),version==='different'?'different':'unconfirmed');assert.equal(await notice.getAttribute('open'),null);const summary=notice.locator('summary');assert.equal(await summary.innerText(),version==='different'?'作业服务与当前软件版本不同':'作业服务实现版本尚未核对');await summary.click();const guidance=await notice.innerText();assert.match(guidance,/历史记录可继续读取/);assert.match(guidance,/连接计算资源 → 本地 WSL/);assert.match(guidance,/兼容更新会接管已有作业/);assert.match(guidance,/格式不兼容时请等任务完成后再更新/);assert.doesNotMatch(guidance,/\/runtimes\/|fixture|token|8767/);assert.match(await p.locator('.statusbar').innerText(),version==='different'?/服务版本不同/:/服务版本未核对/);}const calls=await trace(p);assert.equal(calls.filter(v=>v.method==='worker.connect').length,0);assert.deepEqual(calls.find(v=>v.method==='worker.restore').data,{scope:'global'});safe(calls);},{serviceVersion:version});
- await check('service-version-different-updates-only-after-one-explicit-connect',async p=>{await waitRestore(p);await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();assert.equal(await p.getByTestId('worker-service-version').getAttribute('data-version'),'different');assert.equal((await trace(p)).filter(v=>v.method==='worker.connect').length,0);await openLocalGuide(p);assert.equal((await trace(p)).filter(v=>v.method==='compute.connection.connect').length,0);await commitLocalGuide(p,true);await finishLocalGuide(p);await p.waitForFunction(()=>!document.querySelector('[data-testid="worker-service-version"]'));await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();assert.equal(await p.locator('.statusbar').getByText('WSL 已连接',{exact:true}).count(),1);const calls=await trace(p);assert.equal(calls.filter(v=>v.method==='worker.connect').length,0);assert.equal(calls.filter(v=>v.method==='compute.connection.connect').length,1);assert.equal(calls.find(v=>v.method==='compute.connection.connect').data.update,true);safe(calls,1);},{serviceVersion:'different'});
- await check('global-unread-route-is-pending-not-nonexistent',async p=>{assert.equal(await p.getByTestId('run-record-unavailable').count(),1);assert.equal(await p.getByText('找不到该页面',{exact:true}).count(),0);assert.equal(await p.getByTestId('run-record-unavailable').getAttribute('data-observed'),'unconfirmed');assert(!(await trace(p)).some(v=>v.method==='worker.request'));safe(await trace(p));});
- await check('global-healthy-existing-restores-exact-run-without-choosing-project',async p=>{
-  await waitRestore(p);assert.deepEqual((await trace(p)).find(v=>v.method==='worker.restore').data,{scope:'global'});await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();assert.equal(await p.getByTestId('run-record-unavailable').count(),0);assert.doesNotMatch(await p.locator('.title-path').innerText(),/First unrelated|Second unrelated/);assert.equal(await p.evaluate(()=>localStorage.getItem('studio.conversation')),null);const calls=await trace(p);assert.equal(calls.filter(v=>v.method==='worker.connect').length,0);assert(!calls.some(v=>v.method==='conversation.remember'));safe(calls);
+ for(const version of ['current','different','unconfirmed','missing','invalid'])await check('ssh-version-'+version+'-leaves-original-route-readable-without-update',async p=>{
+  await waitRestore(p);await settle(p);await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();
+  const notice=p.getByTestId('worker-service-version');
+  if(version==='current')assert.equal(await notice.count(),0);
+  else{assert.equal(await notice.getAttribute('data-version'),version==='different'?'different':'unconfirmed');assert.equal(await notice.getAttribute('open'),null);await notice.locator('summary').click();const guidance=await notice.innerText();assert.match(guidance,/历史记录可继续读取/);assert.match(guidance,/原 SSH 连接/);assert.match(guidance,/兼容更新会接管已有作业/);assert.doesNotMatch(guidance,/本地 WSL|\/runtimes\/|token|8767/);}
+  assert.doesNotMatch(await p.locator('.title-path').innerText(),/First unrelated|Second unrelated/);
+  assert.equal(await p.evaluate(()=>localStorage.getItem('studio.conversation')),null);
+  assert.deepEqual((await trace(p)).filter(c=>c.method==='worker.restore').map(c=>c.data),[{scope:'global'}]);
+ },{serviceVersion:version});
+ for(const [outcome,reason] of [['unknown',undefined],['disconnected','explicit_binding_missing'],['disconnected','local_compute_retired']])await check('global-'+(reason||outcome)+'-preserves-unconfirmed-route-without-reads',async p=>{
+  await waitRestore(p);await record(p).waitFor();assert.equal(await record(p).getAttribute('data-observed'),'unconfirmed');
+  await settle(p,outcome,reason);await afterPaint(p);
+  assert.equal(await record(p).getAttribute('data-observed'),'unconfirmed');assert.equal(await p.getByText('找不到该页面',{exact:true}).count(),0);
+  assert.equal(await p.evaluate(()=>localStorage.getItem('studio.section')),'task:old-completed-run');
+  assert.deepEqual(readCalls(await trace(p)),[]);
+  if(reason==='local_compute_retired'){
+   assert.match(await status(p).innerText(),/本地 WSL 作业服务已移除/);
+   await record(p).getByRole('button',{name:'恢复原作业服务'}).click();
+   const chooser=p.getByTestId('compute-resource-manager');await chooser.getByText('Saved SSH fixture',{exact:true}).waitFor();
+   assert.equal(await chooser.getByText('Retired local service',{exact:true}).count(),0);assert.equal(await chooser.getByTestId('compute-choice-local').count(),0);
+   await p.keyboard.press('Escape');await chooser.waitFor({state:'detached'});assert.deepEqual(readCalls(await trace(p)),[]);
+  }
  });
- for(const outcome of ['unknown','disconnected'])await check('global-'+outcome+'-retains-route-and-unknown-queue',async p=>{await waitRestore(p);await p.evaluate(status=>window.__test.releaseRestore(status),outcome);await p.waitForTimeout(50);assert.equal(await p.getByTestId('run-record-unavailable').getAttribute('data-observed'),'unconfirmed');assert.equal(await p.getByText('找不到该页面',{exact:true}).count(),0);assert.equal(await p.evaluate(()=>localStorage.getItem('studio.section')),'task:old-completed-run');assert(!(await trace(p)).some(v=>v.method==='worker.request'));assert.match(await p.locator('.queue-empty').innerText(),/状态未知/);safe(await trace(p));});
- await check('global-current-service-empty-is-not-original-record-deleted',async p=>{await waitRestore(p);await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.waitForFunction(()=>document.querySelector('[data-testid="run-record-unavailable"]')?.getAttribute('data-observed')==='current');assert.match(await p.getByTestId('run-record-unavailable').innerText(),/当前连接未返回此记录/);assert.match(await p.getByTestId('run-record-unavailable').innerText(),/不代表记录已被删除/);assert.equal(await p.getByText('找不到该页面',{exact:true}).count(),0);safe(await trace(p));},{emptyRuns:true});
- await check('global-current-run-read-rejection-stays-unconfirmed',async p=>{await waitRestore(p);await p.evaluate(()=>{window.__test.failRuns=true;window.__test.releaseRestore('connected');});await p.waitForFunction(()=>window.__test.runsReads>0);await p.waitForTimeout(50);assert.equal(await p.getByTestId('run-record-unavailable').getAttribute('data-observed'),'unconfirmed');assert.match(await p.locator('.queue-empty').innerText(),/状态未知/);safe(await trace(p));});
- for(const owner of ['chat','task'])await check('saved-'+owner+'-failure-never-calls-global-fallback',async p=>{await p.waitForFunction(()=>window.__test.trace.some(v=>v.method==='worker.restore'));await p.waitForTimeout(50);const calls=await trace(p);assert(!calls.some(v=>v.method==='worker.restore'&&v.data.scope==='global'));assert(!calls.some(v=>v.method==='worker.request'));safe(calls);},{owner});
- await check('late-global-success-does-not-override-newer-explicit-failure',async p=>{
-  await waitRestore(p);
-  await p.evaluate(()=>window.__test.failConnect=true);
-  await openLocalGuide(p);
-  await commitLocalGuide(p);
-  const guide=p.getByTestId('compute-connection-guide');
-  const edgeId='compute.connect-wsl',message='Explicit synthetic failure';
-  const failure=guide.getByRole('alert').getByText(message+' ['+appVersion+'@'+edgeId+']',{exact:true});
-  const unconfirmed=guide.getByRole('status').getByText('尚未确认',{exact:true});
-  await failure.waitFor();
-  await unconfirmed.waitFor();
-  await p.evaluate(async()=>{
-   window.__test.releaseRestore('connected');
-   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  });
-  assert.equal(await failure.isVisible(),true);
-  assert.equal(await unconfirmed.isVisible(),true);
-  assert.equal(await p.getByTestId('current-compute-resource-status').innerText(),'WSL 未连接');
-  const calls=await trace(p);
-  assert.deepEqual(calls.filter(v=>v.method==='diagnostics.frontendError').map(v=>v.data),[{edgeId,message}]);
-  assert(!calls.some(v=>v.method==='worker.request'));
-  assert(!calls.some(v=>v.method==='worker.connect'));
-  safe(calls,1);
+ await check('ssh-empty-list-does-not-claim-deletion',async p=>{
+  await waitRestore(p);await settle(p);await p.waitForFunction(()=>document.querySelector('[data-testid="run-record-unavailable"]')?.dataset.observed==='current');
+  assert.match(await record(p).innerText(),/当前连接未返回此记录/);assert.match(await record(p).innerText(),/不代表记录已被删除/);
+ },{emptyRuns:true});
+ await check('ssh-list-read-rejection-stays-unconfirmed',async p=>{
+  await waitRestore(p);await p.evaluate(()=>{window.__test.failRuns=true;});await settle(p);await p.waitForFunction(()=>window.__test.runsReads>0);await afterPaint(p);assert.equal(await record(p).getAttribute('data-observed'),'unconfirmed');
  });
- await check('explicit-connect-before-settings-wins-without-starting-global-recovery',async p=>{await openLocalGuide(p);await commitLocalGuide(p);await p.waitForFunction(()=>window.__test.trace.some(v=>v.method==='compute.connection.connect'));await p.evaluate(()=>window.__test.releaseState());await finishLocalGuide(p);await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();assert(!(await trace(p)).some(v=>v.method==='worker.restore'));assert.doesNotMatch(await p.locator('.title-path').innerText(),/First unrelated/);safe(await trace(p),1);},{delayState:true});
- await check('late-global-after-settings-edit-cannot-read-or-publish-old-scope',async p=>{await waitRestore(p);await p.getByRole('button',{name:'设置',exact:true}).click();await p.getByRole('button',{name:'计算连接',exact:true}).click();await p.locator('summary').getByText('默认本地服务与已有集群',{exact:true}).click();await p.getByLabel('WSL 发行版',{exact:true}).fill('Changed Ubuntu');await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.waitForTimeout(50);assert(!(await trace(p)).some(v=>v.method==='worker.request'));assert.match(await p.locator('.statusbar').innerText(),/WSL 未连接/);});
- await check('late-global-after-selecting-saved-task-failure-never-falls-back',async p=>{await waitRestore(p);await p.evaluate(()=>{const t=window.__test;t.conversation.taskId='saved-task';t.events.forEach(fn=>fn({method:'studio/taskUpdated',params:{task:t.task}}));t.events.forEach(fn=>fn({method:'studio/conversationUpdated',params:{conversation:t.conversation}}));});await p.getByRole('button',{name:'Saved owner',exact:true}).click();await p.waitForFunction(()=>window.__test.trace.some(v=>v.method==='worker.restore'&&v.data.taskId==='saved-task'));await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.waitForTimeout(50);assert.match(await p.locator('.statusbar').innerText(),/WSL 未连接/);assert.equal(await p.evaluate(()=>localStorage.getItem('studio.section')),'agent-task:saved-task');assert(!(await trace(p)).some(v=>v.method==='worker.request'));assert.equal((await trace(p)).filter(v=>v.method==='worker.restore'&&v.data.scope==='global').length,1);safe(await trace(p));});
- await check('late-global-after-unmount-cannot-start-worker-reads',async p=>{await waitRestore(p);await p.evaluate(()=>{window.unmount();window.__test.releaseRestore('connected');});await p.waitForTimeout(50);assert(!(await trace(p)).some(v=>v.method==='worker.request'));safe(await trace(p));});
- await check('new-connection-must-read-new-scope-before-showing-old-cached-run',async p=>{await waitRestore(p);await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();await p.evaluate(()=>{window.__test.holdRuns=true;window.__test.events.forEach(fn=>fn({method:'studio/workerConnected',params:{}}));});await p.waitForFunction(()=>typeof window.__test.releaseRuns==='function');assert.equal(await p.getByTestId('run-record-unavailable').getAttribute('data-observed'),'unconfirmed');await p.evaluate(()=>window.__test.releaseRuns([]));await p.waitForFunction(()=>document.querySelector('[data-testid="run-record-unavailable"]')?.getAttribute('data-observed')==='current');assert.equal(await p.getByRole('heading',{name:'Original completed run',exact:true}).count(),0);safe(await trace(p));});
- await check('global-pending-and-empty-record-states-have-english-summaries',async p=>{await waitRestore(p);assert.match(await p.getByTestId('run-record-unavailable').innerText(),/Run record awaiting verification/);await p.evaluate(()=>window.__test.releaseRestore('connected'));await p.waitForFunction(()=>document.querySelector('[data-testid="run-record-unavailable"]')?.getAttribute('data-observed')==='current');assert.match(await p.getByTestId('run-record-unavailable').innerText(),/This connection did not return the record/);},{emptyRuns:true,language:'en'});
+ for(const owner of ['chat','task'])await check('saved-'+owner+'-never-reads-through-global-fallback',async p=>{
+  await p.waitForFunction(()=>window.__test.trace.some(row=>row.method==='worker.restore'));await afterPaint(p);
+  const calls=await trace(p);const scoped=calls.filter(row=>row.method==='worker.restore');
+  assert(scoped.length>0);assert(scoped.every(row=>owner==='task'?row.data.taskId==='saved-task':row.data.conversationId==='codex:saved-owner'));
+  assert.deepEqual(readCalls(calls),[]);if(owner==='task')assert.match(await status(p).innerText(),/本地 WSL 作业服务已移除/);
+ },{owner});
+ await check('late-global-receipt-does-not-replace-the-selected-retired-task',async p=>{
+  await waitRestore(p);await p.getByRole('button',{name:'Saved owner',exact:true}).first().click();
+  await p.waitForFunction(()=>window.__test.trace.some(row=>row.method==='worker.restore'&&row.data.taskId==='saved-task'));
+  await settle(p);await afterPaint(p);assert.match(await status(p).innerText(),/本地 WSL 作业服务已移除/);
+  assert.equal(await p.evaluate(()=>localStorage.getItem('studio.section')),'agent-task:saved-task');assert.deepEqual(readCalls(await trace(p)),[]);
+ },{switchToTask:true});
+ await check('late-global-after-unmount-cannot-start-worker-reads',async p=>{
+  await waitRestore(p);await p.evaluate(()=>window.unmount());await settle(p);await afterPaint(p);assert.deepEqual(readCalls(await trace(p)),[]);
+ });
+ await check('new-ssh-observation-must-read-before-showing-old-cached-run',async p=>{
+  await waitRestore(p);await settle(p);await p.getByRole('heading',{name:'Original completed run',exact:true}).waitFor();
+  await p.evaluate(()=>{window.__test.holdRuns=true;window.__test.publishSsh();});await p.waitForFunction(()=>typeof window.__test.releaseRuns==='function');
+  assert.equal(await record(p).getAttribute('data-observed'),'unconfirmed');await p.evaluate(()=>window.__test.releaseRuns([]));
+  await p.waitForFunction(()=>document.querySelector('[data-testid="run-record-unavailable"]')?.dataset.observed==='current');assert.equal(await p.getByRole('heading',{name:'Original completed run',exact:true}).count(),0);
+ });
+ await check('pending-and-empty-record-states-have-english-summaries',async p=>{
+  await waitRestore(p);assert.match(await record(p).innerText(),/Run record awaiting verification/);await settle(p);
+  await p.waitForFunction(()=>document.querySelector('[data-testid="run-record-unavailable"]')?.dataset.observed==='current');assert.match(await record(p).innerText(),/This connection did not return the record/);
+ },{emptyRuns:true,language:'en'});
 }finally{await browser.close();await server.close();await fs.writeFile(path.join(out,'results.json'),JSON.stringify({at:new Date().toISOString(),scope:'Actual React with synthetic IPC, no native or scientific claims',sourceRoot:overlay,passed:results.filter(v=>v.status==='passed').length,failed:results.filter(v=>v.status==='failed').length,results},null,2));}
 console.log(JSON.stringify({passed:results.filter(v=>v.status==='passed').length,failed:results.filter(v=>v.status==='failed').length,output:out}));if(results.some(v=>v.status==='failed'))process.exitCode=1;

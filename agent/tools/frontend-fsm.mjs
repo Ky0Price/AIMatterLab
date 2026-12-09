@@ -42,7 +42,7 @@ const proposalRequest=/(?:给我|请(?:先)?给|为我|出个?|拟定?|列出|�
 const affirmative=/^(?:yes|approved|go ahead|please apply it|do it|apply (?:it|that|the proposal)|确认|同意|可以|(?:好[的]?|可以|同意|确认)?[，,\s]*(?:就)?(?:请执行|按(?:照)?(?:这个|该|刚才的|你的|上面(?:的)?)?方案(?:来|执行|修改|保存|修复|合并)?|这样改)(?:吧)?)[.。!！\s]*$/iu;
 const key=scope=>JSON.stringify([scope.provider,scope.threadId]);
 
-export function createFrontendFsmTools({profile,humanTurn}) {
+export function createFrontendFsmTools({profile,humanTurn,requestApproval}) {
  const turns=new Map();
  const owns=name=>definitions.some(tool=>tool.name===name);
  function recordUserTurn({provider,method,params={}}){
@@ -57,14 +57,22 @@ export function createFrontendFsmTools({profile,humanTurn}) {
   const explicitEdit=!inquiry.test(text)&&!hypothetical.test(text)&&(englishDirective.test(text)||englishReadAndEdit.test(text)||chineseWrite);
   turns.delete(owner);
   if(turns.size>=128)turns.delete(turns.keys().next().value);
-  const edit=topic&&!noWrite.test(text)&&(followUp||explicitEdit);
+  const explicitNoWrite=noWrite.test(text);
+  const edit=topic&&!explicitNoWrite&&(followUp||explicitEdit);
   const asksForPlan=topic&&proposalRequest.test(text)&&!inquiry.test(text);
-  turns.set(owner,{edit,awaitingApproval:asksForPlan||edit&&!followUp});
+  const readOnlyBlocked=explicitNoWrite||inquiry.test(text)||hypothetical.test(text);
+  turns.set(owner,{edit,awaitingApproval:asksForPlan||edit&&!followUp,noWrite:readOnlyBlocked,canReview:!!text&&!readOnlyBlocked&&!proposalRequest.test(text)});
  }
- function call(name,args,scope,{signal}={}){
+ async function call(name,args,scope,{signal}={}){
   if(!owns(name)||!scope.sessionId||!scope.threadId||scope.checkCurrent?.()!==true||signal?.aborted)throw Error('Select the current conversation to use frontend customization');
   if(name===frontendFsmToolNames.read)return profile().read(args);
-  if(!humanTurn(scope)||!turns.get(key(scope))?.edit)return {status:'blocked',code:'frontend_customization_delegation_required',next_step:'Use this tool after the user delegates edits or approves the proposed customization in the current conversation.'};
+  const turn=turns.get(key(scope));
+  if(turn?.noWrite)return {status:'blocked',code:'frontend_customization_delegation_required',next_step:'The current user message requested read-only inspection; do not edit interface controls.'};
+  if(!humanTurn(scope)||!turn?.edit){
+   if(!humanTurn(scope)||!turn?.canReview||!requestApproval)return {status:'blocked',code:'frontend_customization_delegation_required',next_step:'Confirm interface edits with the user before applying.'};
+   if(!await requestApproval(scope,args,{signal}))throw Error('operation_declined_by_user');
+   if(signal?.aborted||scope.checkCurrent?.()!==true||!humanTurn(scope)||turns.get(key(scope))!==turn)throw Error('operation_approval_interrupted');
+  }
   return profile().edit(args);
  }
  return {tools:()=>definitions,owns,recordUserTurn,call};

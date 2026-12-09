@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import type {MagusDftb} from '../../../contracts/dto/runs';
 import type {MagusDftbBinding} from '../../../contracts/dto/resource-tools';
 import {DftbResults} from './MagusDftb';
@@ -22,6 +23,6 @@ export function CollectedDftb({run,files,preview}:{run:Run;files:Asset[];preview
   if(!Array.isArray(q.kpts)||q.kpts.length!==3||!q.kpts.every((k:number)=>positive(k)&&k<=16)||!Number.isFinite(q.pressure_GPa)||!Number.isFinite(q.scc_tol)||q.scc_tol<=0||!positive(q.max_scc_iterations)||!Array.isArray(q.frames)||!q.frames.length||q.frames.length>128||!Array.isArray(q.calls_per_frame)||q.calls_per_frame.length!==q.frames.length||!q.calls_per_frame.every(positive))return null;
   if(!q.frames.every((f:MagusDftb['frames'][number],i:number)=>f.frame===i&&typeof f.formula==='string'&&[f.energy_eV,f.max_force_eV_A,f.scc_error].every(Number.isFinite)&&f.max_force_eV_A>=0&&positive(f.iterations)&&f.iterations<=q.max_scc_iterations&&Math.abs(f.scc_error)<=q.scc_tol*1.00001&&Array.isArray(f.charges_e)&&f.charges_e.length>0&&f.charges_e.length<=256&&f.charges_e.every(Number.isFinite)&&(f.sampled_gap_eV===null||Number.isFinite(f.sampled_gap_eV))))return null;
   if(!Array.isArray(q.reported_sk_files)||q.reported_sk_files.length!==q.frames.length||!q.reported_sk_files.every((row:unknown)=>row===null||Array.isArray(row)&&row.every(n=>pairs.includes(n))))return null;
-  return <><DftbResults report={q}/><details><summary>{t('各帧日志列出的 SKF')}</summary>{q.reported_sk_files.map((row:string[]|null,i:number)=><p key={i}>{i+1} · {row?.length?row.map(n=>n.slice(base.length)).join(', '):'—'}</p>)}</details><details><summary>{t('每帧 DFTB+ 启动次数')}</summary>{q.calls_per_frame.map((n:number,i:number)=><span key={i}>{i+1}: {n}　</span>)}</details></>;
+  return <><DftbResults report={q}/><Disclosure summary={<> {t('各帧日志列出的 SKF')}</>}>{q.reported_sk_files.map((row:string[]|null,i:number)=><p key={i}>{i+1} · {row?.length?row.map(n=>n.slice(base.length)).join(', '):'—'}</p>)}</Disclosure><Disclosure summary={<> {t('每帧 DFTB+ 启动次数')}</>}>{q.calls_per_frame.map((n:number,i:number)=><span key={i}>{i+1}: {n}　</span>)}</Disclosure></>;
  }catch{return null;}
 }

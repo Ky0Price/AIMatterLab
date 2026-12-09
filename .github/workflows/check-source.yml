@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ steps.manual-ref.outputs.ref }}
+          # The frontend builder remaps anchors from an archived commit.
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify manual source revision
         if: github.event_name == 'workflow_dispatch'
@@ -57,12 +59,43 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Install pinned official DSH test dependencies
+      - name: Check repository policy
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ steps.manual-ref.outputs.ref }}
+        run: |
+          ref="$GITHUB_REF"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ ! -f scripts/check-repository-policy.mjs ]]; then
+              echo 'Repository policy check is unavailable at this historical revision.'
+              exit 0
+            fi
+            ref="$REQUESTED_REF"
+          fi
+          if [[ "$ref" == refs/tags/* ]]; then
+            node scripts/check-repository-policy.mjs "--tag=${ref#refs/tags/}"
+          else
+            node scripts/check-repository-policy.mjs
+          fi
+      - name: Test repository and documentation checks
+        shell: bash
+        run: |
+          for test_file in tests/integration/repository-policy.test.mjs tests/integration/doc-links.test.mjs; do
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f "$test_file" ]]; then
+              node --test "$test_file"
+            fi
+          done
+      - name: Install pinned source-check dependencies
         shell: bash
         run: |
           packages="$(node --input-type=commonjs <<'NODE'
+          const {existsSync} = require('node:fs')
           const {devDependencies} = require('./package.json')
-          for (const name of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-mcp-client']) {
+          const names = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-mcp-client']
+          if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || existsSync('scripts/check-repository-policy.mjs')) {
+            names.push('typescript')
+          }
+          for (const name of names) {
             const version = devDependencies?.[name]
             if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
               throw new Error(`Expected an exact ${name} version in package.json`)
@@ -74,6 +107,68 @@ jobs:
           mapfile -t specs <<< "$packages"
           npm install --prefix .studio/agent-runtimes/dsh --no-save --package-lock=false \
             --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org "${specs[@]}"
+          if [[ -d .studio/agent-runtimes/dsh/node_modules/typescript ]]; then
+            mkdir -p node_modules
+            ln -s ../.studio/agent-runtimes/dsh/node_modules/typescript node_modules/typescript
+          fi
+      - name: Check generated frontend files and affected source contracts
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! -f scripts/check-repository-policy.mjs ]]; then
+            exit 0
+          fi
+          node scripts/fsm/build-canvas.mjs --portable --check
+
+          base=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base="$PR_BASE"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]]; then
+            base="$PUSH_BASE"
+          fi
+          if [[ ! "$base" =~ ^[a-fA-F0-9]{40}$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base=""
+          fi
+          # Tags and manual checks without a comparison base exercise all of these bounded checks.
+          affected() {
+            [[ -z "$base" ]] || ! git diff --quiet "$base" HEAD -- \
+              .github/workflows/check-source.yml package.json "$@"
+          }
+          if affected frontend/ contracts/frontend/ developer/frontend-state-machine.html scripts/fsm/ scripts/test-node.mjs \
+            agent/context/user-interface-guide.mjs agent/context/user-interface-guide.json \
+            desktop/platform/frontend-error-log.mjs tests/contracts/frontend-operation-diagnostics.test.mjs \
+            tests/helpers/frontend-component-loader.mjs; then
+            node scripts/test-node.mjs --file=tests/contracts/frontend-operation-diagnostics.test.mjs
+          fi
+          if affected desktop/ backend/main/ agent/ contracts/dto/ contracts/transport-policy.mjs \
+            contracts/compute/ contracts/workflows/ frontend/api/ frontend/features/workflows/workflow-catalog.mjs scripts/test-node.mjs \
+            tests/contracts/ipc-and-ownership-contracts.test.mjs tests/agent/mcp-provider-proxy.test.mjs \
+            tests/backend/conversation-resource-access.test.mjs tests/backend/managed-compute-resources.test.mjs \
+            tests/backend/spec-submit-attempt-invariants.test.mjs tests/integration/spec-run-source-invariants.test.mjs \
+            tests/desktop/desktop-shutdown.test.mjs tests/helpers/historical-properties.mjs; then
+            node scripts/test-node.mjs \
+              --file=tests/contracts/ipc-and-ownership-contracts.test.mjs \
+              --file=tests/agent/mcp-provider-proxy.test.mjs \
+              --file=tests/backend/conversation-resource-access.test.mjs \
+              --file=tests/backend/managed-compute-resources.test.mjs \
+              --file=tests/backend/spec-submit-attempt-invariants.test.mjs \
+              --file=tests/desktop/desktop-shutdown.test.mjs \
+              --file=tests/integration/spec-run-source-invariants.test.mjs
+          fi
+          # Windows tests observe a native junction when file symlinks need privilege.
+          # Run the same immutable database proof here with real POSIX UID and file symlink.
+          if affected backend/main/compute/existing-worker.mjs tests/backend/workspace-and-task-records.test.mjs; then
+            node --test --test-name-pattern=existing-data-root tests/backend/workspace-and-task-records.test.mjs
+          fi
+          if affected backend/worker/studio_worker/infrastructure/util.py backend/worker/tests/test_stable_file_snapshot.py; then
+            python3 -B -m unittest discover -s backend/worker/tests -p test_stable_file_snapshot.py
+          fi
+          if affected backend/worker/ scripts/test-worker.mjs; then
+            node scripts/test-worker.mjs --pattern=test_launch_protocol.py
+            node scripts/test-worker.mjs --pattern=test_cluster_concurrency.py
+            python3 -m unittest discover -s backend/worker/tests -p test_execution_findings.py -k bias
+          fi
       - name: Check contracts, developer kit, links, frontend canvas and bundled guidance
         run: |
           node scripts/sync-tool-contracts.mjs --check

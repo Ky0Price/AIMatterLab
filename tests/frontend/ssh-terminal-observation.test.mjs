@@ -1,4 +1,5 @@
 import * as humanInput from '../../frontend/features/terminal/human-input.mjs';
+import * as terminalTabs from '../../frontend/features/terminal/terminal-tabs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ const source=fs.readFileSync(new URL('../../frontend/features/terminal/SshConnec
 const appearanceSource=compile(fs.readFileSync(new URL('../../frontend/features/terminal/terminal-appearance.ts',import.meta.url),'utf8'));
 const types={exports:{}};
 new Function('module','exports',compile(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8')))(types,types.exports);
-const connection={connectionId:'connection',status:'authenticated'},shell={sessionId:'shell',connectionId:'connection',owner:'human',ownerEpoch:1,alive:true};
+const connection={connectionId:'connection',status:'authenticated',authentication:'verified'},shell={sessionId:'shell',connectionId:'connection',owner:'human',ownerEpoch:1,alive:true};
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
 // Execute the actual child component and its effects; no duplicated read loop.
@@ -26,6 +27,7 @@ function fixture(t,invoke,initial={}){
  class ResizeObserver{constructor(fn){resize=fn;}observe(){}disconnect(){}}
  const jsx=(type,props)=>({type,props}),module={exports:{}},require=name=>{
   if(name==='./human-input.mjs')return humanInput;
+   if(name==='./terminal-tabs.mjs')return terminalTabs;
   if(name==='./terminal-appearance')return appearanceModule.exports;
   if(name==='react')return {useRef,useEffect};
   if(name==='react/jsx-runtime')return {jsx,jsxs:jsx};
@@ -44,7 +46,7 @@ function fixture(t,invoke,initial={}){
 }
 
 for(const privateLogin of [false,true])test('appearance updates the open '+(privateLogin?'private login':'SSH shell')+' without changing the channel',async t=>{
- const f=fixture(t,async(method)=>method.endsWith('Resize')||method.endsWith('.resize')?{}:{...shell,output:'',cursor:0},privateLogin?{connection:{...connection,status:'authenticating'},shell:undefined}:{});
+ const f=fixture(t,async(method)=>method.endsWith('Resize')||method.endsWith('.resize')?{}:{...shell,output:'',cursor:0},privateLogin?{connection:{...connection,status:'authenticating',authentication:'pending'},shell:undefined}:{});
  const view=f.views[0],resizeMethod=privateLogin?'compute.sshConnection.authResize':'sharedTerminal.resize';
  const before=f.calls.filter(call=>call.method===resizeMethod).length;
  assert.equal(view.options.fontSize,13);

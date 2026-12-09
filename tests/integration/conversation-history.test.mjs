@@ -113,6 +113,33 @@ test('native history projection keeps a terminal turn and its full text during l
  });
 });
 
+for(const source of ['native','native fallback','stored'])test(`a late live tool start cannot erase the ${source} tool receipt or its detail`,async t=>{
+ const pending={id:'same-tool',type:'mcpToolCall',tool:'describe_engine',status:'inProgress'};
+ const completed={...pending,status:'completed',result:{content:[{type:'text',text:'engine description'}]}};
+ const saved={id:'same-turn',status:'completed',items:[completed]};
+ const turn={...saved,status:'inProgress',items:[pending]};
+ const provider=source==='stored'?'deepseek':'codex';
+ const {records,agents,history}=fixture(t,async(method,params)=>{
+  assert.equal(params.threadId,chat.threadId);
+  if(method==='thread/turns/list')return {data:[saved],nextCursor:null};
+  assert.equal(method,'thread/items/list');
+  assert.equal(params.turnId,saved.id);
+  if(source==='native fallback')throw Object.assign(Error('Method not supported'),{rpcResponse:true,rpcCode:-32601});
+  return {data:[{turnId:saved.id,item:completed}],nextCursor:null};
+ });
+ const chat=records.remember({provider,threadId:'tool-history-'+source});
+ agents.historySession=(p,id)=>p===provider&&id===chat.threadId?{turn}:null;
+ agents.readLocalConversationHistory=async(p,id)=>({id,provider:p,turns:[saved]});
+ const page=await history.page({conversationId:chat.id});
+ assert.equal(page.turns[0].status,'completed');
+ assert.equal(page.turns[0].items[0].status,'completed');
+ assert.equal(page.turns[0].items[0].result,undefined);
+ const anchor={conversationId:chat.id,turnId:saved.id,itemId:completed.id};
+ const detail=await history.detail(anchor);
+ assert.equal(detail.status,'completed');
+ assert.deepEqual(detail.result,completed.result);
+});
+
 test('local DSH first page, stable before cursor, precise Chinese and job searches, deletion and reversible archive',async t=>{
  const {catalog,records,history,agents}=fixture(t),chat=records.remember({provider:'deepseek',threadId:'saved-dsh',projectId:'research',name:'温度扫描'});
  const other=records.remember({provider:'deepseek',threadId:'other-project',projectId:'separate',name:'另一项目'});
@@ -169,9 +196,10 @@ test('saved display pages refresh after receipt changes, remote catalog writes, 
  if(catalog.readRevision()!=null)assert.equal(physicalReads,1);
 
  catalog.put(toolAttemptNamespace,toolCallId,{toolCallId,provider,threadId,chatTurnId:'fixture-turn',toolName:'submit_compute_run',
-  resourceId:'resource',runId:'run',kind:'cluster-run',sourceId:'worker-source',projectId:'project',attemptId:'attempt',state:'observed',jobId:'82'});
+  resourceId:'resource',runId:'run',kind:'cluster-run',sourceId:'worker-source',projectId:null,workerProjectId:'workflow-scope-'+'a'.repeat(48),attemptId:'attempt',state:'observed',jobId:'82'});
  assert.equal(read()[1].status,'submitted');
  assert.equal(read()[1].originalRun.jobId,'82');
+ assert.equal(read()[1].originalRun.projectId,'workflow-scope-'+'a'.repeat(48));
 
  const writer=new Catalog(root);
  try{

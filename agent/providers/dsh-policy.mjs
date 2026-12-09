@@ -1,18 +1,22 @@
-import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
+import {managedComputeCapabilities,subagentReadOnlyTools,workflowDraftToolName} from '../../contracts/agent/managed-compute-capabilities.mjs';
 // Loaded only by the official DSH CLI in AIMatterLab's isolated profile.
 import {createHash,randomUUID} from 'node:crypto';
 
-function providerToolSchema(tool){const schema=structuredClone(tool.inputSchema);if(tool.name==='present_task'){const items=schema.properties?.steps?.items,object=items?.anyOf?.find(v=>v.type==='object');if(object)schema.properties.steps.items=object;}return schema;}
+function providerToolSchema(tool){const schema=structuredClone(tool.inputSchema);if(tool.name==='present_task'||tool.name===workflowDraftToolName){const items=schema.properties?.steps?.items,object=items?.anyOf?.find(v=>v.type==='object');if(object)schema.properties.steps.items=object;}return schema;}
 
 export const name='studio-dsh-policy';
 export const inject=['tools','systemPrompt','appReady','llm','agents','sessionPersistence'];
-const READ=new Set(['lookup_user_interface_guide','search_software_docs','read_software_docs','search_scientific_literature','project_skill_catalog','read_project_skill','write_project_skill','describe_engine','inspect_compute_resource','compute_readiness','discover_local_environments','read_project_input','read_pygas_workflow','read_custom_cv','scientific_skill_catalog','read_scientific_skill','diagnose_tools','suggest_parameters','search_materials_project','list_source_projects','inspect_source_project','inspect_pygas_catalog','inspect_environment_api','collect_cluster_artifacts','read_cluster_input','read_cluster_result','read_cluster_skill','cluster_browse','list_clusters','probe_cluster','cluster_run_status','cluster_read_log','list_workflows','list_projects','list_environments','list_runs','probe_environment','read_runtime_guide','run_status','read_log','collect_artifacts','inspect_asset','read_run_input','read_artifact','list_shared_terminals','read_shared_terminal','write_shared_terminal']);
-const DRAFT=new Set(['copy_project_inputs','find_local_input_files','import_workflow_input','draft_local_environment','propose_custom_cv','import_materials_project','create_structure','render_pygas_workflow','present_task','draft_cluster_setup','prepare_cluster_run','create_workflow','prepare_run','resume_run','write_project_input']);
+const READ=new Set(['lookup_user_interface_guide','search_software_docs','read_software_docs','search_scientific_literature','project_skill_catalog','read_project_skill','write_project_skill','describe_engine','inspect_compute_resource','compute_readiness','discover_local_environments','read_project_input','read_pygas_workflow','read_custom_cv','scientific_skill_catalog','read_scientific_skill','diagnose_tools','suggest_parameters','search_materials_project','list_source_projects','inspect_source_project','inspect_pygas_catalog','inspect_environment_api','collect_cluster_artifacts','read_cluster_input','read_cluster_result','read_cluster_skill','cluster_browse','list_clusters','probe_cluster','cluster_run_status','cluster_read_log','list_workflows','list_projects','list_environments','list_runs','probe_environment','read_runtime_guide','run_status','read_log','collect_artifacts','inspect_asset','read_run_input','read_artifact','list_shared_terminals','read_shared_terminal','write_shared_terminal','preview_roadmap','roadmap_status']);
+const DRAFT=new Set(['copy_project_inputs','find_local_input_files','import_workflow_input','draft_local_environment','propose_custom_cv','import_materials_project','create_structure','render_pygas_workflow','present_task','draft_cluster_setup','prepare_cluster_run','create_workflow','prepare_run','resume_run','revise_run','write_project_input']);
 const EXECUTE=new Set(['validate_run','submit_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']);
 const MANAGED=new Set(managedComputeCapabilities.dshVisible);
 const prefix='mcp__gpusampling__';
 export const DSH_QUESTION_TOOL=prefix+'ask_user_question';
 export const DSH_CONTROL_METHOD='studio/dshControl';
+export const DSH_SUBAGENT_TOOLS=Object.freeze(['subagent','list_agents','send_message','interrupt_agent']);
+const DSH_SUBAGENT_TOOL_SET=new Set(DSH_SUBAGENT_TOOLS);
+const SUBAGENT_READ_ONLY_SET=new Set(subagentReadOnlyTools);
+const isSubagentAllowedTool=name=>name==='send_message'||(typeof name==='string'&&name.startsWith(prefix)&&SUBAGENT_READ_ONLY_SET.has(name.slice(prefix.length)));
 export function dshToolCallId(sessionId,turn,step,callId){
  if(typeof sessionId!=='string'||!Number.isSafeInteger(turn)||!Number.isSafeInteger(step)||typeof callId!=='string'||!callId)return;
  return 'dsh-call-'+createHash('sha256').update(JSON.stringify([sessionId,turn,step,callId])).digest('hex');
@@ -24,7 +28,7 @@ const questionSchema={type:'object',additionalProperties:false,required:['questi
  }}}
 }};
 const questionDescription='Ask the user to choose one option in the chat input area. Give distinct labels and optional short descriptions. A custom answer is also available. Wait for the submitted answer and continue the same task. Use when their choice is needed, not when the request already determines an option. Do not request credentials or use this tool to change authorization.';
-export function dshToolAllowed(name,workflow){return READ.has(name)||MANAGED.has(name)||['review_conversation_title','setup_base_workspace','draft_local_environment','draft_cluster_setup','read_frontend_customization','edit_frontend_customization'].includes(name)||workflow===true&&(DRAFT.has(name)||EXECUTE.has(name));}
+export function dshToolAllowed(name,_workflow){return name===workflowDraftToolName&&!_workflow||READ.has(name)||MANAGED.has(name)||DRAFT.has(name)||EXECUTE.has(name)||['review_conversation_title','setup_base_workspace','read_frontend_customization','edit_frontend_customization'].includes(name);}
 export function checkDshInventory(names,expected){if(!Array.isArray(names)||names.some(n=>typeof n!=='string'||!expected.has(n))||names.length!==expected.size||new Set(names).size!==expected.size)throw Error('DSH tool inventory differs from the verified AIMatterLab capability set');return names;}
 function send(method,params){process.stdout.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n');}
 const textResult=value=>({content:[{type:'text',text:JSON.stringify(value)}]});
@@ -111,6 +115,13 @@ export async function apply(ctx,config){
 
 async function installPolicy(ctx,config){
  const expected=new Set(),openTurns=installTurnControl(ctx,steerDshAgent);let next=0;
+ let delegationDepthOf=null;
+ if(config.subagents){
+  for(const toolName of DSH_SUBAGENT_TOOLS)expected.add(toolName);
+  if(typeof config.subagentModule!=='string'||!config.subagentModule)throw Error('DSH subagent runtime module is required when subagents are enabled');
+  ({delegationDepthOf}=await import(config.subagentModule));
+  if(typeof delegationDepthOf!=='function')throw Error('Invalid DSH subagent runtime module');
+ }
  const rpc=async(method,params,signal)=>{
   if(!config.workerUrl)throw Error('Scientific tools are unavailable');
   const id=++next;
@@ -158,14 +169,40 @@ async function installPolicy(ctx,config){
    }}));
   }
  }
- const inventory=(scope,toolSet)=>checkDshInventory(ctx.tools.schemas(scope,toolSet).map(t=>t.name),expected);
- ctx.tools.guard(exec=>expected.has(exec.name??exec.tool?.name)?undefined:'Only the verified AIMatterLab tools are available');
+  const inventory=(scope,toolSet)=>checkDshInventory(ctx.tools.schemas(scope,toolSet).map(t=>t.name),expected);
+ const staticSubagent=Boolean(config.subagentMode);
+ const isChildSubagent=agent=>staticSubagent||(config.subagents&&delegationDepthOf&&agent&&delegationDepthOf(agent)>0);
+ ctx.tools.guard(exec=>{
+  const toolName=exec.name??exec.tool?.name;
+  if(!expected.has(toolName))return 'Only the verified AIMatterLab tools are available';
+  if(isChildSubagent(exec.agent)){
+   if(toolName===DSH_QUESTION_TOOL||toolName===prefix+'delegate_subagent'||(toolName!=='send_message'&&DSH_SUBAGENT_TOOL_SET.has(toolName)))return 'Read-only subagent cannot invoke mutating or recursive tools';
+   if(staticSubagent&&toolName==='send_message')return 'Read-only subagent cannot invoke mutating or recursive tools';
+   if(!isSubagentAllowedTool(toolName))return 'Read-only subagent cannot invoke mutating or recursive tools';
+  }
+  return undefined;
+ });
  const instructions=config.interactiveQuestions?config.instructions+'\n\nUse '+DSH_QUESTION_TOOL+' for a choice between plausible queues, approaches, or other next steps when the user’s preference is needed. For an ambiguous hosted compute resource, call acquire_compute_resource. AIMatterLab opens the resource picker while the tool waits. A submitted option explicitly choosing a listed resource in a general question also identifies the target. Continue the original acquisition using target_selected.retry. Use a custom answer to guide the next action.':config.instructions;
  ctx.systemPrompt.section({name:'studio:instructions',order:0,text:instructions,interpolate:false,complete:true});
- ctx.on('system-prompt/assemble',async(assembly,context,next)=>{inventory(context.scope,context.toolSet);return next();});
+ if(staticSubagent||(config.subagents&&delegationDepthOf)){
+  ctx.systemPrompt.context({
+   name:'studio:subagent-readonly',
+   order:1,
+   text:context=>isChildSubagent(context.agent)
+    ?'You are a read-only AIMatterLab subagent (depth 1). Only call read-only inspection, documentation, skill, and diagnostic tools, and report concise factual findings. Mutating, write, execution, approval, and recursive subagent tools are blocked.':''
+  });
+ }
+ ctx.on('system-prompt/assemble',async(assembly,context,next)=>{
+  if(isChildSubagent(context.agent)){
+   const names=ctx.tools.schemas(context.scope,context.toolSet).map(t=>t.name);
+   if(names.some(n=>typeof n!=='string'||!expected.has(n)))throw Error('DSH subagent tool inventory violates policy');
+   return next();
+  }
+  inventory(context.scope,context.toolSet);return next();
+ });
  ctx.on('agent/assistant-stream',({agent,frame})=>{
   const active=openTurns.get(agent.session);
   if(active&&frame.type==='chunk'&&frame.chunk?.type==='text-delta')send('studio/dshText',{sessionId:String(agent.session.id),turn:active.turn,attemptId:frame.attemptId,text:frame.chunk.text});
  });
- ctx.effect(()=>ctx.appReady.onReady(async()=>{try{const tools=inventory(),models=await Promise.all((config.models||[]).map(id=>ctx.llm.resolveModelInfo(config.modelProvider||'deepseek-official',id)));send('studio/dshIsolation',{status:'verified',tools,nativeTools:0,models});}catch(error){send('studio/dshIsolation',{status:'failed',...(config.modelProvider?{message:String(error.message).replaceAll(process.env.STUDIO_MODEL_API_KEY||'\0','[REDACTED]').slice(0,500)}:{})});}}),'studio-dsh.readiness');
+ ctx.effect(()=>ctx.appReady.onReady(async()=>{try{const tools=inventory(),verifiedSubagentTools=tools.filter(n=>DSH_SUBAGENT_TOOL_SET.has(n)),models=await Promise.all((config.models||[]).map(id=>ctx.llm.resolveModelInfo(config.modelProvider||'deepseek-official',id)));send('studio/dshIsolation',{status:'verified',tools,nativeTools:verifiedSubagentTools.length,verifiedSubagentTools,subagentMode:staticSubagent,models});}catch(error){send('studio/dshIsolation',{status:'failed',...(config.modelProvider?{message:String(error.message).replaceAll(process.env.STUDIO_MODEL_API_KEY||'\0','[REDACTED]').slice(0,500)}:{})});}}),'studio-dsh.readiness');
 }

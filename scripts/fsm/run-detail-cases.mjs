@@ -77,6 +77,54 @@ function selectTextLine(element,needle){
 }
 
 export async function runDetailCases({check}){
+ await check('experience-local-aoti-validation-scope-history',async page=>{
+  const oldScope='serialized bias ABI and sampled finite differences; target-engine and restart parity require run evidence';
+  const newScope='serialized AOTI bias ABI checks only, finite differences not_run; target-engine and restart parity require run evidence';
+  const legacySummary='旧 AOTI 回执未记录独立有限差分。';
+  const historicalLabel='历史验证回执原文';
+  const passedArtifact={status:'passed',artifact_status:'passed',scientific_status:'not_run'};
+  const cases=[
+   {name:'Legacy AOTI',file:'bias.pt2',summary:legacySummary,historical:true,validation:{...passedArtifact,scope:oldScope,derivatives:null}},
+   {name:'Current AOTI',file:'bias.pt2',summary:newScope,validation:{...passedArtifact,scope:newScope,derivatives:{status:'not_run',reason:'AOTI ABI only'}}},
+   {name:'Sampled TorchScript',file:'bias.pt',summary:oldScope,validation:{...passedArtifact,scope:oldScope,
+    derivatives:{status:'passed',device:'cuda',force_max_abs_error:0.000001,virial_max_abs_error:0.000002,force_checked_atom_indices:[0,2]}}},
+  ];
+  await page.evaluate(()=>{
+   window.showBiasValidation=async(fixture,surface)=>{
+    const f=window.__test;
+    const run={...f.run,id:fixture.name.replaceAll(' ','-'),name:fixture.name,status:'ready',engine:'bias.validate',
+     parameters:{mode:'static',bias_file:fixture.file},inputs:{[fixture.file]:'/fixture/'+fixture.file},validation:fixture.validation};
+    if(surface==='detail')return window.renderTest('RunDetail',{run,sourceScope:'fixture-validation',connected:false,onError:error=>{throw error;},onRefresh(){}});
+    f.responses={'/api/run/status':({data})=>{if(data.run_id!==run.id)throw Error('Unexpected run identity');return run;}};
+    const task={id:'scope-'+run.id,provider:'codex',threadId:'fixture-bias',title:'Fixture Bias Flow',parameters:{engine:run.engine},
+     steps:[],parameterRevision:1,artifacts:[{id:run.id,kind:'run',preparedRevision:1}]};
+    return window.renderTest('AgentTaskPage',{task,worker:true,runSourceScope:'fixture-validation',environments:[],theme:'light',
+     onError:error=>{throw error;},onReview(){},onRun(){},onCluster(){},onSetup(){},onReplace(){},onAgent(){},onRefresh(){}});
+   };
+  });
+  const show=(fixture,surface)=>page.evaluate(({fixture,surface})=>window.showBiasValidation(fixture,surface),{fixture,surface});
+  for(const fixture of cases){
+   await show(fixture,'detail');
+   await page.getByRole('heading',{name:fixture.name,exact:true}).waitFor();
+   await page.getByRole('tab',{name:'概览',exact:true}).click();
+   const checks=page.locator('.run-checks');
+   assert.equal(await checks.locator(':scope > p').first().innerText(),fixture.summary);
+   const original=checks.getByText(historicalLabel,{exact:true});
+   assert.equal(await original.isVisible(),false);
+   const disclosure=checks.locator('details').first();
+   await disclosure.locator('summary').press('Enter');
+   assert.equal(await original.isVisible(),!!fixture.historical);
+   assert.deepEqual(JSON.parse(await disclosure.locator('pre').first().innerText()),fixture.validation);
+   if(fixture.historical)await captureState(page,'work.run','作业详情在标明历史原文的验证详情中保留原始 AOTI 回执');
+
+   await show(fixture,'workflow');
+   const workflow=page.getByTestId('workflow-run-history');
+   await workflow.getByText('输入契约检查 · passed · '+fixture.summary,{exact:true}).waitFor();
+   if(fixture.historical)assert.equal(await workflow.getByText(oldScope,{exact:false}).count(),0);
+  }
+  assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>/\/api\/run\/(submit|validate)$/.test(call.data?.target))),false);
+ });
+
  await check('fsm-experience-cluster-unknown-submission-requires-original-status',async page=>{
   await page.clock.install();
   await clusterDetail(page,'ready');

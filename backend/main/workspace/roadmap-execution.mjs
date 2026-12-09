@@ -59,7 +59,8 @@ function registeredGroup(ref,groups,packages){
  return {definition_text:group.definition_text,features};
 }
 
-export function createRoadmapController({worker,current,getSettings,getTask,catalog,groups,packages,assertIdle,confirm,allocateWorkspace,sessionWorkspace=()=>null,completed,sources=()=>[]}){
+export function createRoadmapController({worker,current,getSettings,getTask,catalog,groups,packages,assertIdle,confirm,approvePaidQueue,allocateWorkspace,sessionWorkspace=()=>null,toolExecutionTarget=()=>null,completed,sources=()=>[],getPresetOverlay=()=>null}){
+
  const scope=createVerifiedWorkerScope({worker,current,getSettings,label:'Roadmap',allowSsh:true});
  const pendingObservations=new Set();
  function owned(taskId){
@@ -77,7 +78,7 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   const config=task.deployment?.config;
   const remote=worker.identity?.kind==='ssh';
   if(!task.roadmap||config?.target!==(remote?'cluster':'local')||!task.deployment.workerBinding||!sameWorkerBinding(task.deployment.workerBinding,worker))throw Error('请先保存所选计算资源，并连接此流程的原作业服务。');
-  if(config.localPurpose==='compute'&&(remote||!config.projectId||worker.connection?.health?.local_compute_schema!==1))throw Error('正式本地计算需要已授权项目及支持硬配额的本地作业服务。');
+  if(config.localPurpose==='compute'&&(remote||worker.connection?.health?.local_compute_schema!==1))throw Error('正式本地计算需要支持硬配额的本地作业服务。');
   const existing=remote&&task.workspaceChoice==='pending'?sessionWorkspace(task):null;
   if(task.workspaceChoice==='pending'&&!existing)throw Error('请先选择此流程的工作区。');
   let parameters=structuredClone(task.parameters);
@@ -89,7 +90,9 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   if(!environments||typeof environments!=='object'||Array.isArray(environments)||Object.entries(environments).some(([key,id])=>!task.roadmap.steps.some(step=>step.id===key)||typeof id!=='string'||!id.length||id.length>128))throw Error('Invalid per-node environment selection');
   const group=task.roadmap.tool_group?registeredGroup(task.roadmap.tool_group,groups,packages):null;
   if(group)validateRoadmap(withRoadmapPrerequisites(task.roadmap,JSON.parse(group.definition_text).steps));
+  const presetOverlay=getPresetOverlay?.();
   return {task_id:task.id,name:task.name,original_request:task.request||task.name,
+   ...presetOverlay?{preset_overlay:presetOverlay}:{},
    workspace:existing?{choice:'session',id:existing.workspace_id,root:existing.path}:{
     choice:task.workspaceChoice??null,id:task.workspace?.id??null,root:task.workspace?.root??null},
    revision:{parameters:task.parameterRevision||0,deployment:task.deployment.revision},
@@ -98,16 +101,28 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
     ...(remote?{cluster_id:config.targetId,resources:Object.fromEntries(Object.entries(config.resources).filter(([key,v])=>v!==''&&(!config.queueSelection||!['queue','account'].includes(key)))),
       conversation:{provider:task.provider,thread_id:task.threadId}}:{environment_id:config.targetId,...config.localPurpose==='compute'?{local_resources:{cpus:config.resources.cpus,memory_mb:config.resources.memory_mb}}:{}})}};
  }
- async function authorizePlan(task,source,guard){
-  if(source.target.project_id)return source;
+ function privateToolTarget(task,source){
+  if(!source.target.cluster_id||!source.roadmap.steps.some(step=>step.tool?.startsWith('private.')))return null;
+  const target=toolExecutionTarget(task);
+  if(!target?.resourceId||!target.workspaceId)throw Error('请核对此流程原 SSH 资源的工具工作区。');
+  return target;
+ }
+ async function authorizePlan(task,source,guard,toolTarget,onBilling=()=>{}){
   const graph=source.roadmap,remote=!!source.target.cluster_id;
   const localInputs=graph.resources.filter(file=>graph.inputs.includes(file.id))
    .flatMap(file=>[parameterValue(source.parameters,file.field)].flat())
    .filter(file=>typeof file==='string'&&file);
+  let userSeconds=source.target.max_seconds;
   const projectId=await ensureWorkflowDeploymentScope(worker,task,validDeployment(task.deployment.config),{
-   engines:graph.steps.map(step=>step.tool),localInputs,environments:remote?[]:Object.values(source.node_environments),
+   ...toolTarget,engines:graph.steps.map(step=>step.tool),localInputs,environments:remote?[]:Object.values(source.node_environments),
+   approvePaidQueue:async review=>{
+    const exact={...review,nodes:graph.steps.map(step=>step.id),task_revision:source.revision};
+    const result=await approvePaidQueue?.(task,exact,guard);
+    guard();if(result?.authorization){userSeconds=result.user_max_seconds;onBilling(result);}
+    return result;
+   },
   },guard);
-  return {...source,target:{...source.target,project_id:projectId}};
+  return {...source,target:{...source.target,project_id:projectId,max_seconds:userSeconds}};
  }
  async function start(taskId){
   deploymentOwner(taskId);
@@ -230,21 +245,23 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   async preview(value){
    request(value,['taskId','environments']);const ticket=await start(value.taskId),task=deploymentOwner(value.taskId),source=plan(task,value.environments);
    assertGraphDefinition(worker.connection.health,source);
-   const guard=()=>{ticket.assert();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source))throw Error('流程已修改，请重新核对。');};
-   const result=await post('preview',await authorizePlan(task,source,guard));guard();
+   const toolTarget=privateToolTarget(task,source);
+   const guard=()=>{ticket.assert();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source)||!equal(privateToolTarget(task,source),toolTarget))throw Error('流程或工具工作区已修改，请重新核对。');};
+   let billing;const result=await post('preview',await authorizePlan(task,source,guard,toolTarget,value=>{billing=value;}));guard();
    if(result.task_id===value.taskId&&Array.isArray(result.missing_tools)&&result.missing_tools.length)return result;
    if(!hash(result.snapshot_sha256)||result.snapshot?.task_id!==value.taskId)throw Error('流程快照尚未核对。');
-   return result;
+   if(billing){const {assertCurrent,...view}=billing;assertCurrent();return {...result,billing:view};}return result;
   },
   async confirm(value,event){
    request(value,['taskId','snapshotSha256','environments',...Object.hasOwn(value,'retryReceipt')?['retryReceipt']:[]]);if(!hash(value.snapshotSha256)||Object.hasOwn(value,'retryReceipt')&&!hash(value.retryReceipt))throw Error('Reviewed snapshot required');
    assertIdle();const ticket=await start(value.taskId),task=deploymentOwner(value.taskId),source=plan(task,value.environments);
    assertGraphDefinition(worker.connection.health,source);
-   const guard=()=>{ticket.assert();assertIdle();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source))throw Error('流程已修改，请重新核对。');};
-   const authorized=await authorizePlan(task,source,guard),review=await post('preview',authorized);guard();
+   const toolTarget=privateToolTarget(task,source);
+   const guard=()=>{ticket.assert();assertIdle();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source)||!equal(privateToolTarget(task,source),toolTarget))throw Error('流程或工具工作区已修改，请重新核对。');};
+   let billing;const authorized=await authorizePlan(task,source,guard,toolTarget,value=>{billing=value;}),review=await post('preview',authorized);guard();
    if(review.snapshot_sha256!==value.snapshotSha256||review.snapshot?.task_id!==value.taskId)throw Error('输入、参数或工具版本已变化，请重新核对。');
    if(value.retryReceipt!==undefined&&value.retryReceipt!==review.retry_receipt)throw Error('失败检查回执已变化，请重新核对。');
-   if(!await confirm(review,event))return null;
+   if(!await confirm(review,event))return null;billing?.assertCurrent();
    guard();
    const workspace=source.target.cluster_id?await allocateWorkspace({task:deploymentOwner(value.taskId),requestId:value.snapshotSha256},guard):null;
    if(source.workspace.choice==='session'&&(workspace?.workspace_id!==source.workspace.id||workspace?.path!==source.workspace.root))

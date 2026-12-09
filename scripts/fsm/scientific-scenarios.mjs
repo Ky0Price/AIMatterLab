@@ -14,7 +14,8 @@ export async function scientificViewCases({check}) {
       await window.renderTest('AgentTaskPage',{task,worker:true,environments:[],onError:e=>{throw e;},onRefresh(){}});
     });
     const figure=page.getByTestId('workflow-roadmap');
-    if(!await figure.isVisible())await page.getByTestId('roadmap-mini').click();
+    await figure.waitFor();
+    if(await figure.getAttribute('data-roadmap-size')==='compact')await figure.getByTestId('roadmap-size-toggle').click();
     const node=figure.locator('.roadmap-node.step[role=button]').first(),details=page.locator('.roadmap-node-detail');
     const move=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
     await move('work.roadmap','work.roadmap_node','点击节点',async()=>{await node.focus();await node.press('Enter');await details.waitFor();});

@@ -77,7 +77,7 @@ class DeclarationDrivenPrepare(unittest.TestCase):
     def test_default_migration_set_covers_every_package_engine_and_preserves_studio_analysis(self):
         from studio_worker.tools.engine_contracts import rule
         expected = {engine for engine in adapters.ENGINES
-                    if engine not in adapters.magus.ENGINES and rule(engine).get("aimlab_tool_id") and rule(engine).get("declaration_driven_default", True)}
+                    if engine not in adapters.MAGUS_ENGINES and rule(engine).get("aimlab_tool_id") and rule(engine).get("declaration_driven_default", True)}
         self.assertEqual(set(adapters.DEFAULT_DECLARATION_ENGINES), expected)
         # The pinned HotHam package uses its own operation IDs and port names.
         # Ordinary preparation uses the Studio adapter even with a registered source.
@@ -86,7 +86,7 @@ class DeclarationDrivenPrepare(unittest.TestCase):
             spec = {"inputs": {"hotham-input.yaml": "hotham-input.yaml"}, "parameters": {}}
             command = adapters.Adapter("hotham.train").prepare(spec, self.environment)
             self.assertEqual(command[-3:], ["-m", "hotham.entrypoints.main", "hotham-input.yaml"])
-        self.assertTrue(set(adapters.magus.ENGINES) <= set(adapters.ENGINES))
+        self.assertTrue(set(adapters.MAGUS_ENGINES) <= set(adapters.ENGINES))
         self.assertEqual(rule('magus.calculate').get('aimlab_tool_id'), 'magus')
         for_studio = adapters.Adapter("trajectory.density").prepare({"inputs":{"trajectory.xyz":"/t/frames"}, "studio_workflow_binding":{"schema_version":2}},self.environment)
         self.assertEqual(for_studio,[sys.executable,"-I","density-analysis.py"])

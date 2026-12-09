@@ -1,8 +1,8 @@
 # 任务与科学契约
 
-## 项目授权
+## 会话与资源
 
-`Project.policy` 记录 `engines`、`environments`、`gpus`、`max_seconds`、`max_concurrent` 和 `input_roots`。`local_compute.purpose` 为 `test` 时沿用项目的测试授权，为 `compute` 时还需登记 `cpus` 和 `memory_mb` 两项上限。旧项目缺省为 `test`。根目录为 Linux 绝对路径，Windows 通过 /mnt/<盘符>/ 映射。作业服务独立强制检查，Agent MCP 凭据不能修改项目或环境。
+用户在会话中选择计算资源，主进程核对本次委托及文件边界。worker 按所选环境、输入、队列、设备和实际时限派发。原始 worker 协议中的 `project_id` 是服务端使用的运行记录键，由主进程随请求填写。普通会话调用工具时只需指定资源和作业所需参数。[会话权限与文件安全](software-specification.md#会话权限与文件安全)
 
 注册环境示例：
 
@@ -26,28 +26,30 @@
 }
 ```
 
-loader 变量仅允许 LD_LIBRARY_PATH、LIBRARY_PATH、OMP_NUM_THREADS、MKL_NUM_THREADS。环境 probe 记录实际模块路径、CUDA、源码 commit 与 dirty 标记。注册普通/采样 PyDyn 时分别指向实际环境源码；sampling probe 记录其固定 pyGAS 来源。
+非敏感计算环境变量除基础 loader 变量（`LD_LIBRARY_PATH`、`LIBRARY_PATH`、`OMP_NUM_THREADS`、`MKL_NUM_THREADS`、`OPENBLAS_NUM_THREADS`、`NUMEXPR_NUM_THREADS`）外，支持经预设工作流/适配器覆盖层显式声明的安全变量（严禁覆盖认证、凭据或注入私钥）。已授权的当前会话可在非敏感投影中查看可用队列名与诊断所需路径元数据。环境 probe 记录实际模块路径、CUDA、源码 commit 与 dirty 标记。注册普通/采样 PyDyn 时分别指向实际环境源码；sampling probe 记录其固定 pyGAS 来源。
 
 ## 用户审阅与执行
 
-轻量测试沿用用户委托及项目已有授权。正式本地算力分别记录项目上限和本次 CPU、内存请求，执行端须能实际约束作业进程。申请 GPU 0 时须核对目标上的对应设备及其授权。纯 CPU 作业可在 GPU 授权清单为空时运行，正式算力的 CPU、内存限额仍生效。[本地测试与正式算力](software-specification.md#本地测试与正式算力)
+轻量测试按会话委托运行。正式本地算力分别记录当前配置的上限和本次 CPU、内存请求，执行端须能实际约束作业进程。申请 GPU 0 时须核对目标上的对应设备及其授权。纯 CPU 作业可在 GPU 授权清单为空时运行，正式算力的 CPU、内存限额仍生效。[本地测试与正式算力](software-specification.md#本地测试与正式算力)
 
 用户单独委托的脚本可通过获授权的作业服务提交，也可按明确委托通过原终端提交并读回调度器作业号。worker 管理的独立作业与按冻结计算图派发的节点，依持久记录标明各自来源。独立脚本和图节点都按本次执行所需检查输入、程序和资源。目标软件缺少必要依赖时保留原错误，修复后再核对。科学建议随回执保留。[弱校验与 Agent 自主性](software-specification.md#弱校验与-agent-自主性)
 
-worker 软件版本和持久作业格式分别标识。凡属兼容升级，新 worker 必须沿原作业标识接管旧作业，继续调度或监控在途作业，并保留历史回执可查。跨运行时观察须核实同一 SSH 身份、工作区及数据根，并检查当前项目权限，分别记录原提交来源和实际观察来源。遇到无法管理旧作业的更新，切换前警示用户并在原服务确认所有在途任务结束；未知尝试须先查清。只有完成不兼容升级后，新 worker 才无须接管旧作业。[worker 更新与旧作业](software-specification.md#worker-更新与旧作业)
+桌面及服务可以独立更新。已提交的作业沿用原服务、工作区、提交尝试和作业号。更新前核对仍在运行的作业，向用户说明可恢复的追踪与已知风险；用户批准后再交接。[服务更新与作业追踪](software-specification.md#服务更新与作业追踪)
 
-用户可只委托准备草稿，也可授权执行具体运行或冻结流程。桌面的「确认并执行」绑定不可变输入。托管计算工具在主进程核对当前会话、项目、原服务、运行身份及该操作的人类指示，worker 按引擎、资源和时限再次验证。要求走已复核流程的运行沿用原执行入口。MCP 无法更改项目授权。[托管计算入口](../agent/tools/managed-compute-tools.mjs) · [worker 项目授权](../backend/worker/studio_worker/compute/registrations.py)
+用户可委托准备草稿、运行独立作业或执行冻结流程图。系统执行统一的**两级权限契约**：工作区外只读、工作区内自由读写执行、工作区外已绑定工具及主要产出落在工作区内的外部命令均默认自动放行（调度器或运行时在工作区外产生的附带日志、spool 与缓存不视为越界）；任何明确意图向工作区外写入、覆盖、删除或逃逸执行的操作，均须携带 `risk_level: "high"` 提交红色「高危操作审批」，单次有效，Agent/MCP/子代理不可自批。
 
-/api/run/input 读取不可变输入文本及哈希；/api/run/revise 仅允许桌面用户修订未提交草稿。旧版本保留 superseded_by 并停止使用；修订标识绑定原任务、参数和文本修改。修改后的源码保留在项目输入目录，独立运行目录保持不可变。
+普通对话与推荐流程共用工具授权体系：废除普通对话隐藏规划/修复工具的割裂壁垒与脆弱正则意图硬拦截；`managed-compute-resources.mjs` 对 `workflow-scope-*` 独立作业同步暴露产物采集、读取、续算与未提交草稿修订能力，流程图只读预览、缺项查询与状态对内部 Agent 开放。[托管计算入口](../agent/tools/managed-compute-tools.mjs) · [worker 资源登记](../backend/worker/studio_worker/compute/registrations.py)
+
+/api/run/input 读取不可变输入文本及哈希；/api/run/revise 支持桌面用户及授权 Agent 修订未提交草稿，上一份草稿以 superseded_by 指向取代它的修订，原始参数调整应优先通过结构化字段完成。修改后的源码与有效覆盖补丁保留在本次计算的快照清单中，独立运行目录保持不可变。
 
 ## Run
 
-任务请求必需：
+主进程提交给作业服务的请求示例
 
 ```json
 {
   "name": "GPUMD 短任务",
-  "project_id": "实际项目 ID",
+  "project_id": "由主进程填写的运行记录键",
   "environment_id": "实际环境 ID",
   "engine": "gpumd.md",
   "gpu": 0,
@@ -62,9 +64,17 @@ inputs 的键是独立运行目录内相对路径，值是授权源文件路径�
 
 本地作业从 `draft` 开始。显式验证进入 `validating`，通过后成为 `ready`，失败时回到草稿并保留原因。对支持提交的 `draft` 或 `ready`，worker 核对授权、输入快照与必要执行条件后可以入队（`queued`）。实际运行及终态由启动证据和退出回执确定。进程或提交结果无法确认时标为 `unknown`，保留原尝试和相应资源占用，沿原记录核对。科学验证单独记录 `passed / failed / blocked / not_run`、适用范围及原因。集群作业在分配的执行节点核对启动条件，调度器接单仅证明已经提交。
 
-跨桌面操作使用 worker 返回的 `action_revision`。支持此契约的 worker 在健康响应中声明 `run_action_revision_schema: 1`。桌面提交、取消、修订或续算时在请求顶层原样传回观察到的 `expected_revision`，包含有效值零。普通修订仍返回安全整数。超过安全整数的修订返回字符串，首个值为 `r:0`，以后缀的十进制整数计数。当前修订为字符串时，缺少精确修订的旧客户端仍可读取状态及已有回执。新的写入需要先刷新到支持该表示的客户端。worker 用作业及目标身份核对并发变更，重复提交已派发作业可读回原回执，状态冲突则返回 `run_revision_conflict`。同一项目和作业类型中，创建请求重复使用同一幂等键但改变内容时返回 `run_idempotency_conflict`。取消已发出或送达情况未知时按原作业核对。项目授权使用独立的 `revision`，过期表单保存冲突时应重新读取当前授权。[多桌面并发验收](software-specification.md#多台桌面同时使用一个远程工作区)
+跨桌面操作使用 worker 返回的 `action_revision`。支持此契约的 worker 在健康响应中声明 `run_action_revision_schema: 1`。桌面提交、取消、修订或续算时在请求顶层原样传回观察到的 `expected_revision`，包含有效值零。普通修订仍返回安全整数。超过安全整数的修订返回字符串，首个值为 `r:0`，以后缀的十进制整数计数。写入须携带对应作业最新的精确修订。worker 用作业及目标身份核对并发变更，重复提交已派发作业可读回原回执，状态冲突则返回 `run_revision_conflict`。同一运行记录范围和作业类型中，创建请求重复使用同一幂等键但改变内容时返回 `run_idempotency_conflict`。取消已发出或送达情况未知时按原作业核对。会话授权撤回和调度器登记变更在派发前重新核对。[多桌面并发验收](software-specification.md#多台桌面同时使用一个远程工作区)
 
-每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。运行命令按 argv 执行。服务托管主进程组和时限；科学 Python 源码属于用户信任的计算输入，并非 OS 容器隔离。
+每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。当运行启用了预设工作流或适配器覆盖补丁时，快照与 `reproduction.json` 必须记录 `preset_overlay` 溯源对象（包含 `base_version`、`overlay_revision`、`patch_sha256` 及 `overridden_fields` 列表），明确区分官方预设与已调优/修补预设。运行命令按 argv 执行，科学 Python 源码与覆盖补丁均按用户工作区受控执行边界管理。
+
+### 高危操作审批载荷
+
+当操作突破三条自动放行边界（明确向工作区外写/改/删、符号链接逃逸写、未绑定外部越界修改）时，主进程构造高危审批载荷交由底部固定审批栏呈现：`{ risk_level: "high", boundary_reason, resolved_target, action, impact }`，仅接受当前会话用户的显式单次批准。
+
+### 结构化诊断附件
+
+前端各报错表面触发「交给 Agent 诊断修复」时，主进程将上下文保存为 `{ diagnostic_id, operation_ref, surface, summary, evidence_ref }` 结构化诊断附件；用户对话流仅保留简洁单行意图与可折叠证据标签，Agent 通过内部读取工具获取完整结构化证据。
 
 ## 引擎输入
 
@@ -114,4 +124,4 @@ NEP prediction 模式原生只读取 train.xyz 并写出 `*_train.out`。`nep.ev
 
 ### Windows文本另存
 
-开发版的 `file.save` IPC 始终通过本次原生保存对话框选择目标；过去的打开文件 `id` 不再隐式指定写入路径。这是1.0前的行为修正，与界面的“另存”语义一致。取消不写入或发布新grant，写入成功后才返回新目标记录；用户明确选择已有文件仍受系统覆盖确认。渲染进程不能传入路径绕过选择器，项目输入保存仍使用独立工作区接口。
+桌面「另存」通过原生保存对话框选择本次 `file.save` 的目标。取消不写入或发布新grant，写入成功后才返回新目标记录；用户明确选择已有文件仍受系统覆盖确认。渲染进程不能传入路径绕过选择器，会话在指定工作区保存计算输入。

@@ -17,6 +17,14 @@ import threading
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter, LEGACY_ENGINES as ENGINES, SUPPORTED_ENGINES
+from studio_worker.tools.preset_overlay import (
+    apply_scheduler_headers,
+    engine_overlay,
+    extract_overlay_env,
+    provenance_record,
+    scheduler_job_id_regex,
+    validate_preset_overlay,
+)
 from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
                                                     require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
 from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
@@ -179,10 +187,13 @@ def ssh_endpoint(value):
     return host, username
 
 
-def target_limits(value):
-    if not isinstance(value, dict) or set(value) != {"cpus", "gpus", "memory_mb", "max_seconds"}:
-        raise ValueError("Queue target limits require cpus, gpus, memory_mb and max_seconds")
+def target_limits(value, *, optional_time=False):
+    required = {"cpus", "gpus", "memory_mb"}
+    if not isinstance(value, dict) or set(value) - (required | {"max_seconds"}) or not required <= set(value) or not optional_time and "max_seconds" not in value:
+        raise ValueError("Queue target limits require cpus, gpus, memory_mb and any applicable time limit")
     for key in value:
+        if optional_time and key == "max_seconds" and value[key] is None:
+            continue
         if type(value[key]) is not int or value[key] < (0 if key == "gpus" else 1):
             raise ValueError("Invalid queue target limit: " + key)
     return dict(value)
@@ -217,7 +228,7 @@ def queue_targets(value, cluster_limits, scheduler=None):
         raise ValueError("Bounded explicit queue targets required")
     result, seen = [], set()
     for item in value:
-        fields = {"id", "queue", "usage_class", "enabled", "engines", "environment", "activation", "limits", "account"}
+        fields = {"id", "queue", "usage_class", "enabled", "engines", "environment", "activation", "limits", "account", "requires_walltime", "default_seconds"}
         if not isinstance(item, dict) or set(item) - fields:
             raise ValueError("Unsupported queue target field")
         target = copy.deepcopy(item)
@@ -234,7 +245,11 @@ def queue_targets(value, cluster_limits, scheduler=None):
         target["environment"] = environment(target.get("environment"))
         if not isinstance(target.get("activation"), str) or len(target["activation"]) > 8192 or "\0" in target["activation"]:
             raise ValueError("Explicit bounded queue target activation required")
-        target["limits"] = target_limits(target.get("limits"))
+        target["limits"] = target_limits(target.get("limits"), optional_time=True)
+        if "requires_walltime" in target and type(target["requires_walltime"]) is not bool:
+            raise ValueError("Scheduler walltime requirement must be boolean")
+        if "default_seconds" in target and (type(target["default_seconds"]) is not int or target["default_seconds"] <= 0 or target["limits"].get("max_seconds") is not None and target["default_seconds"] > target["limits"]["max_seconds"]):
+            raise ValueError("Site default duration exceeds the registered queue limit")
         if any(target["limits"][key] > cluster_limits[key] for key in ("cpus", "gpus", "memory_mb")):
             raise ValueError("Queue target limits exceed cluster limits")
         if "account" in target:
@@ -257,7 +272,7 @@ def queue_policy(value):
     if set(policy["allowed_target_ids"]) != set(policy["new_submission_order"]):
         raise ValueError("Queue policy order must contain exactly the allowed targets")
     paid = policy.get("paid", {})
-    if not isinstance(paid, dict) or set(paid) - {"permitted", "conditions_known", "conditions", "limits"}:
+    if not isinstance(paid, dict) or set(paid) - {"permitted", "conditions_known", "conditions", "limits", "authorization"}:
         raise ValueError("Invalid paid queue policy")
     for flag in ("permitted", "conditions_known"):
         if flag in paid and type(paid[flag]) is not bool:
@@ -265,8 +280,11 @@ def queue_policy(value):
     if "conditions" in paid and (not isinstance(paid["conditions"], str) or len(paid["conditions"]) > 2048 or "\0" in paid["conditions"]):
         raise ValueError("Bounded paid queue conditions required")
     if "limits" in paid:
-        target_limits(paid["limits"])
-    if paid.get("permitted") and (paid.get("conditions_known") is not True or not paid.get("conditions", "").strip() or "limits" not in paid):
+        target_limits(paid["limits"], optional_time=paid.get("authorization") == "conversation")
+    if 'authorization' in paid and paid['authorization'] != 'conversation':
+        raise ValueError('Unknown paid queue authorization')
+    if paid.get("permitted") and ("limits" not in paid or paid.get("authorization") != "conversation" and
+                                  not (paid.get("conditions_known") is True and paid.get("conditions", "").strip())):
         raise ValueError("Paid queues require known reviewed conditions and explicit limits")
     return policy
 
@@ -280,7 +298,7 @@ def queue_dispatch_identity(target, policy):
         return None
     identity = {'id': target['id'], 'usage_class': target['usage_class']}
     if target['usage_class'] == 'paid':
-        identity['conditions'] = policy['paid']['conditions']
+        identity['conditions'] = policy['paid'].get('conditions', '')
     return identity
 
 
@@ -307,6 +325,7 @@ def _preview_asset(path, asset, changed_error):
 
 def profile(value):
     p = dict(value)
+    p.pop('billing_account_key', None)
     if isinstance(p.get("import_review"), dict) and p["import_review"].get("requires_review") is True:
         raise ValueError("Imported connection requires human review of its native route or authentication references")
     if p.get("scheduler") not in ("lsf", "slurm"):
@@ -378,8 +397,43 @@ def public(p):
     return value
 
 
+def billing_profile(service, profile, *, private=False):
+    result = dict(profile) if private else public(profile)
+    result.pop('billing_account_key', None)
+    if profile.get('transport_kind') != 'ssh-service-local' or not any(
+            target.get('usage_class') == 'paid' for target in profile.get('queue_targets', [])):
+        return result
+    from studio_worker.compute import ssh_service
+    if not ssh_service.active(service):
+        return result
+    try:
+        ssh_service.assert_binding(service,profile)
+    except (ValueError, OSError, PermissionError):
+        return result
+    # Evaluate the scheduler on this worker. A connection name, directory or
+    # value supplied by a configuration client cannot identify a cluster.
+    from studio_worker.tools.resource_installations import account_key
+    scheduler = profile['scheduler']
+    cache = service.__dict__.setdefault('_billing_scheduler_accounts', {})
+    observed = cache.get(scheduler)
+    if not observed or time.monotonic()-observed[0] >= 300:
+        observed = (time.monotonic(), account_key(service, scheduler, require_scheduler=True))
+        cache[scheduler] = observed
+    if observed[1]:
+        result['billing_account_key'] = observed[1]
+    return result
+
+
 def cluster_run_view(record):
     run = dict(record)
+    if "compute_node_validation" not in run:
+        report = run.get("scientific_validation")
+        if report and report != {"status": "not_run"}:
+            run["compute_node_validation"] = report
+            run["legacy_compute_node_validation"] = True
+    # The compute-node report is written before the engine runs. Scientific
+    # result claims use the workflow's checks of the actual output artifacts.
+    run["scientific_validation"] = {"status": "not_run"}
     snapshot = run.pop('cluster_snapshot', None)
     if run['status'] == INTERRUPTED and not isinstance(snapshot, dict):
         run['cluster'] = public({'id': run.get('cluster_id')})
@@ -451,6 +505,27 @@ def parse_output(output):
     return json.loads(lines[-1])
 
 
+def queue_walltime(project, profile, user_seconds, queue_target_id=None):
+    if user_seconds is not None and (type(user_seconds) is not int or user_seconds < 1):
+        raise ValueError("Positive wall-clock limit required")
+    target = next((row for row in profile.get("queue_targets", []) if row["id"] == queue_target_id), {})
+    site_limit = target.get("limits", {}).get("max_seconds")
+    execution_limit = project["policy"].get("max_seconds")
+    bounds = [value for value in (execution_limit, site_limit) if value is not None]
+    if user_seconds is not None:
+        if any(user_seconds > bound for bound in bounds):
+            raise PermissionError("Duration exceeds project authorization or registered queue limit")
+        return user_seconds, "user", site_limit
+    if execution_limit is not None and (site_limit is None or execution_limit < site_limit):
+        return execution_limit, "execution_limit", site_limit
+    if target.get("requires_walltime"):
+        required = target.get("default_seconds", site_limit)
+        if required is None:
+            raise ValueError("This site requires a walltime; supply its required scheduler value or default")
+        return required, "site_requirement", site_limit
+    return site_limit, "site_default", site_limit
+
+
 def resources(value, p, seconds):
     r = dict(value)
     for key, default in (("cpus", 1), ("gpus", 0), ("memory_mb", 1024)):
@@ -466,7 +541,7 @@ def resources(value, p, seconds):
     if "qos" in r:
         if p["scheduler"] != "slurm" or not isinstance(r["qos"], str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", r["qos"]):
             raise ValueError("Invalid Slurm quality of service")
-    r["seconds"] = int(seconds)
+    r["seconds"] = seconds
     return r
 
 
@@ -477,7 +552,7 @@ def scheduler_headers(run):
     if p["scheduler"] == "slurm":
         header += [f"#SBATCH --job-name={name}", f"#SBATCH --partition={r['queue']}",
                    "#SBATCH --nodes=1", f"#SBATCH --cpus-per-task={r['cpus']}", f"#SBATCH --mem={r['memory_mb']}M",
-                   f"#SBATCH --time={math.ceil(r['seconds']/60)}", "#SBATCH --output=queue.out",
+                   "#SBATCH --output=queue.out",
                    "#SBATCH --error=queue.err", "#SBATCH --export=NONE"]
         if r["gpus"]:
             header.append(f"#SBATCH --gres=gpu:{r['gpus']}")
@@ -487,22 +562,16 @@ def scheduler_headers(run):
             header.append("#SBATCH --qos=" + r["qos"])
     else:
         header += [f"#BSUB -J {name}", f"#BSUB -q {r['queue']}", f"#BSUB -n {r['cpus']}",
-                   f"#BSUB -W {math.ceil(r['seconds']/60)}", f"#BSUB -M {r['memory_mb']}MB",
+                   f"#BSUB -M {r['memory_mb']}MB",
                    f"#BSUB -R \"rusage[mem={math.ceil(r['memory_mb']/r['cpus']) if p.get('lsf_memory_scope','per_slot')=='per_slot' else r['memory_mb']}] span[hosts=1]\"", "#BSUB -o queue.out", "#BSUB -e queue.err", "#BSUB -env none"]
         if r["gpus"]:
             header.append(f'#BSUB -gpu "num={r["gpus"]}"')
         if r.get("account"):
             header.append("#BSUB -P " + r["account"])
-    # Independent MAGUS jobs use the site's default queue walltime. The Worker
-    # still enforces the project-approved time budget inside the allocation.
-    bound = run.get('bound_invocation') or {}
-    chunk_driver = str(Path(__file__).resolve().parents[1]/'tools'/'magus_search_chunks.py')
-    if (bound.get('owner',{}).get('kind')=='magus-job' or bound.get('version',{}).get('magus_trainer') or
-            bound.get('version',{}).get('tool_executable') in (chunk_driver,str(Path(chunk_driver).with_name('magus_phase_queue.py')),str(Path(chunk_driver).with_name('magus_lammps_queue.py')),str(Path(chunk_driver).with_name('magus_kim_queue.py')),str(Path(chunk_driver).with_name('magus_dataset_driver.py')),str(Path(chunk_driver).with_name('magus_dftb_queue.py')),str(Path(chunk_driver).with_name('magus_external_calculate.py'))) or
-            (bound.get('version',{}).get('tool_executable')==str(Path(chunk_driver).with_name('magus_queue.py')) and
-             run.get('command',[])[2:3] in (['search-queue'],['search-queue-ml-nep'],['search-pa'],['search-pa-nep'],['search-smfr'],['search-smfr-nep'],['calculate-qe'],['calculate-qe-relax'],['search-qe'],['calculate-tblite'],['search-tblite'],['calculate-xtb'],['calculate-ani'],['search-binary-emt'],['generate-layer-pool'],['generate-molecular-pool']))):
-        header=[line for line in header if not line.startswith(('#SBATCH --time=','#BSUB -W '))]
-    return header
+    if run.get("walltime_source") != "site_default" and r.get("seconds") is not None:
+        minutes = math.ceil(r["seconds"] / 60)
+        header.append(f"#SBATCH --time={minutes}" if p["scheduler"] == "slurm" else f"#BSUB -W {minutes}")
+    return apply_scheduler_headers(header, run.get("preset_overlay_config"), p["scheduler"], p.get("id"))
 
 
 def batch_script(run):
@@ -519,7 +588,8 @@ def batch_script(run):
                "record.update({'job_id':job} if re.fullmatch('[0-9]+',job) else {}); "
                "stream=open('exit.tmp','w'); json.dump(record,stream); stream.flush(); "
                "os.fsync(stream.fileno()); stream.close(); os.replace('exit.tmp','exit.json')")
-    exports=["export "+key+"="+shlex.quote(str(value)) for key,value in p["environment"].get("variables",{}).items()]
+    overlay_env = extract_overlay_env(run.get("preset_overlay_config"), run.get("engine"))
+    exports=["export "+key+"="+shlex.quote(str(value)) for key,value in {**p["environment"].get("variables",{}), **overlay_env}.items()]
     paths=list(p["environment"].get("repositories",{}).values())
     if paths:exports.append("export PYTHONPATH="+shlex.quote(":".join(paths))+':'+chr(36)+'{PYTHONPATH:-}')
     if run.get('bound_invocation'):
@@ -534,6 +604,12 @@ def batch_script(run):
           ' timeout --signal=TERM --kill-after=15s "$remaining"s '+shlex.join(run["command"])+" >../console.log 2>&1",
           " status=$?"," cd ..","elif [ $remaining -le 0 ]; then"," status=124","fi",
           python+" -c "+shlex.quote(receipt)+' "$status"','exit "$status"']
+    if r.get("seconds") is None:
+        begin = body.index("start=$SECONDS")
+        end = body.index("fi", begin)
+        body[begin:end + 1] = [f"{python} .studio/validate.py >validation.stdout 2>validation.stderr",
+                               "status=$?", 'if [ "$status" -eq 0 ]; then', " cd simulation || exit 1",
+                               " " + shlex.join(run["command"]) + " >../console.log 2>&1", " status=$?", " cd ..", "fi"]
     return "\n".join(header+body)+"\n"
 
 
@@ -705,7 +781,7 @@ class Clusters:
             if target is None or not target["enabled"] or spec["engine"] not in target["engines"]:
                 continue
             usage, paid = target["usage_class"], policy.get("paid", {})
-            if usage == "unknown" or usage == "paid" and not (paid.get("permitted") and paid.get("conditions_known") and paid.get("conditions", "").strip() and paid.get("limits")):
+            if usage == "unknown" or usage == "paid" and not (paid.get("permitted") and paid.get("limits") and (paid.get("authorization") == "conversation" and project.get("conversation_scope") or paid.get("conditions_known") and paid.get("conditions", "").strip())):
                 continue
             resolved = {**p, "queue":target["queue"], "environment":copy.deepcopy(target["environment"]),
                         "activation":target["activation"], "limits":dict(target["limits"])}
@@ -714,9 +790,9 @@ class Clusters:
             if target.get("account"):chosen["account"] = target["account"]
             try:
                 actual = resources(chosen, resolved, spec["max_seconds"])
-                if spec["max_seconds"] > target["limits"]["max_seconds"]:
+                if spec["max_seconds"] is not None and target["limits"].get("max_seconds") is not None and spec["max_seconds"] > target["limits"]["max_seconds"]:
                     raise PermissionError("Duration exceeds queue target limit")
-                if usage == "paid" and (any(actual[key] > paid["limits"][key] for key in ("cpus", "gpus", "memory_mb")) or spec["max_seconds"] > paid["limits"]["max_seconds"]):
+                if usage == "paid" and (any(actual[key] > paid["limits"][key] for key in ("cpus", "gpus", "memory_mb")) or spec["max_seconds"] is not None and paid["limits"].get("max_seconds") is not None and spec["max_seconds"] > paid["limits"]["max_seconds"]):
                     raise PermissionError("Resources exceed approved paid queue limits")
             except PermissionError as error:
                 failure = str(error)
@@ -858,6 +934,9 @@ print('__STUDIO_JSON__'+json.dumps(out))
 
     def skill(self,project_id,cluster_id):
         _,p=self.allowed(project_id,cluster_id)
+        return self.profile_skill(p)
+
+    def profile_skill(self,p):
         file=self.service.root/"cluster-skills"/p["id"]/("v"+str(p["version"]))/"SKILL.md"
         if not file.is_file():raise ValueError("Save the profile to register its versioned skill")
         return {"cluster_id":p["id"],"version":p["version"],"source":file.read_text("utf8")}
@@ -984,6 +1063,12 @@ print('__STUDIO_JSON__'+json.dumps(out))
         spec = dict(spec)
         if 'bound_invocation' in spec:
             raise ValueError('Invocation bindings are worker-owned')
+        if 'preset_overlay_config' in spec:
+            raise ValueError('Preset overlay config is worker-owned')
+        overlay_raw = spec.pop('preset_overlay', None)
+        validate_preset_overlay(overlay_raw)
+        if overlay_raw is not None:
+            spec['preset_overlay_config'] = overlay_raw
         if bound is not None:
             spec['bound_invocation'] = bound
         if "revision_of" in spec:
@@ -992,7 +1077,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Run action state is worker-owned")
         if parent is not None:
             spec["revision_of"] = parent["id"]
-        if any(key in spec for key in ("queue_target_snapshot", "queue_policy_snapshot", "queue_policy_digest", "queue_profile_version")):
+        if any(key in spec for key in ("queue_target_snapshot", "queue_policy_snapshot", "queue_policy_digest", "queue_profile_version", "billing_account_key")):
             raise ValueError("Queue selection snapshots are worker-owned")
         if str(spec.get("engine", "")).startswith("magus."):
             raise PermissionError("Use the local CPU MAGUS adapter or a tested resource-private MAGUS function on the selected queue")
@@ -1015,16 +1100,22 @@ print('__STUDIO_JSON__'+json.dumps(out))
         scoped_sources = (project.get('conversation_scope') or {}).get('remoteInputs', [])
         if remote_inputs and not p.get("read_roots") and not scoped_sources:
             raise PermissionError("Register explicit remote read roots before importing inputs")
-        if spec["engine"] not in project["policy"]["engines"] or (spec["engine"] not in SUPPORTED_ENGINES and not (bound and private_engine(spec["engine"]))):
+        if spec["engine"] not in project["policy"]["engines"] or (
+                spec["engine"] not in SUPPORTED_ENGINES
+                and not (spec["engine"].startswith("custom.") and engine_overlay(spec.get("preset_overlay_config"), spec["engine"]))
+                and not (bound and private_engine(spec["engine"]))):
             raise PermissionError("Engine is not authorized")
-        if type(spec.get("max_seconds")) is not int:
-            raise ValueError("Integer wall-clock limit required")
-        if not 0 < spec["max_seconds"] <= project["policy"]["max_seconds"]:
-            raise PermissionError("Duration exceeds project authorization")
+        if any(key in spec for key in ("walltime_source", "user_max_seconds", "site_max_seconds")):
+            raise ValueError("Walltime provenance is worker-owned")
+        user_seconds = spec.get("max_seconds")
+        if not isinstance(spec.get("resources", {}), dict):
+            raise ValueError("Explicit resource object required")
+        seconds, walltime_source, site_limit = queue_walltime(project, p, user_seconds, spec.get("resources", {}).get("queue_target_id"))
+        spec["max_seconds"] = seconds
         key = spec["idempotency_key"]
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
             raise ValueError("Bounded idempotency key required")
-        fingerprint = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps({**spec, "max_seconds": user_seconds}, sort_keys=True).encode()).hexdigest()
         previous = self.store.cluster_run_by_key(spec["project_id"], key)
         if previous:
             if previous["request_hash"] != fingerprint:
@@ -1034,7 +1125,11 @@ print('__STUDIO_JSON__'+json.dumps(out))
                     raise ValueError("Cluster profile changed; create a new reviewed draft")
                 self.validate_queue_snapshot(previous, project, p)
             return self.run(previous["id"])
+        original_profile = p
         p, r, selected_target, selected_policy = self.select_queue_target(project, p, spec)
+        if selected_target and not spec.get("resources", {}).get("queue_target_id"):
+            seconds, walltime_source, site_limit = queue_walltime(project, original_profile, user_seconds, selected_target["id"])
+            spec["max_seconds"] = r["seconds"] = seconds
         self._guard_workspace_write(p, bound['root'] if bound else p['remote_root'])
         if (spec["engine"].endswith("sampling") or spec["engine"] == "bias.validate") and r["gpus"] < 1:
             raise ValueError("Bias target validation requires a GPU allocation")
@@ -1066,6 +1161,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
         # Adapter and compute-node gates must see the complete run filename map.
         spec["inputs"] = {**local_inputs, **remote_inputs}
         command = bound['argv'] if bound else PlanningAdapter(spec["engine"]).prepare(spec, p["environment"])
+        overlay_entry = engine_overlay(spec.get("preset_overlay_config"), spec["engine"]) if not bound else None
+        overlay_script = overlay_entry.get("script") if isinstance(overlay_entry, dict) else None
         # Private custom primitives are local-only in this generation. Reject
         # before any archive, local snapshot or SSH upload; do not imply a remote
         # private execution/access contract has been verified.
@@ -1101,6 +1198,17 @@ print('__STUDIO_JSON__'+json.dumps(out))
                                 "sha256":meta["sha256"], "size":meta["size"], "remote_identity":meta["identity"]}
                 total += snapshot["size"]
                 snapshots.append(snapshot)
+            if isinstance(overlay_script, dict) and overlay_script.get("filename") and overlay_script["filename"] not in spec["inputs"]:
+                script_name = overlay_script["filename"]
+                self.service.input_name(script_name)
+                script_dst = directory / "simulation" / script_name
+                script_dst.parent.mkdir(parents=True, exist_ok=True)
+                script_dst.write_bytes(overlay_script["content"].encode("utf-8"))
+                script_snapshot = {"name": script_name, "source": "preset-overlay:" + spec["engine"],
+                                   "source_kind": "local", "sha256": digest(script_dst),
+                                   "size": script_dst.stat().st_size}
+                total += script_snapshot["size"]
+                snapshots.append(script_snapshot)
             run = {**spec, "id":identifier, "kind":"cluster-run", "name":spec.get("name",spec["engine"]),
                    "request_hash":fingerprint, "directory":str(directory), "snapshots":snapshots, "command":command,
                    "local_inputs":local_inputs, "resources":r, "cluster_snapshot":p, "status":"draft", "validation":{"status":"not_run"},
@@ -1108,9 +1216,22 @@ print('__STUDIO_JSON__'+json.dumps(out))
                    "remote_directory":(bound['root'] if bound else p["remote_root"]).rstrip("/")+"/"+(prefix+"-" if prefix else "")+identifier,
                    "job_name":"gss-"+identifier, "job_id":None, "created_at":time.time(), "updated_at":time.time(),
                    "action_revision":0}
+            overlay_provenance = provenance_record(
+                spec.get("preset_overlay_config"),
+                engine=spec["engine"],
+                scheduler=p.get("scheduler"),
+                cluster_id=p.get("id"),
+            )
+            if overlay_provenance is not None:
+                run["preset_overlay"] = overlay_provenance
+            run.update(user_max_seconds=user_seconds, site_max_seconds=site_limit, walltime_source=walltime_source)
             if selected_target is not None:
                 run.update(queue_target_snapshot=selected_target, queue_policy_snapshot=selected_policy,
                            queue_policy_digest=policy_digest(selected_policy), queue_profile_version=p["version"])
+                if selected_target['usage_class'] == 'paid':
+                    account = billing_profile(self.service,original_profile).get('billing_account_key')
+                    if account:
+                        run['billing_account_key'] = account
             self.remote_name(run)
             run["script"] = batch_script(run)
             with self.store.lock:
@@ -1195,7 +1316,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if r.get("managed_child"):
             raise PermissionError("Managed child plans are verified by their owning schedule")
         project,current=self.allowed(r["project_id"],r["cluster_id"])
-        if r["engine"] not in project["policy"]["engines"] or r["max_seconds"]>project["policy"]["max_seconds"]:
+        if r["engine"] not in project["policy"]["engines"] or project["policy"].get("max_seconds") is not None and (r["max_seconds"] is None or r["max_seconds"]>project["policy"]["max_seconds"]):
             raise PermissionError("Current project policy no longer permits this draft")
         if current["version"]!=r["cluster_snapshot"]["version"]:
             raise ValueError("Cluster profile changed; create a new reviewed draft")
@@ -1238,6 +1359,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
             if any(key not in allowed and key != "idempotency_key" for key in changes):
                 raise ValueError("Unsupported revision field")
             spec = {key:parent[key] for key in ("project_id", "cluster_id", *allowed) if key in parent}
+            if "user_max_seconds" in parent:
+                spec["max_seconds"] = parent["user_max_seconds"]
             spec["inputs"], spec["remote_inputs"] = self._revision_input_maps(parent)
             spec.update(changes)
             spec.setdefault("idempotency_key", secrets.token_hex(16))
@@ -1401,7 +1524,8 @@ with open(d/'job.sh','rb') as script:
  result=subprocess.run(cmd,cwd=d,stdin=script if p['scheduler']=='lsf' else subprocess.DEVNULL,capture_output=True)
 out=result.stdout.decode('utf8','replace')
 import re
-match=re.search(r'Job <([0-9]+)>',out) if p['scheduler']=='lsf' else re.match(r'^([0-9]+)(?:;[A-Za-z0-9_.-]+)?\\s*$',out.strip())
+job_pattern=p.get('job_id_regex') or (r'Job <([0-9]+)>' if p['scheduler']=='lsf' else r'^([0-9]+)(?:;[A-Za-z0-9_.-]+)?$')
+match=re.search(job_pattern,out) if p['scheduler']=='lsf' else next((m for line in out.splitlines() if (m:=re.match(job_pattern,line.strip()))),None)
 if result.returncode or not match:raise RuntimeError('Submission uncertain; reconcile without retry')
 record={'id':p['id'],'nonce':p['nonce'],'job_id':match.group(1)}
 try:
@@ -1437,7 +1561,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(r,status="unknown",submit_attempted=True)
         self._guard_workspace_write(p, r.get('remote_directory'))
         try:
-            result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"]}),data=data,timeout=timeout))
+            job_regex = scheduler_job_id_regex(r.get("preset_overlay_config"), p["scheduler"], p.get("id"))
+            result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"],"job_id_regex":job_regex}),data=data,timeout=timeout))
             if result.get("id",r["id"])!=r["id"] or result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
                 raise ValueError("Invalid scheduler receipt")
             with self.store.lock:
@@ -1478,6 +1603,17 @@ print('__STUDIO_JSON__'+json.dumps(record))
             # Only the latest started poll may commit a success or failure reply.
             token=secrets.token_hex(16) if observation_token is None else observation_token
             self.save(r,observation_token=token,identity_verified=False)
+
+        def current_observation():
+            current = self.raw(identifier)
+            if current.get('observation_token') != token or current['status'] in (*TERMINAL, INTERRUPTED):
+                return None
+            if current.get('managed_child'):
+                self.allowed(current['project_id'], current['cluster_id'])
+                if not scheduler.can_poll(current, managed):
+                    return None
+            return current
+
         p=r["cluster_snapshot"]
         source = Path(__file__).with_name("scheduler_observation.py").read_text(encoding="utf-8")
         source += "\nprint('__STUDIO_JSON__'+json.dumps(observe(p)))"
@@ -1487,8 +1623,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
             transport=self.transport(p)
             result=parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
             with self.store.lock:
-                current=self.raw(identifier)
-                if current.get("observation_token")!=token or current["status"] in TERMINAL:
+                current = current_observation()
+                if current is None:
                     return self.run(identifier)
                 verified = result.get("identity_verified") is True
                 state=result.get("scheduler_state","unknown").upper() if verified else "UNKNOWN"
@@ -1501,7 +1637,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 mapped={"PEND":"queued","PENDING":"queued","RUN":"running","RUNNING":"running","PSUSP":"queued","USUSP":"queued","SSUSP":"queued","CONFIGURING":"queued","COMPLETING":"running","EXIT":"failed","FAILED":"failed","TIMEOUT":"failed","OUT_OF_MEMORY":"failed","CANCELLED":"cancelled"}
                 status=mapped.get(state,"unknown")
                 receipt=result.get("exit") or current.get("exit")
-                validation=result.get("validation",current.get("scientific_validation"))
+                view = cluster_run_view(current)
+                validation = result.get("validation", view.get("compute_node_validation"))
                 if receipt and ((mapped.get(state) in ('failed','cancelled') and receipt['exit_code'] == 0)
                                 or (state in ('DONE','COMPLETED') and receipt['exit_code'] != 0)):
                     evidence.setdefault('conflict','terminal_outcome_mismatch')
@@ -1526,13 +1663,14 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 if not current['job_id'] and job_id and result.get('job_id_source'):
                     current['job_id_source'] = result['job_id_source']
                 self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,reconciliation_evidence=evidence,
-                          scientific_validation=validation,execution_check=result.get('execution_check',current.get('execution_check')),exit=receipt,identity_verified=verified,
+                          compute_node_validation=validation,scientific_validation={"status":"not_run"},
+                          execution_check=result.get('execution_check',current.get('execution_check')),exit=receipt,identity_verified=verified,
                           observed_at=time.time() if verified or receipt else current.get('observed_at'))
                 return self.run(identifier)
         except Exception as error:
             with self.store.lock:
-                current=self.raw(identifier)
-                if current.get("observation_token")!=token or current["status"] in TERMINAL:
+                current = current_observation()
+                if current is None:
                     return self.run(identifier)
                 changes = {}
                 if str(error) == 'needs_human_auth':
@@ -1717,7 +1855,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                                     "path":str(destination/name), "kind":"cluster-result", "sha256":meta["sha256"], "size":meta["size"],
                                     "metadata":{"source":{"kind":"cluster-run", "run_id":run["id"], "cluster_id":run["cluster_id"],
                                                           "remote_name":name, "remote_sha256":meta["sha256"]},
-                                                "scientific_validation":run.get("scientific_validation", {"status":"not_run"})}}
+                                                "scientific_validation":cluster_run_view(run)["scientific_validation"]}}
                     artifacts.append(artifact)
                     files.append({"name":name, "size":meta["size"], "sha256":meta["sha256"], "artifact_id":asset_id})
                 previous = self.store.get("cluster-collection", collection_id) if self.store.db_exists("cluster-collection", collection_id) else None
@@ -1858,6 +1996,9 @@ print('__STUDIO_JSON__'+json.dumps(record))
 
     def browse(self,project_id,cluster_id,relative="",root_index=0,offset=0):
         _,p=self.allowed(project_id,cluster_id)
+        return self.browse_profile(p,relative,root_index,offset)
+
+    def browse_profile(self,p,relative="",root_index=0,offset=0):
         roots=[p["remote_root"],*p.get("read_roots",[])]
         if type(root_index) is not int or not 0<=root_index<len(roots):raise ValueError("Select a registered read root")
         if not isinstance(relative,str) or len(relative)>1024 or "\\x00" in relative or relative.startswith("/"):raise ValueError("Relative path required")

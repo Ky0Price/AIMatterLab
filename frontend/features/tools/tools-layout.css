@@ -176,11 +176,16 @@
     flex: 1;
   }
 
-  .tool-direct {
-    min-width: 0;
+  .tool-engine-list {
+    margin-block-end: var(--space-5);
   }
 
-  .tool-direct>summary,.queue-choices>summary,.composition-receipt>summary {
+  .tool-engine-list ul {
+    padding-inline-start: var(--space-7);
+    overflow-wrap: anywhere;
+  }
+
+  .queue-choices>summary,.composition-receipt>summary {
     cursor: pointer;
     overflow-wrap: anywhere;
   }
@@ -189,7 +194,7 @@
     margin: var(--space-7) 0;
   }
 
-  .tool-directory-group h2 {
+  .tool-directory-group h3 {
     font-size: 1.05rem;
     font-weight: 550;
     color: var(--muted);
@@ -264,11 +269,17 @@
     border-color: var(--accent);
   }
 
+  .home-page .tools-directory {
+    margin-block-start: var(--space-7);
+    padding-block-start: var(--space-5);
+    border-block-start: 1px solid var(--hairline);
+  }
+
   .workspace-shell .tool-directory-group {
     margin: var(--space-6) 0 var(--space-7);
   }
 
-  .workspace-shell .tool-directory-group h2 {
+  .workspace-shell .tool-directory-group h3 {
     margin: 0 0 var(--space-3);
   }
 
@@ -299,29 +310,7 @@
     background: var(--raised);
   }
 
-  .training-page .card h2 {
-    display: flex;
-    gap: var(--space-3);
-    align-items: center;
-    margin-top: 0;
-  }
-
-  .training-page .card h2>svg {
-    flex: none;
-    color: var(--muted);
-  }
-
-  .training-page .export-action {
-    display: inline-flex;
-    gap: var(--space-2);
-    align-items: center;
-  }
-
   @container workspace-content (max-width:540px) {
-    .workspace-shell .training-page .model-grid {
-      grid-template-columns: minmax(0,1fr);
-    }
-
     .workspace-shell .training-page :is(.run-row,.table-heading) {
       grid-template-columns: minmax(0,1fr) auto;
     }

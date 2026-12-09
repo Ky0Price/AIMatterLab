@@ -25,7 +25,7 @@ export default function AssetInspector({worker,workerScope,projectId,environment
  const scope=JSON.stringify([workerScope,worker,projectId,environment,path,kind,frame]);
  const preview=useAssetRequest<any>(scope),registration=useAssetRequest<any>(scope),picker=useAssetRequest<string|null>(scope);
  const ready=worker&&!!projectId&&!!path.trim()&&environments.some(value=>value.id===environment),validFrame=Number.isInteger(frame)&&frame>=0;
- const missing= !worker?'作业服务未连接':!projectId?'先选择或创建项目':!path.trim()?'请填写文件路径':'请选择计算环境。';
+ const missing= !worker?'作业服务未连接':!projectId?'请先打开会话工作区。':!path.trim()?'请填写文件路径':'请选择计算环境。';
  const registrationCheck=kind==='dataset'?'登记时统计元素和标签，并记录文件哈希。':kind==='structure'?'登记时读取首帧结构，并记录文件哈希。':'登记时记录文件大小和哈希。';
  function inspect(){if(!ready||!validFrame)return;void preview.execute(()=>api('POST','/api/inspect',{project_id:projectId,environment_id:environment,path,kind:'structure',frame}));}
  function register(){

@@ -8,7 +8,7 @@ function fixture({runIntent,protectedTask=false,supportsManagedSchedules=true,wo
  let current=true,delegation='original-delegation';
  const scope={provider:'codex',threadId:'thread-a',taskId:'task-a',projectId:'project-a',inputRoot:'/worker/inputs',checkCurrent:()=>current};
  const owner={provider:scope.provider,threadId:scope.threadId,taskId:scope.taskId,projectId:scope.projectId,runId:'run-b'};
- const task={id:scope.taskId,parameters:{files:['/worker/inputs/model.xyz']},...protectedTask?{composition:{mode:'graph'}}:{}};
+ const task={id:scope.taskId,parameters:{files:['/worker/inputs/model.xyz']},...protectedTask?{composition:{mode:'graph'},artifacts:[{id:protectedTask===true?'run-b':protectedTask,kind:'cluster-run'}]}:{}};
  const serviceCalls=[],mutations=[],observed=[];
  const resources={
   owns:()=>false,tools:()=>[],
@@ -92,6 +92,15 @@ test('explicit verified target prepares a draft with app-owned project and names
  await assert.rejects(f.tools.call('prepare_compute_run',{...request,spec:{...request.spec,inputs:{'model.xyz':'unselected.xyz'}}},f.scope),/this exact workflow/);
  await assert.rejects(f.tools.call('prepare_compute_run',{...request,spec:{...request.spec,cluster_id:'foreign'}},f.scope),/authorized environment or cluster/);
  assert.equal(f.serviceCalls.length,1);
+});
+
+test('chat keeps an exploratory cluster exit separate from a preflight that calls itself passed',async()=>{
+ const f=fixture({workerObservation:{status:'succeeded',engine:'fixture',validation:{status:'passed'},
+  scientific_validation:{status:'passed',scientific_status:'passed',run_id:'other-run'}}});
+ const receipt=await f.tools.call('read_compute_run_status',{resource_id:'ssh:target-b',run_id:'run-b'},f.scope);
+ assert.equal(receipt.status,'succeeded');
+ assert.equal(receipt.validation.status,'passed');
+ assert.equal(receipt.scientific_validation.status,'not_run');
 });
 
 test('schedule list and exact edit keep scope and the original human delegation identity',async()=>{
@@ -238,12 +247,20 @@ test('submit and read retain conflicting scheduler job IDs only as unconfirmed e
  }
 });
 
-test('managed execution rejects missing human intent, wrong sources and runs with a separate graph review path',async()=>{
+test('managed execution rejects missing human intent and wrong sources while permitting independent workflow runs',async()=>{
  const noIntent=fixture(),protectedValue=fixture({runIntent:()=>true,protectedTask:true});
  const exact={resource_id:'ssh:target-b',run_id:'run-b'};
  await assert.rejects(noIntent.tools.call('submit_compute_run',exact,noIntent.scope),/human run intent/);
- await assert.rejects(protectedValue.tools.call('validate_compute_run',exact,protectedValue.scope),/reviewed workflow/);
- await assert.rejects(protectedValue.tools.call('submit_compute_run',exact,protectedValue.scope),/reviewed workflow/);
  await assert.rejects(protectedValue.tools.call('cancel_compute_run',{...exact,resource_id:'ssh:target-a'},protectedValue.scope),/original service/);
  assert.equal(noIntent.serviceCalls.length,0);assert.equal(protectedValue.serviceCalls.length,0);
+ assert.equal((await protectedValue.tools.call('validate_compute_run',exact,protectedValue.scope)).status,'ready');
+ assert.equal((await protectedValue.tools.call('submit_compute_run',exact,protectedValue.scope)).status,'queued');
+ assert.equal(protectedValue.serviceCalls.length,2);
+});
+
+test('an independent run in a conversation with a graph retains its normal validate and submit path',async()=>{
+ const f=fixture({runIntent:()=>true,protectedTask:'different-graph-run'}),exact={resource_id:'ssh:target-b',run_id:'run-b'};
+ assert.equal((await f.tools.call('validate_compute_run',exact,f.scope)).status,'ready');
+ assert.equal((await f.tools.call('submit_compute_run',exact,f.scope)).status,'queued');
+ assert.equal(f.serviceCalls.length,2);
 });

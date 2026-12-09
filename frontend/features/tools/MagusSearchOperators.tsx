@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import type {MagusSearchOperators} from '../../../contracts/dto/runs';
 import {SeedResults} from './MagusSearchSeeds';
 import {SimilarityResults,validSimilarity} from './MagusSearchSimilarity';
@@ -5,7 +6,7 @@ import {FitnessResults,validFitness} from './MagusSearchFitness';
 import {t} from '../../ui/i18n';
 
 export function OperatorConfig(){
- return <details data-testid="magus-search-operator-options"><summary>{t('原生遗传算子配置')}</summary><p>{t('把所需字段加入项目配置。未指定权重的默认算子共享剩余概率。')}</p><pre>{`OffspringCreator:\n  cutandsplice: {prob: 0.35}\n  rattle: {prob: 0.25, p: 0.3, rattle_range: 0.6}\nrandRatio: 0.2\nautoOpRatio: true`}</pre></details>;
+ return <Disclosure data-testid="magus-search-operator-options" summary={<> {t('原生遗传算子配置')}</>}><p>{t('把所需字段加入项目配置。未指定权重的默认算子共享剩余概率。')}</p><pre>{`OffspringCreator:\n  cutandsplice: {prob: 0.35}\n  rattle: {prob: 0.25, p: 0.3, rattle_range: 0.6}\nrandRatio: 0.2\nautoOpRatio: true`}</pre></Disclosure>;
 }
 
 type Run={id:string;project_id:string;engine:string;status:string;command?:string[];bound_invocation?:{owner?:{kind?:string;activation_id?:string};version?:{activation_id?:string}};snapshots:{name:string;sha256:string}[]};
@@ -39,9 +40,9 @@ export default function SearchOperatorResults({report:q}:{report:MagusSearchOper
  <FitnessResults report={q}/>
   <SimilarityResults spec={q.controls.similarity} counts={q.similarity_counts}/>
  {q.seeds&&<SeedResults rows={q.seeds} check={q.check_seed}/>}
- <details><summary>{t('项目指定的遗传参数')}</summary><pre>{JSON.stringify(q.controls.declared,null,2)}</pre></details>
+ <Disclosure summary={<> {t('项目指定的遗传参数')}</>}><pre>{JSON.stringify(q.controls.declared,null,2)}</pre></Disclosure>
  <p>{t('第一代是初始种群。后续各代的基础权重不等于抽取次数，主客算子还要求亲本符合条件。')}</p>
- {q.generations.map(g=><details key={g.generation}><summary>{t('代')} {g.generation} · {t('进入弛豫')} {Object.values(g.init).reduce((a,b)=>a+b,0)} · {t('当代去重后')} {Object.values(g.gen).reduce((a,b)=>a+b,0)}</summary>
- <p>{t('目标随机比例')} {(g.random_fraction*100).toFixed(1)}%</p><table><thead><tr>{['来源','算子基础权重','进入弛豫','当代去重后'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{[...new Set([...Object.keys(g.base_weights),...Object.keys(g.init),...Object.keys(g.gen)])].map(k=><tr key={k}><td>{label(k)}</td><td>{own(g.base_weights,k)?`${(g.base_weights[k]*100).toFixed(1)}%`:'—'}</td><td>{g.init[k]??0}</td><td>{g.gen[k]??0}</td></tr>)}</tbody></table></details>)}
+ {q.generations.map(g=><Disclosure key={g.generation} summary={<> {t('代')} {g.generation} · {t('进入弛豫')} {Object.values(g.init).reduce((a,b)=>a+b,0)} · {t('当代去重后')} {Object.values(g.gen).reduce((a,b)=>a+b,0)}</>}>
+ <p>{t('目标随机比例')} {(g.random_fraction*100).toFixed(1)}%</p><table><thead><tr>{['来源','算子基础权重','进入弛豫','当代去重后'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{[...new Set([...Object.keys(g.base_weights),...Object.keys(g.init),...Object.keys(g.gen)])].map(k=><tr key={k}><td>{label(k)}</td><td>{own(g.base_weights,k)?`${(g.base_weights[k]*100).toFixed(1)}%`:'—'}</td><td>{g.init[k]??0}</td><td>{g.gen[k]??0}</td></tr>)}</tbody></table></Disclosure>)}
  </section>;
 }

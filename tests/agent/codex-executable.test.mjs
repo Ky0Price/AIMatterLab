@@ -10,7 +10,7 @@ function fixture(t,parent=os.tmpdir()){
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  const root=path.join(directory,'OpenAI','Codex','bin');
  fs.mkdirSync(root,{recursive:true});
- const options={localAppData:directory,platform:'win32'};
+ const options={localAppData:directory,platform:'win32',appData:'',searchPath:''};
  const candidate=(name,mtime=1000)=>{
   const file=path.join(root,name,'codex.exe');
   fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'inert test fixture');
@@ -44,7 +44,32 @@ test('valid custom executable and missing custom executable are both preserved',
  const f=fixture(t);f.candidate('official',2000);
  const custom=path.join(f.directory,'Custom Client','codex.exe');fs.mkdirSync(path.dirname(custom));fs.writeFileSync(custom,'inert');
  const missing=path.join(f.directory,'Custom Client','missing.exe');
- for(const value of [custom,missing,'codex'])assert.equal(resolveCodexExecutable(value,f.options),value);
+ for(const value of [custom,missing])assert.equal(resolveCodexExecutable(value,f.options),value);
+});
+
+test('bare Windows Codex resolves the packaged native npm executable ahead of shell wrappers and PATH',t=>{
+ const f=fixture(t);
+ const appData=path.join(f.directory,'Roaming'),prefix=path.join(appData,'npm');
+ const payload=path.join('@openai','codex-win32-x64','vendor','x86_64-pc-windows-msvc','bin','codex.exe');
+ const nested=path.join(prefix,'node_modules','@openai','codex','node_modules',payload);
+ const flat=path.join(prefix,'node_modules',payload);
+ const bin=path.join(f.directory,'Editor bin'),editor=path.join(bin,'codex.exe');
+ for(const file of [path.join(prefix,'codex.cmd'),nested,editor]){
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  fs.writeFileSync(file,'inert');
+ }
+ const options={...f.options,appData,arch:'x64',searchPath:'"'+bin+'";'+prefix};
+ assert.equal(findInstalledCodex(options),nested);
+ assert.equal(resolveCodexExecutable('codex',options),nested);
+ assert.equal(resolveCodexExecutable('CODEX.EXE',options),nested);
+ assert.equal(resolveCodexExecutable(editor,options),editor);
+ fs.mkdirSync(path.dirname(flat),{recursive:true});
+ fs.renameSync(nested,flat);
+ assert.equal(resolveCodexExecutable(nested,options),flat);
+ fs.unlinkSync(flat);
+ assert.equal(resolveCodexExecutable('codex',options),editor);
+ fs.unlinkSync(editor);
+ assert.equal(resolveCodexExecutable('codex',options),'codex');
 });
 
 test('official shape requires exactly one version directory and has no prefix sibling escape',t=>{
@@ -69,7 +94,8 @@ test('discovery skips candidates that vanish or cannot be statted and ignores ro
 
 test('non-Windows discovery and missing or relative LOCALAPPDATA never consult the filesystem',()=>{
  const fileSystem=new Proxy({}, {get(){assert.fail('No filesystem access expected');}});
- for(const options of [{platform:'linux',localAppData:'/synthetic'},{platform:'darwin',localAppData:'/synthetic'},{platform:'win32',localAppData:''},{platform:'win32',localAppData:'relative-localappdata'}]){
+ for(const env of [{platform:'linux',localAppData:'/synthetic'},{platform:'darwin',localAppData:'/synthetic'},{platform:'win32',localAppData:''},{platform:'win32',localAppData:'relative-localappdata'}]){
+  const options={...env,appData:'',searchPath:';.;relative-bin'};
   assert.equal(findInstalledCodex({...options,fileSystem}),'codex');
   assert.equal(resolveCodexExecutable('codex',{...options,fileSystem}),'codex');
  }

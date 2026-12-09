@@ -132,7 +132,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await approval.waitFor({state:'hidden'});
   }});
   assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
-  assert.deepEqual(await writes(),[{agentApprovalMode:'auto',developerComputeWorkspaceId:null}]);
+  assert.deepEqual(await writes(),[]);
 
   const composer=page.locator('.composer textarea');
   await composer.fill('Keep the unsent draft while changing approval mode.');
@@ -150,7 +150,7 @@ export async function frontendPlanExperienceCases({check,out}){
    const bounds=button.getBoundingClientRect(),menu=button.closest('[data-testid="composer-approval-menu"]').getBoundingClientRect();
    return bounds.top>=menu.top-1&&bounds.bottom<=Math.min(menu.bottom,innerHeight)+1;
   }),true,'The target form shows its save action in the default conversation pane');
-  assert.equal((await writes()).length,1);
+  assert.equal((await writes()).length,0);
   assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
   await shot(page,'compact-composer-approval-workspace');
   await captureTransition(page,{from:'chat.composer.workspace',to:'chat.composer.workspace',button:'选择工作区',action:async()=>{
@@ -161,7 +161,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await save.press('Escape');
     await approval.waitFor({state:'hidden'});
   }});
-  assert.equal((await writes()).length,1);
+  assert.equal((await writes()).length,0);
   assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
   await trigger.click();
   await mode('full').click();
@@ -172,7 +172,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await approval.waitFor({state:'hidden'});
   }});
   assert.match(await trigger.getAttribute('aria-label'),/完全权限/);
-  assert.deepEqual((await writes()).at(-1),{agentApprovalMode:'full',developerComputeWorkspaceId:workspaceId});
+  assert.deepEqual(await writes(),[]);
 
   await trigger.click();
   await captureTransition(page,{from:'chat.composer.approval',to:'chat.composer.draft',button:'手动审批',action:async()=>{
@@ -180,8 +180,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await approval.waitFor({state:'hidden'});
   }});
   assert.match(await trigger.getAttribute('aria-label'),/手动审批/);
-  assert.deepEqual((await writes()).at(-1),{agentApprovalMode:'manual',developerComputeWorkspaceId:null});
-  assert.equal((await writes()).length,3);
+  assert.deepEqual(await writes(),[]);
   assert.equal(await composer.inputValue(),'Keep the unsent draft while changing approval mode.');
   await noExecution(page);
  });
@@ -243,7 +242,7 @@ export async function frontendPlanExperienceCases({check,out}){
   await noExecution(page);
  });
 
- await check('planning-retains-saved-project-and-session-directory',async page=>{
+ await check('planning-retains-saved-project-without-file-location-entry',async page=>{
   await page.evaluate(async()=>{
    const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');
    const test=window.__test,invoke=window.studio.invoke,owner={id:'codex:fixture-thread',threadId:'fixture-thread',provider:'codex',name:'Saved project chat',projectId:'original-project',taskId:null,updatedAt:1};
@@ -252,23 +251,20 @@ export async function frontendPlanExperienceCases({check,out}){
    test.conversation={...owner};
    window.studio.invoke=async(method,data)=>{
     if(method==='conversation.remember')return test.conversation;
-    if(method==='compute.resourceWorkspace.session')return {status:'verified',profileId:'original-profile',resourceId:'original-resource',workspaceId:'original-workspace',
-     root:'/fixture/AIMatterLab',path:'/fixture/AIMatterLab/workfile/2026-11-20/task-1',date:'2026-11-20',taskNumber:1,checkedAt:1};
+    if(method==='compute.resourceWorkspace.session'){test.calls.push({method,data});throw Error('Chat must not look up the workspace on its own');}
     if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:owner.threadId,turns:[{items:[{type:'agentMessage',id:'prior',text:'Original discussion retained'}]}]}};
     return invoke(method,data);
    };
    function Host(){
     const [planningMode,setPlanningMode]=window.React.useState(false);
-    return window.React.createElement(Agent,{sessionSelection,selectedLocalConversation:owner,workspaceProfileId:'original-profile',
+    return window.React.createElement(Agent,{sessionSelection,selectedLocalConversation:owner,
      projectId:'another-workbench-project',planningMode,onPlanningModeChange:setPlanningMode,onError:error=>{test.planningError=String(error);},context:'{}'});
    }
    window.renderWithProviders(window.React.createElement(Host));
   });
   await page.getByText('Original discussion retained',{exact:true}).waitFor();
-  const workspace=page.getByTestId('agent-session-workspace');
-  await workspace.locator('summary').click();
-  const directory='/fixture/AIMatterLab/workfile/2026-11-20/task-1';
-  assert.equal(await page.getByTestId('session-workspace-path').innerText(),directory);
+  assert.equal(await page.getByTestId('agent-session-workspace').count(),0);
+  assert.equal(await page.getByLabel('生成计算流程',{exact:true}).isChecked(),false);
   const before=await page.evaluate(()=>window.__test.calls.length);
   await page.getByTestId('agent-planning-mode').check();
   assert.equal(await page.evaluate(offset=>window.__test.calls.slice(offset).some(call=>call.method==='task.create'||call.method==='agent.rpc'&&call.data.method==='turn/start'),before),false);
@@ -284,9 +280,9 @@ export async function frontendPlanExperienceCases({check,out}){
   const turn=observed.calls.find(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');
   assert.equal(turn.data.params.planningMode,true);
   assert.equal(turn.data.params.threadId,'fixture-thread');
-  assert.equal(await page.getByTestId('session-workspace-path').innerText(),directory);
+  assert.equal(observed.calls.some(call=>call.method==='compute.resourceWorkspace.session'),false);
   assert.equal(observed.calls.some(call=>['task.execute','task.roadmap.confirm','compute.resource.activate'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='thread/start'),false);
-  await shot(page,'planning-retains-saved-project-and-session-directory');
+  await shot(page,'planning-retains-saved-project-without-file-location-entry');
  });
 
  await check('planning-execution-preview-shows-existing-session-directory',async page=>{
@@ -323,14 +319,14 @@ export async function frontendPlanExperienceCases({check,out}){
   await page.locator('.chat-scroll').evaluate(node=>{node.scrollTop=30;node.dispatchEvent(new Event('scroll'));});
   const before=await page.locator('.chat-scroll').evaluate(node=>node.scrollTop);
   await nav(page,'runs').click();await page.getByTestId('jobs-page').waitFor();assert.equal(await nav(page,'runs').getAttribute('aria-current'),'page');
-  await nav(page,'tools').click();await page.getByTestId('tools-directory').waitFor();assert.equal(await nav(page,'tools').getAttribute('aria-current'),'page');
+  await nav(page,'home').click();await page.getByTestId('tools-directory').waitFor();assert.equal(await nav(page,'home').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.composer textarea').inputValue(),'Unsent first conversation draft');
   assert.equal(await page.locator('.chat-scroll').evaluate(node=>node.scrollTop),before);
   assert.equal(await page.locator('.composer textarea').count(),1);
-  await page.getByTestId('open-conversation-history').click();const dialog=page.getByRole('dialog',{name:'历史会话',exact:true});
+  await page.getByTestId('open-conversation-search').click();const dialog=page.getByRole('dialog',{name:'搜索会话',exact:true});
   await dialog.locator('.conversation-item').filter({hasText:'Saved second'}).click();await page.locator('.chat-scroll').getByText(/second saved message 0/).waitFor();
   await page.locator('.composer textarea').fill('Second conversation draft');
-  await page.getByTestId('open-conversation-history').click();await dialog.locator('.conversation-item').filter({hasText:'Saved first'}).click();
+  await page.getByTestId('open-conversation-search').click();await dialog.locator('.conversation-item').filter({hasText:'Saved first'}).click();
   await page.waitForFunction(()=>document.querySelector('.composer textarea')?.value==='Unsent first conversation draft');
   await page.getByRole('button',{name:'收起助手',exact:true}).click();assert.equal(await page.locator('.agent-panel').isVisible(),false);
   await page.getByTestId('expand-assistant').click();assert.equal(await page.locator('.composer textarea').inputValue(),'Unsent first conversation draft');
@@ -338,7 +334,7 @@ export async function frontendPlanExperienceCases({check,out}){
  });
 
  await check('plan-experience-service-version-disclosure-is-optional-and-never-reconnects',async page=>{
-  await page.setViewportSize({width:1024,height:768});await app(page,{large:true});const notice=page.getByTestId('worker-service-version'),summary=page.getByTestId('worker-service-version-summary');await summary.waitFor();assert.equal(await notice.getAttribute('open'),null);const calls=await page.evaluate(()=>window.__test.calls.length);const closed=await notice.boundingBox();assert(closed.height<80,'collapsed service notice stays compact');await summary.focus();await page.keyboard.press('Enter');assert.notEqual(await notice.getAttribute('open'),null);assert(await notice.locator('p').isVisible());await page.keyboard.press('Enter');assert.equal(await notice.getAttribute('open'),null);const input=await page.locator('.composer textarea').boundingBox();assert(input&&input.y+input.height<=768);assert.equal(await page.getByRole('button',{name:'新建计算',exact:true}).isVisible(),true);assert.equal(await page.evaluate(before=>window.__test.calls.slice(before).some(call=>['worker.connect','compute.connection.connect','task.execute','task.deployment.prepare'].includes(call.method)),calls),false);await noExecution(page);await shot(page,'plan-service-version-collapsed');
+  await page.setViewportSize({width:1024,height:768});await app(page,{large:true});const notice=page.getByTestId('worker-service-version'),summary=page.getByTestId('worker-service-version-summary');await summary.waitFor();assert.equal(await notice.getAttribute('open'),null);const calls=await page.evaluate(()=>window.__test.calls.length);const closed=await notice.boundingBox();assert(closed.height<80,'collapsed service notice stays compact');await summary.focus();await page.keyboard.press('Enter');assert.notEqual(await notice.getAttribute('open'),null);assert(await notice.locator('p').isVisible());await page.keyboard.press('Enter');assert.equal(await notice.getAttribute('open'),null);const input=await page.locator('.composer textarea').boundingBox();assert(input&&input.y+input.height<=768);assert.equal(await page.getByRole('button',{name:'新对话',exact:true}).isVisible(),true);assert.equal(await page.evaluate(before=>window.__test.calls.slice(before).some(call=>['worker.connect','compute.connection.connect','task.execute','task.deployment.prepare'].includes(call.method)),calls),false);await noExecution(page);await shot(page,'plan-service-version-collapsed');
  });
 
  for(const width of [1366,1024,640])for(const theme of ['dark','light'])await check('plan-experience-layout-'+width+'-'+theme,async page=>{
@@ -355,9 +351,9 @@ export async function frontendPlanExperienceCases({check,out}){
  await check('plan-experience-status-cards-preserve-all-other-filters',async page=>{
   await page.evaluate(async()=>{const {default:JobsPage}=await import('/frontend/features/runs/JobsPage.tsx');const f=window.__test;f.initialRun=JSON.stringify(f.run);const now=Date.now()/1000;
    window.testRoot.render(window.React.createElement(JobsPage,{local:[{...f.run,id:'local',created_at:now,status:'running'}],cluster:[{...f.run,id:'cluster',kind:'cluster-run',created_at:now,status:'queued'}],observations:{local:{loaded:true,at:now,stale:false},cluster:{loaded:true,at:now,stale:true}},projects:[f.project],projectId:f.project.id,tasks:[],conversations:[],worker:true,busy:false,onOpen:()=>{},onConversation:()=>{},onRefresh:()=>{}}));});
-  await page.getByLabel('计算位置筛选',{exact:true}).selectOption('cluster');await page.locator('.jobs-more-filters>summary').click();await page.getByLabel('任务时间筛选',{exact:true}).selectOption('7');await page.getByLabel('任务项目筛选',{exact:true}).selectOption('current');await page.getByLabel('搜索任务',{exact:true}).fill('Fixture');
+  await page.getByLabel('计算位置筛选',{exact:true}).selectOption('cluster');await page.locator('.jobs-more-filters>summary').click();await page.getByLabel('任务时间筛选',{exact:true}).selectOption('7');assert.equal(await page.getByLabel('任务项目筛选',{exact:true}).count(),0);await page.getByLabel('搜索任务',{exact:true}).fill('Fixture');
   await page.getByTestId('jobs-overview-running').click();assert.equal(await page.locator('.job-record').count(),0);
-  assert.equal(await page.getByLabel('计算位置筛选',{exact:true}).inputValue(),'cluster');assert.equal(await page.getByLabel('任务时间筛选',{exact:true}).inputValue(),'7');assert.equal(await page.getByLabel('任务项目筛选',{exact:true}).inputValue(),'current');assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'Fixture');
+  assert.equal(await page.getByLabel('计算位置筛选',{exact:true}).inputValue(),'cluster');assert.equal(await page.getByLabel('任务时间筛选',{exact:true}).inputValue(),'7');assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'Fixture');
   await page.getByTestId('jobs-overview-queued').click();assert.equal(await page.locator('.job-record').count(),1);await page.getByRole('button',{name:'清除筛选',exact:true}).click();assert.equal(await page.locator('.job-record').count(),2);await noExecution(page);
  });
 

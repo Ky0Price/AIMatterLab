@@ -1,11 +1,14 @@
 import {networkProxy,configureNetworkSession} from './platform/network-proxy.mjs';
+import {billingSummary} from '../contracts/compute/billing-summary.mjs';
 import {PRODUCT_NAME} from '../contracts/product.mjs';
 import {consoleMessage} from './platform/verification/console-message.mjs';
 import {installManagedTray} from './platform/managed-tray.mjs';
+import {windowsBrandIconPath} from './platform/windows-brand-icon.mjs';
 import {loadRecoverableWorkbench} from './platform/workbench-recovery.mjs';
 import {createConversationActivity} from '../backend/main/compute/conversation-activity.mjs';
 import {managedProjectAccess} from '../backend/main/compute/managed-project-access.mjs';
 import {createUserPermissions} from '../backend/main/compute/user-permissions.mjs';
+import {createDesktopFileTools} from '../backend/main/workspace/desktop-file-tools.mjs';
 import {agentApprovalMode,developerComputeAccess} from '../backend/main/compute/developer-compute-access.mjs';
 import {installDesktopShutdown} from './platform/desktop-shutdown.mjs';
 import {createWorkspaceUpdater,launchWorkspaceUpdate} from './platform/workspace-updater.mjs';
@@ -19,7 +22,15 @@ import {cliRuntimeRequest} from '../contracts/agent/cli-runtime.mjs';
 import {createPerformanceTimeline} from './platform/performance.mjs';
 import {createFrontendErrorRecorder} from './platform/frontend-error-log.mjs';
 import {createFrontendFsmProfile} from './platform/frontend-fsm-profile.mjs';
-import {clusterDownloadRequest} from '../contracts/compute/cluster-download.mjs';
+import {createPresetOverlayStore} from '../backend/main/workspace/preset-overlay-store.mjs';
+import {createPresetOverlayTools} from '../agent/tools/preset-overlay-tools.mjs';
+import {createDiagnosticStore,diagnosticAttachmentToolNames} from '../backend/main/diagnostics/diagnostic-store.mjs';
+import {createSubagentGateway} from '../agent/tools/subagent-gateway.mjs';
+import {AcpBridge} from '../agent/providers/acp.mjs';
+import {providerRuntime} from './platform/provider-runtime.mjs';
+import {subagentReadOnlyTools} from '../contracts/agent/managed-compute-capabilities.mjs';
+import {clusterDownloadRequest,conversationClusterFileRequest} from '../contracts/compute/cluster-download.mjs';
+import {downloadClusterFile} from '../backend/main/compute/cluster-file-download.mjs';
 import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from './platform/studio-profile.mjs';
 import {createSetupGuide} from './platform/setup-guide.mjs';
 import {terminalExecutionCache} from './platform/terminal-execution-cache.mjs';
@@ -42,6 +53,7 @@ import {createSshService} from '../backend/main/compute/ssh-service.mjs';
 import {TerminalMcp,workerToolBridge} from "../agent/tools/terminal-mcp.mjs";
 
 import {selectConversation} from "../agent/sessions/conversation-selection.mjs";
+import {createConversationWorkspace} from '../backend/main/workspace/conversation-workspace.mjs';
 import {createWindowsSaveAs} from "./platform/windows-save-as.mjs";
 import {createStructureWithAuthoringContext} from "../backend/main/workspace/structure-authoring.mjs";
 import {environmentApiTool,createEnvironmentApiReader} from "../backend/main/compute/environment-api-read.mjs";
@@ -69,7 +81,7 @@ import {readReleaseToolSources} from '../agent/skills/release-tool-catalog.mjs';
 import {toolGuidanceTarget} from '../backend/main/compute/tool-guidance-target.mjs';
 import {explicitSetupStage} from '../agent/skills/explicit-setup-stage.mjs';
 import {createComputeOnboarding} from "../backend/main/compute/compute-onboarding.mjs";
-import {createComputeConnection,installedWslDistributions} from '../backend/main/compute/compute-connection.mjs';
+import {installedWslDistributions} from '../backend/main/compute/compute-connection.mjs';
 import {customCvNumericDialog,referenceImportDialog} from "./platform/dialogs/custom-cv-dialog.mjs";
 import {registerTaskStage} from "../backend/main/workspace/task-stage-ipc.mjs";
 import {localReviewDialog} from "./platform/dialogs/local-review-dialog.mjs";
@@ -124,6 +136,7 @@ import {ConversationAgentHub} from '../agent/providers/conversation-agent-hub.mj
 import {createConversationActivity as createChatActivity} from '../agent/sessions/conversation-activity.mjs';
 import {createChatEvidence} from '../agent/sessions/chat-evidence.mjs';
 import {createManagedComputeServices} from '../backend/main/compute/managed-compute-services.mjs';
+import {billingResource} from '../backend/main/compute/queue-billing.mjs';
 import {createManagedWorkbench} from './platform/managed-workbench.mjs';
 import {loginUrl} from '../agent/providers/agent-hub.mjs';
 import {CredentialVault} from './platform/credential-vault.mjs';
@@ -139,7 +152,7 @@ import {updateDraftWorker} from '../backend/main/workspace/update-draft-worker.m
 import {createBaseWorkspace,baseWorkspaceTool} from '../backend/main/workspace/base-workspace.mjs';
 import {createResourceWorkspace} from '../backend/main/workspace/resource-workspace.mjs';
 import {createWorkspaceTerminalAuthorization} from '../backend/main/compute/workspace-terminal-authorization.mjs';
-import {explicitWorkerReceipt,rememberExplicitWorker,workerSettingsSignature,validExplicitBinding,taskWorkerTarget,validTransportPort,taskTransportScope,taskTransportReceipt} from '../backend/main/compute/explicit-worker-binding.mjs';
+import {taskTransportScope} from '../backend/main/compute/explicit-worker-binding.mjs';
 import {sameWorkerBinding,taskWorkerSource} from "../contracts/compute/task-worker-binding.mjs";
 
 import {bindLegacyAuthoringWorker} from '../backend/main/compute/task-authoring-binding.mjs';
@@ -181,6 +194,9 @@ const providerVerifying=process.argv.includes('--studio-providers-verify');
 const verifying=installationVerifying||improvementsVerifying||providerVerifying||process.argv.includes('--studio-verify');
 const layeredStartupRequested=process.argv.some(value=>value.startsWith(layeredStartupArgument));
 const verificationRoot=process.env.STUDIO_VERIFY_ROOT||root;
+const installVerification=installationVerifying?await import('./platform/verification/install-verification.mjs'):null;
+if(installVerification&&!installVerification.installationLauncherProfile(process.env.STUDIO_PROFILE_DIR,process.env.STUDIO_VERIFY_ROOT))
+ throw Error('Installation verification requires its isolated desktop-profile under STUDIO_VERIFY_ROOT; use the guarded installer launcher.');
 const workspace=!verifying&&!process.env.STUDIO_PROFILE_DIR?installedWorkspace({isPackaged:app.isPackaged,execPath:process.execPath}):null;
 if(process.env.STUDIO_PROFILE_DIR)app.setPath('userData',path.resolve(process.env.STUDIO_PROFILE_DIR));
 else if(verifying)app.setPath('userData',path.join(verificationRoot,'.studio',improvementsVerifying?'verification-v'+app.getVersion():providerVerifying?'verification-providers':app.isPackaged?'verification-packaged':'verification-desktop'));
@@ -205,9 +221,7 @@ let activeAuthoringTasks;
 const codexRoot=path.join(app.getPath('userData'),'provider-contexts','codex');
 const subscriptionRuntime=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,
  onEnvPrompt:prompt=>emit('studio:event',{method:'studio/codexEnvImport',params:{prompt}})});
-const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
-  new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>agentApprovalMode(settings)});
-const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
+const worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
 bindBundledWorkerRuntimeId(worker,workerSource);
 const resourceRouting=createAgentResourceRouting({worker,terminal:()=>terminalMcp,resource:()=>computeResource,sharedTerminal:()=>sharedTerminal,agents:()=>agents,service:()=>sshService,managed:()=>managedResources,taskSource:scope=>taskWorkerSource(taskRecords?.bound(scope.provider,scope.threadId))});
 const previousSkillRoot=path.join(app.getPath('userData'),'project-skills');
@@ -283,9 +297,38 @@ const frontendFsm=()=>frontendFsmProfile??=createFrontendFsmProfile({catalog,bas
 handle('frontendFsm.read',value=>frontendFsm().read(value));
 handle('frontendFsm.edit',value=>frontendFsm().edit(value));
 handle('frontendFsm.activate',value=>frontendFsm().activate(value));
-const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
+const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,
+ requestApproval:(scope,details,options)=>agents.requestOperationApproval(scope,{message:settings.language==='en'?'Apply these interface changes?':'将这些修改应用到工作台界面？',details},options),
+ humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
  !!agents.activeTurn(scope.provider,scope.threadId)});
-const userPermissions=createUserPermissions({catalog,desktopRoot:app.isPackaged?path.dirname(process.execPath):root,
+let presetOverlayStore;
+const presetOverlay=()=>{
+ if(presetOverlayStore)return presetOverlayStore;
+ let engines=[];
+ try{engines=Object.keys(JSON.parse(fs.readFileSync(path.join(root,'contracts/tools/engine-contracts.json'),'utf8'))?.engines||{});}catch{}
+ presetOverlayStore=createPresetOverlayStore({catalog,baseVersion:app.getVersion?.()||'0.3.6',baseCatalog:{engines},
+  notify:params=>emit('studio:event',{method:'studio/presetOverlayChanged',params})});
+ return presetOverlayStore;
+};
+handle('presetOverlay.read',value=>presetOverlay().read(value??{}));
+handle('presetOverlay.edit',value=>presetOverlay().edit(value));
+handle('presetOverlay.validate',value=>presetOverlay().validate(value));
+handle('presetOverlay.reset',value=>presetOverlay().reset(value));
+const presetOverlayTools=createPresetOverlayTools({store:presetOverlay});
+const diagnosticStore=createDiagnosticStore();
+const diagnosticTools=[{
+ name:diagnosticAttachmentToolNames.read,
+ description:'Read the structured diagnostic attachment stored by AIMatterLab when a user clicks Fix with Agent on an error surface.',
+ annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+ inputSchema:{type:'object',properties:{diagnostic_id:{type:'string',minLength:1,maxLength:200}},required:['diagnostic_id'],additionalProperties:false},
+}];
+handle('diagnostics.create',value=>{
+ const currentScope=workflowContext.current();
+ const scope=currentScope?.threadId?currentScope:(value?.scope?.threadId?value.scope:currentScope);
+ return diagnosticStore.create({...value,scope});
+});
+handle('diagnostics.read',value=>diagnosticStore.read(value,workflowContext.current()));
+const userPermissions=createUserPermissions({catalog,desktopRoot:()=>settings.cwd,
  changed:params=>emit('studio:event',{method:'studio/conversationApprovalChanged',params})});
 const chatAttachments=createChatAttachments({catalog,deleted:(provider,threadId)=>taskRecords.deleted(provider,threadId)});
 handle('agent.attachments.import',value=>chatAttachments.stage(value));
@@ -317,10 +360,11 @@ if(normalizedSharing!==settings)settings=catalog.put('settings','main',normalize
 const migratedCliSettings=migrateBundledCliPaths(settings);if(migratedCliSettings!==settings)settings=catalog.put('settings','main',migratedCliSettings);
 cliRuntimes=createCliRuntimeManager({root:path.join(app.getPath('userData'),'agent-runtimes'),settings:()=>settings,fetchApi:(...args)=>net.fetch(...args),dependencyRoot:app.isPackaged?path.join(process.resourcesPath,'agent-runtimes'):path.join(root,'.studio','agent-runtimes'),publish:params=>emit('studio:event',{method:'studio/cliInstallProgress',provider:params.provider,params})});
 if(verifying&&!installationVerifying)settings={...settings,agentProvider:'codex',agentLayout:'right',language:'zh-CN',fontSize:13,editorFontSize:13,terminalFontSize:12,fontFamily:'system',workerRoot:JSON.parse(fs.readFileSync(path.join(verificationRoot,'.studio/validation/science.json'),'utf8')).desktop_worker_root,workerPort:8770};
-if(installationVerifying){
+let installProvider;
+if(installVerification){
  const config=JSON.parse(fs.readFileSync(process.env.STUDIO_INSTALL_CONFIG,'utf8'));
- const sourceIds=config.desktop.source_ids??[];if(!Array.isArray(sourceIds)||sourceIds.some(id=>!['pygas','pydyn','gpumd','hotpp','torchnep'].includes(id)))throw Error('Invalid installation source summary scope');
- settings=catalog.put('settings','main',{...settings,distribution:config.worker.distribution,workerRoot:config.worker.root,workerPort:config.worker.port||8767,cwd:root,sourceIds,agentProvider:config.desktop.agent_provider||'codex'});
+ installProvider=installVerification.installationProvider(config,settings.agentProvider);
+ settings={...settings,agentProvider:installProvider.provider};
 }
 const projectSkills=new ProjectSkills({root:settings.userCacheDirectory||defaultUserCacheDirectory,current:()=>workflowContext.current(),bundledRoot:bundledSkillRoot,
  previousRoots:[defaultUserCacheDirectory,previousSkillRoot,path.join(userCacheBase,'user-cache','skills'),...(catalog.get('skill-cache','history')?.roots||[])]});
@@ -336,6 +380,9 @@ if(projectSkills.overlapsBundle(projectSkills.root)){
   projectSkills.root=directory;
  }catch{console.warn('Existing skill cache retained. Choose a directory separate from built-in skills in Settings.');}
 }
+const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
+  new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>effectiveApproval(workflowContext?.current()).agentApprovalMode});
+const codex=createCodex(subscriptionRuntime);
 agents=new ConversationAgentHub({authCodex:codex,createCodex,initialProvider:settings.agentProvider||'codex',
  recordOperationApproval:userPermissions.record,
  runSession:(identity,run)=>workflowContext.runInSession(identity,run),dropSession:id=>{resourceRouting.releaseSession(id);workflowContext?.dropSession(id);},instructions:workspaceAgentInstructions(workspace,projectSkills.personalDirectory),resolveCli:provider=>cliRuntimes.resolve(provider),fetchApi:(...args)=>net.fetch(...args),root:path.join(app.getPath('userData'),'agents'),catalog,vault:new CredentialVault(path.join(app.getPath('userData'),'credentials'),safeStorage),settings:()=>settings,
@@ -394,7 +441,7 @@ const titleReviews=new ConversationTitleReviews(taskRecords,(text,{provider,thre
  const bridge=agents.bridge(provider,threadId);
  return bridge?.cleanValue?.(text)??bridge?.clean?.(text)??redactTranscriptText(text,bridge?.transcriptSecrets);
 });
-workflowContext=createParallelAgentWorkflowContext({records:taskRecords,selectedProvider:()=>agents.foregroundProvider});
+workflowContext=createParallelAgentWorkflowContext({records:taskRecords,selectedProvider:()=>agents.foregroundProvider,activeDraftTurn:scope=>agents.workflowDraftTurn(scope)});
 activeAuthoringTasks=workflowContext.activeTasks;
 toolPackages=createToolPackageRegistry({catalog,storeRoot:path.join(app.getPath('userData'),'tool-packages')});
 aimlabSources=createAimlabToolRegistry({catalog});
@@ -418,9 +465,38 @@ toolWorkflows=createToolWorkflowController({catalog,groups:toolGroups,configurat
 });
 registerToolWorkflowRoutes({handle,controller:toolWorkflows});
 const roadmapNotifications=createRoadmapNotifications({catalog,sources:()=>managedResources?.listSources()||[],english:()=>settings.language==='en',emit:event=>emit('studio:event',event)});
-const roadmapExecutions=createRoadmapController({worker,catalog,groups:toolGroups,packages:toolPackages,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),assertIdle:assertIdleAgent,completed:(task,state)=>roadmapNotifications.completed(task,state),sources:()=>managedResources?.listSources()||[],
+// Renderer-initiated workflows have no active model turn. Keep their paid
+// target review attached to the originating conversation and frozen task revision.
+async function approveWorkflowPaidQueue(task,review){
+ const owner=workflowContext.current(),en=settings.language==='en';
+ const current=()=>{const selected=workflowContext.current();return !!selected&&(owner?.taskId??null)===(task.id??null)&&
+  (selected?.taskId??null)===(task.id??null)&&selected.provider===task.provider&&selected.threadId===task.threadId&&selected.serial===owner.serial;};
+ if(!current())throw Error('Open the conversation that owns this workflow');
+ const detail=[task.name,review.queue+' / '+(review.account||'—'),'CPU '+review.limits.cpus+' · GPU '+review.limits.gpus+
+  ' · '+review.limits.memory_mb+' MiB',...billingSummary(review,settings.language),
+  ...review.nodes?[review.nodes.join(', ')]:[],...review.steps?[review.steps.join(', ')]:[],review.conditions].filter(Boolean).join('\n');
+ const answer=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Authorize paid queue']:['取消','批准本次使用付费队列'],
+  defaultId:0,cancelId:0,message:en?'Authorize the paid allocation for this workflow?':'批准此流程使用所示付费队列？',detail});
+ return current()&&answer.response===1;
+}
+function authorizeWorkflowBilling(task,review,guard){
+ const resourceId='ssh:'+worker.identity.profileId;
+ const software=task.deployment?.config?.billingSoftware||review.engines.join(', ');
+ const ctx={resource:resourceId,resource_id:resourceId,resource_key:billingResource(resourceId,worker.identity,review.billing_account_key),
+  software,task_type:task.deployment?.config?.billingTaskType||software};
+ const scope={provider:task.provider,threadId:task.threadId,taskId:task.id};
+ const key=JSON.stringify([task.id,task.parameterRevision,task.deployment?.revision,review.nodes||'run']);
+ const declared=managedResources.billing.userTimeLimit(scope,ctx,review);
+ if(declared&&review.user_max_seconds==null){
+  if(review.site_max_seconds!=null&&declared>review.site_max_seconds)throw Error('The requested runtime exceeds the registered site limit');
+  review={...review,user_max_seconds:declared,limits:{...review.limits,max_seconds:declared}};
+ }
+ return managedResources.billing.authorize(scope,ctx,review,key,details=>approveWorkflowPaidQueue(task,details),guard);
+}
+const roadmapExecutions=createRoadmapController({worker,catalog,approvePaidQueue:authorizeWorkflowBilling,groups:toolGroups,packages:toolPackages,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),assertIdle:assertIdleAgent,completed:(task,state)=>roadmapNotifications.completed(task,state),sources:()=>managedResources?.listSources()||[],
+ getPresetOverlay:()=>presetOverlay().activePayload(),
  allocateWorkspace:(data,guard)=>resourceWorkspace.forExecution(data,guard),
- sessionWorkspace:task=>resourceWorkspace.knownForExecution(task),
+ sessionWorkspace:task=>resourceWorkspace.knownForExecution(task),toolExecutionTarget:task=>resourceWorkspace.toolExecutionTarget(task),
  confirm:async(review,event)=>{
   trusted(event);const {snapshot}=review,en=settings.language==='en';
   const result=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Freeze and run']:['取消','冻结并执行'],defaultId:0,cancelId:0,
@@ -431,17 +507,18 @@ const roadmapExecutions=createRoadmapController({worker,catalog,groups:toolGroup
   trusted(event);return result.response===1;
  }});
 for(const action of ['preview','confirm','list','snapshot','evidence'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
-const lastCompute=catalog.get('worker-binding','last-explicit');
-const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments'),initialWsl:lastCompute?.kind!=='ssh'&&validExplicitBinding(lastCompute,settings)?{distribution:lastCompute.distribution,root:lastCompute.root,port:lastCompute.port,intent:lastCompute.intent||'standard'}:undefined});
-for(const profile of computeProfiles.list())resourceActivity.style(profile);
+const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments')});
+for(const profile of computeProfiles.list({kind:'ssh'}))resourceActivity.style(profile);
 const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit'),
  selectedWorkspace:profile=>resourceWorkspace.resolveHostedResourceWorkspace(undefined,{profileId:profile.id}),
  resolveHistoricalWorkspace:proof=>resourceWorkspace.resolveHistoricalWorkspace(proof)});
-handle('compute.profiles.list',value=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)throw Error('Invalid connection listing');return {profiles:computeProfiles.list(),serviceRegistrations:serviceRegistration.list().map(({profileId,profileVersion,status})=>({profileId,profileVersion,status})),inUseProfileIds:[...new Set([...(sharedTerminal?.inUseProfileIds()||[]),...(managedResources?.snapshot().filter(row=>row.kind==='ssh').map(row=>row.profileId)||[])])],...worker.connection&&!worker.connecting&&!worker.restoring&&worker.identity&&worker.identity.kind!=='ssh'&&worker.connectionTarget?{activeLocal:{distribution:worker.identity.distribution,root:worker.identity.root,requestedRoot:worker.connectionTarget.requestedRoot,port:worker.connectionTarget.port}}:{},defaults:{distribution:settings.distribution,root:settings.workerRoot,port:settings.workerPort,ssh_client:process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','OpenSSH','ssh.exe'):'/usr/bin/ssh'}};});
-handle('compute.profiles.read',value=>computeProfiles.read(value));
+handle('compute.profiles.list',value=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)throw Error('Invalid connection listing');return {profiles:computeProfiles.list({kind:'ssh'}),serviceRegistrations:serviceRegistration.list().map(({profileId,profileVersion,status})=>({profileId,profileVersion,status})),inUseProfileIds:[...new Set([...(sharedTerminal?.inUseProfileIds()||[]),...(managedResources?.snapshot().filter(row=>row.kind==='ssh').map(row=>row.profileId)||[])])],defaults:{ssh_client:process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','OpenSSH','ssh.exe'):'/usr/bin/ssh'}};});
+function readDesktopSshProfile(value){const profile=computeProfiles.read(value);if(profile.kind!=='ssh')throw Error('compute_profile_unavailable');return profile;}
+handle('compute.profiles.read',readDesktopSshProfile);
 function selectedSshBinding(profile){const owner=workflowContext.current(),task=owner?.taskId?taskRecords.read(owner.taskId):null;return task?taskWorkerSource(task)?.binding:owner?.taskId?null:globalSshBindingForProfile(profile,catalog.get('worker-binding','last-explicit'));}
-handle('compute.profiles.save',async value=>{const previous=value?.id?computeProfiles.read({id:value.id}):null,preference=previous?catalog.get('ssh-runtime-preference',previous.id):null,binding=selectedSshBinding(previous);const saved=await saveComputeProfileWithEnvironment({profiles:computeProfiles,terminal:sharedTerminal,resource:computeResource,sshService,managedResources,assertIdle:()=>{if(previous&&sharedTerminal.inUseProfileIds().includes(previous.id))assertLegacyWorkerIdle();}},value);if(previous&&saved.version!==previous.version){const carried=carrySshRuntimePreference(previous,saved,binding,preference);if(carried)catalog.put('ssh-runtime-preference',saved.id,carried);else catalog.remove('ssh-runtime-preference',saved.id);}resourceActivity.style(saved);emit('studio:event',{method:'studio/computeResourceChanged'});emit('studio:event',{method:'studio/managedActivity'});return saved;});
+handle('compute.profiles.save',async value=>{if(value?.kind!=='ssh')throw Error('compute_profile_invalid_request');const previous=value?.id?readDesktopSshProfile({id:value.id}):null,preference=previous?catalog.get('ssh-runtime-preference',previous.id):null,binding=selectedSshBinding(previous);const saved=await saveComputeProfileWithEnvironment({profiles:computeProfiles,terminal:sharedTerminal,resource:computeResource,sshService,managedResources,assertIdle:()=>{if(previous&&sharedTerminal.inUseProfileIds().includes(previous.id))assertLegacyWorkerIdle();}},value);if(previous&&saved.version!==previous.version){const carried=carrySshRuntimePreference(previous,saved,binding,preference);if(carried)catalog.put('ssh-runtime-preference',saved.id,carried);else catalog.remove('ssh-runtime-preference',saved.id);}resourceActivity.style(saved);emit('studio:event',{method:'studio/computeResourceChanged'});emit('studio:event',{method:'studio/managedActivity'});return saved;});
 handle('compute.profiles.remove',value=>{
+ readDesktopSshProfile({id:value?.id});
  if(managedResources?.snapshot().some(row=>row.profileId===value?.id))throw Error('compute_profile_in_use');
  if(sharedTerminal?.inUseProfileIds().includes(value?.id))throw Error('compute_profile_in_use');
  const removed=computeProfiles.remove(value);
@@ -592,9 +669,9 @@ const resourceWorkspace=createResourceWorkspace({activateMigration:managedServic
  emit:()=>emit('studio:event',{method:'studio/resourceWorkspaceChanged'})});
 for(const method of ['read','preview','confirm','cancel','reviewMigration','migrate','migrationHistory'])handle('compute.resourceWorkspace.'+method,value=>resourceWorkspace[method](value));
 handle('compute.resourceWorkspace.session',value=>resourceWorkspace.forSession(value));
- const developerCompute=developerComputeAccess({workspaceId:()=>settings.developerComputeWorkspaceId,mode:()=>agentApprovalMode(settings),
+ const developerCompute=developerComputeAccess({workspaceId:()=>settings.developerComputeWorkspaceId,mode:()=>agentApprovalMode(settings),preference:userPermissions.approvalPreference,
   userTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&agents.isBusy(scope.provider,scope.threadId)});
-const workspaceTerminalAuthorization=createWorkspaceTerminalAuthorization({workspace:resourceWorkspace,connections:sharedTerminal.connections,developerCompute,permissions:userPermissions,catalog,
+const workspaceTerminalAuthorization=createWorkspaceTerminalAuthorization({reviewSchedulerBilling:(...args)=>managedResources?.reviewSchedulerBilling(...args),workspace:resourceWorkspace,connections:sharedTerminal.connections,developerCompute,permissions:userPermissions,catalog,
  current:()=>{const selected=workflowContext.selectedOwner();return {...selected.context,revision:selected.revision+':'+computeResource.revision()};},
  emit:()=>emit('studio:event',{method:'studio/terminalApprovalChanged'})});
 for(const method of ['pending','decide'])handle('compute.terminalApproval.'+method,value=>workspaceTerminalAuthorization[method](value));
@@ -608,7 +685,8 @@ const connectionHandoff=createSshTerminalHandoff({terminalHandoff,terminal:share
 const serviceHandoff=createServiceHandoff({service:()=>sshService,workflowContext,agents,records:taskRecords,resourceRouting,agentRpc:value=>agentRpc(value),assertIdle:assertIdleAgent});
 handle('compute.sshService.owner',async value=>{const result=await serviceHandoff.owner(value);conversationTerminals.serviceOwner(value.connectionId,value.owner);emit('studio:event',{method:'studio/computeResourceChanged'});const provider=workflowContext.current()?.provider||agents.active;if(provider)void scientificTools(provider).then(params=>emit('studio:event',{method:'studio/toolsStatus',provider,params})).catch(()=>{});return result;});
 for(const method of ['list','open','read','input','resize','owner','close'])handle('sharedTerminal.'+method,async value=>{let result;
- if(method==='list'){const list=await sharedTerminal.list(value);return {...list,sessions:list.sessions.map(conversationTerminals.describe)};}
+ if(method==='open'&&value?.kind==='local')throw Error('local_compute_retired');
+ if(method==='list'){const list=await sharedTerminal.list(value);return {...list,sessions:list.sessions.filter(session=>session.kind==='ssh').map(conversationTerminals.describe)};}
  if(method==='owner'&&value.owner==='agent'&&computeResource.peek()?.kind==='ssh-connection'){
   assertIdleAgent();agents.assertContextIdle();providerId(value.provider||agents.active);
   if(Object.keys(value).some(key=>!['sessionId','ownerEpoch','owner','provider'].includes(key)))throw Error('terminal_invalid_request');
@@ -648,6 +726,7 @@ managedWorkbench=createManagedWorkbench({managedServices,catalog,profiles:comput
  onConnectionReplaced:(previous,next)=>{
   if(computeResource.replaceHostedConnection(previous,next))emit('studio:event',{method:'studio/computeResourceChanged'});
  },
+ getPresetOverlay:()=>presetOverlay().activePayload(),
  hostedServiceReplaced:value=>{if(sshService.hostedServiceReplaced(value))emit('studio:event',{method:'studio/computeResourceChanged'});},
  projectAccess:projectTerminalAccess,records:taskRecords,workflow:workflowContext,agents,privateAccess,workerSource,sshTransportSource,handle,
  worker,conversationTerminals,closeSsh:sshConnectionRoutes.closeExact,assertConnectionIdle:target=>{
@@ -673,9 +752,18 @@ try{computeResource.clearLegacyTerminal?.();}catch{}
 void managedResources.restorePublished();
 const resourceToolSetups=createResourceToolController({
  resources:managedResources,workspaces:resourceWorkspace,skills:projectSkills,developerCompute,permissions:userPermissions,current:()=>workflowContext.revision(),
+ currentConversation:()=>workflowContext.selectedOwner().context,
+ currentScienceConversation:()=>{
+  const scope=workflowContext.selectedOwner().context;if(!scope?.taskId)return scope;
+  const task=taskRecords.read(scope.taskId),source=taskWorkerSource(task);
+  return {...scope,projectId:task.deployment?.prepared?.projectId||task.deployment?.config?.projectId||scope.projectId,scienceSource:source};
+ },
+ approveDesktopPaidQueue:(scope,review)=>approveWorkflowPaidQueue({provider:scope.provider,threadId:scope.threadId,id:scope.taskId,name:review.software||'科学工具最小测试'},review),
  requestApproval:(scope,operation,details,options)=>{
   const en=settings.language==='en';
   const message=operation==='discover'?(en?'Inspect scripts in this directory on the selected resource?':'允许查看所选计算资源上这个目录里的脚本？'):
+   operation==='paid'?(en?'Authorize the displayed paid allocation for this tool setup?':'批准此工具配置使用所示付费队列和资源额度？'):
+   operation==='start'?(en?'Start the minimal queue test for this tool configuration?':'确认这份工具配置并启动最小队列测试？'):
    (en?'Save this tool setup as a draft for review?':'允许保存这份工具配置草稿供复核？');
   return agents.requestOperationApproval(scope,{message,details},options);
  },
@@ -698,7 +786,8 @@ const resourceToolSetups=createResourceToolController({
     ...row.magus_trainer?['GPUMD nep · 1 GPU',row.magus_trainer.path,'SHA-256: '+row.magus_trainer.sha256]:[],
    ...row.onboarding?[row.onboarding.package_id+' @ '+row.onboarding.package_version,
      row.onboarding.function_id+' / '+row.onboarding.reference_test_case_id]:[],
-   [target.project_id,target.cluster_id,target.environment_id,target.scheduler,target.queue].join(' / '),
+   [target.cluster_id,target.environment_id,target.scheduler,target.queue].join(' / '),
+   ...row.paid_review?[...billingSummary(row.paid_review,settings.language),row.paid_review.conditions].filter(Boolean):[],
    ...row.manifest.build?[(en?'Build limit ':'构建时限 ')+row.manifest.build.max_seconds+(en?' seconds':' 秒'),
      JSON.stringify(row.manifest.build.steps).slice(0,3200)]:[],
    (en?'Minimal test limit ':'最小测试时限 ')+row.manifest.test.max_seconds+(en?' seconds':' 秒'),
@@ -712,16 +801,156 @@ const resourceToolSetups=createResourceToolController({
 });
 projectSkills.resolveResource=resourceToolSetups.resolveSkills;
 registerResourceToolRoutes(handle,resourceToolSetups.controller);
+const desktopFiles=createDesktopFileTools({workspace:()=>settings.cwd,distribution:()=>settings.distribution,catalog,preferences:userPermissions.approvalPreference,
+ protectedRoots:()=>[app.getPath('userData'),path.join(root,'.studio'),path.join(root,'.git')],
+ readOnlyRoots:()=>app.isPackaged?[path.dirname(process.execPath)]:
+  ['desktop','backend','agent','contracts','frontend','scripts','installation','node_modules','build','dist','package.json','pnpm-lock.yaml','vite.config.ts','index.html'].map(part=>path.join(root,part)),
+ requestApproval:(scope,details,options)=>agents.requestOperationApproval(scope,{
+  message:details.operation==='write'?(settings.language==='en'?'Write these contents to the selected file?':'将这些内容写入所示文件？'):
+   (settings.language==='en'?'Run this command in the workspace sandbox?':'在工作区沙箱运行所示程序和参数？'),details},options)});
+async function executeSubagentBridgeTurn({bridge,startThread,buildTurnParams,signal}){
+ const deltas=new Map(),completed=new Map();
+ let settled=false,threadId=null,turnId=null;
+ const collectedText=()=>{
+  const parts=[...completed.values()].map(s=>s.trim()).filter(Boolean);
+  if(parts.length)return parts.join('\n\n');
+  return [...deltas.values()].join('').trim();
+ };
+ const {promise,resolve,reject}=Promise.withResolvers();
+ const cleanup=()=>{
+  bridge.off?.('event',onEvent);
+  signal?.removeEventListener('abort',onAbort);
+ };
+ const finish=(fn,value)=>{
+  if(settled)return;settled=true;cleanup();fn(value);
+ };
+ const onAbort=()=>{
+  if(threadId)bridge.request('turn/interrupt',{threadId,...turnId?{turnId}:{}}).catch(()=>{});
+  finish(reject,signal?.reason instanceof Error?signal.reason:Error('subagent_aborted'));
+ };
+ const onEvent=event=>{
+  const p=event?.params||{};
+  if(p.threadId&&threadId&&p.threadId!==threadId)return;
+  if(event.method==='item/agentMessage/delta'&&typeof p.delta==='string'&&p.itemId){
+   deltas.set(p.itemId,(deltas.get(p.itemId)||'')+p.delta);
+  }else if(event.method==='item/completed'&&p.item?.type==='agentMessage'&&typeof p.item.text==='string'){
+   completed.set(p.item.id||String(completed.size),p.item.text);
+  }else if(event.method==='turn/completed'){
+   if(turnId&&p.turn?.id&&p.turn.id!==turnId)return;
+   const status=p.turn?.status;
+   if(status==='failed'||status==='cancelled'||status==='canceled'){
+    finish(reject,Error(p.turn?.error?.message||'subagent_'+status));
+   }else{
+    finish(resolve,collectedText());
+   }
+  }else if(event.method==='studio/codexDisconnected'){
+   finish(reject,Error(p.message||p.reason||'subagent_disconnected'));
+  }
+ };
+ if(signal?.aborted)throw (signal.reason instanceof Error?signal.reason:Error('subagent_aborted'));
+ bridge.on('event',onEvent);
+ signal?.addEventListener('abort',onAbort,{once:true});
+ try{
+  const started=await startThread();
+  threadId=started?.thread?.id||started?.id||null;
+  if(!threadId)throw Error('Subagent did not create a thread');
+  if(signal?.aborted)throw (signal.reason instanceof Error?signal.reason:Error('subagent_aborted'));
+  const turn=await bridge.request('turn/start',buildTurnParams(threadId),undefined,{});
+  turnId=turn?.turn?.id||null;
+  return await promise;
+ }catch(error){
+  finish(reject,error);
+  return await promise;
+ }
+}
+const DEFINITION_ONLY_SUBAGENT_TOOLS=Object.freeze([
+ 'read_custom_cv','inspect_environment_api','search_software_docs','read_software_docs',
+ 'scientific_skill_catalog','read_scientific_skill','lookup_user_interface_guide',
+]);
+const subagentGateway=createSubagentGateway({
+ maxConcurrent:4,
+ timeoutMs:150000,
+ runSubagent:async({task,role,context,scope,signal})=>{
+  if(!terminalMcp)throw Error('Subagent MCP runtime is unavailable');
+  const boundTask=scope.taskId?taskRecords.read(scope.taskId):taskRecords.bound(scope.provider,scope.threadId);
+  let definitionOnly=scope.definitionOnly===true;
+  if(!definitionOnly&&boundTask?.customCv?.id){
+   try{definitionOnly=(await privateAccess.assertTask(boundTask,scope.provider)).definitionOnly;}catch{definitionOnly=true;}
+  }
+  const allowlist=definitionOnly?DEFINITION_ONLY_SUBAGENT_TOOLS:subagentReadOnlyTools;
+  const lease=terminalMcp.mintSubagentScope(scope,{allowlist});
+  const subagentInstructions='You are an isolated read-only AIMatterLab subagent. Only inspect files, logs, documentation, skills, environments, or statuses using your permitted read-only tools. Never attempt writes, mutations, command execution, approvals, or recursive delegation. Provide a concise, evidence-backed summary.';
+  const promptText=`[Role: ${role}]\nTask: ${task}${context?'\n\nContext:\n'+context:''}`;
+  let bridge=null;
+  try{
+   if(scope.provider==='codex'){
+    bridge=createCodex();
+    await bridge.start(settings.codexPath,lease.connection,agentConfig(settings.agent||{}));
+    const summary=await executeSubagentBridgeTurn({
+     bridge,signal,
+     startThread:()=>bridge.request('thread/start',{cwd:settings.cwd,approvalPolicy:'never',sandbox:'read-only',ephemeral:true,developerInstructions:subagentInstructions},undefined,{}),
+     buildTurnParams:threadId=>({threadId,input:[{type:'text',text:promptText}],approvalPolicy:'never'}),
+    });
+    return {status:'completed',provider:scope.provider,role,summary:summary.slice(0,16000)};
+   }
+   if(scope.provider==='kimi'){
+    const executable=await cliRuntimes.resolve('kimi');
+    const kimiHome=path.join(app.getPath('userData'),'agents','kimi'),kimiCwd=path.join(kimiHome,'workspace');
+    fs.mkdirSync(kimiCwd,{recursive:true});
+    const profile={cwd:kimiCwd,home:kimiHome,instructions:subagentInstructions,args:['acp'],env:{KIMI_CODE_HOME:kimiHome,KIMI_API_KEY:'',KIMI_BASE_URL:''}};
+    bridge=new AcpBridge('kimi',{host:providerRuntime});
+    await bridge.start(executable,profile,lease.connection);
+    const parentKimi=agents.bridge('kimi',scope.threadId);
+    const parentModel=parentKimi?.current?parentKimi?.session(parentKimi.current)?.models?.currentModelId:undefined;
+    const summary=await executeSubagentBridgeTurn({
+     bridge,signal,
+     startThread:()=>bridge.request('thread/start',{...parentModel?{model:parentModel}:{}},undefined,{}),
+     buildTurnParams:threadId=>({threadId,input:[{type:'text',text:promptText}]}),
+    });
+    return {status:'completed',provider:scope.provider,role,summary:summary.slice(0,16000)};
+   }
+   if(['deepseek','qwen','compatible'].includes(scope.provider)){
+    const emptyCatalog={get:()=>null,put:()=>{},list:()=>[],keys:()=>[]};
+    const parentBridge=agents.bridge(scope.provider,scope.threadId);
+    bridge=agents.createApiBridge(scope.provider,{
+     worker:()=>lease.connection,
+     instructions:subagentInstructions,
+     catalog:emptyCatalog,
+     sessionProfileId:'subagent-'+randomUUID(),
+     subagentMode:true,
+     disableSubagents:true,
+     interactiveQuestions:false,
+    });
+    await bridge.start();
+    const model=parentBridge?.model;
+    const summary=await executeSubagentBridgeTurn({
+     bridge,signal,
+     startThread:()=>bridge.request('thread/start',{...model?{model}:{}},undefined,{}),
+     buildTurnParams:threadId=>({threadId,input:[{type:'text',text:promptText}],...model?{model}:{}}),
+    });
+    return {status:'completed',provider:scope.provider,role,summary:summary.slice(0,16000)};
+   }
+   throw Error('Unsupported subagent provider: '+scope.provider);
+  }finally{
+   try{bridge?.close();}catch{}
+   lease.revoke();
+  }
+ },
+});
 const desktopAgentTools={
- tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),conversationTitleTool],
- owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name),
+ tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),...desktopFiles.tools(),...presetOverlayTools.tools(),...subagentGateway.tools(),...diagnosticTools,conversationTitleTool],
+ owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name)||desktopFiles.owns(name)||presetOverlayTools.owns(name)||subagentGateway.owns(name)||name===diagnosticAttachmentToolNames.read,
  call:(name,args,scope,options)=>{
   if(name===conversationTitleTool.name)return titleReviews.propose(args,scope);
+  if(name===diagnosticAttachmentToolNames.read)return diagnosticStore.read(args,scope);
+  if(subagentGateway.owns(name))return subagentGateway.call(name,args,scope,options);
+  if(presetOverlayTools.owns(name))return presetOverlayTools.call(name,args,scope,options);
+  if(desktopFiles.owns(name))return desktopFiles.call(name,args,scope,options);
   if(frontendFsmTools.owns(name))return frontendFsmTools.call(name,args,scope,options);
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
  },
 };
-const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope)});
+const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope),workflowDraftTurn:scope=>agents.workflowDraftTurn(scope),scopeCurrent:scope=>workflowContext.sessionScopeCurrent(scope)});
 terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},userInterfaceGuide,guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
  workerTools:workerToolBridge({connection:scope=>resourceRouting.scopedWorkerConnection(scope),
   conversationDraft}),runScope:runToolScope,captureScope:scope=>agents.captureToolScope(scope)});
@@ -751,8 +980,9 @@ agents.on('event',event=>{
  if(threadId&&event.method==='turn/completed')setImmediate(()=>conversationTerminals.finishDeferredService(event.provider,threadId));
 });
 registerWorkspaceTaskRoutes({
- records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
- getSettings:()=>settings,getLocalReview:()=>localReview,emit,
+ records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,packages:toolPackages,
+ getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,
+ getPresetOverlay:()=>presetOverlay().activePayload(),selectedResource:()=>computeResource.peek(),
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });
 handle('conversation.delete',({id})=>{const prior=catalog.get('conversation',id);if(prior&&(agents.isBusy(prior.provider,prior.threadId)||followUpQueue?.isBusy?.(prior.provider,prior.threadId)))throw Error('Stop this conversation before deleting it');
@@ -764,7 +994,31 @@ function conversationApprovalOwner(value,keys){
   throw Error('Select the conversation that owns these approvals.');
  return selected;
 }
+handle('conversation.setPlanning',value=>{
+ const owner=workflowContext.selectedOwner().context;
+ if(!value||Object.keys(value).sort().join(',')!=='enabled,provider,threadId'||typeof value.enabled!=='boolean'||
+    typeof value.threadId!=='string'||!value.threadId||value.threadId!==owner?.threadId||value.provider!==owner.provider)
+  throw Error('Select the conversation whose workflow generation setting you want to change.');
+ return taskRecords.setConversationPlanning(value);
+});
 handle('conversation.approvals',value=>userPermissions.list(conversationApprovalOwner(value,'provider,threadId')));
+function effectiveApproval(scope){
+ const preference=userPermissions.approvalPreference(scope)??settings;
+ return {agentApprovalMode:agentApprovalMode(preference),developerComputeWorkspaceId:preference.developerComputeWorkspaceId??null};
+}
+handle('conversation.approvalMode.read',value=>effectiveApproval(conversationApprovalOwner(value,'provider,threadId')));
+handle('conversation.approvalMode.save',value=>{
+ const scope=conversationApprovalOwner(value,'agentApprovalMode,developerComputeWorkspaceId,provider,threadId');
+ const {agentApprovalMode:mode,developerComputeWorkspaceId:id}=value;
+ if(!['manual','auto','full'].includes(mode)||(mode==='full'?!/^[a-f0-9]{64}$/.test(id):id!==null))throw Error('Invalid conversation approval setting');
+ developerCompute.verifyChange(null,id,managedResources.snapshot());
+ const previous=effectiveApproval(scope);
+ userPermissions.saveApprovalPreference(scope,{agentApprovalMode:mode,developerComputeWorkspaceId:id});
+ if(previous.developerComputeWorkspaceId!==id)managedResources.endDeveloperAccess(previous.developerComputeWorkspaceId,
+  owner=>owner.provider===scope.provider&&owner.threadId===scope.threadId);
+ workspaceTerminalAuthorization.revalidatePending();
+ return effectiveApproval(scope);
+});
 handle('conversation.revokeApproval',value=>{
  const scope=conversationApprovalOwner(value,'id,provider,threadId');
  if(typeof value.id!=='string'||value.id.length>100)throw Error('Invalid approval identity');
@@ -780,33 +1034,61 @@ handle('conversation.deleteGroup',value=>taskRecords.deleteGroup(value));
 handle('conversation.organize',value=>taskRecords.organize(value));
 handle('conversation.rename',value=>{if(!value||Object.keys(value).sort().join(',')!=='id,name')throw Error('Invalid typed conversation name');return taskRecords.rename(value);});
 handle('conversation.select',async value=>{const result=await selectConversation({catalog,records:taskRecords,workflowContext,agents,conversationTerminals,assertIdle:assertIdleAgent},value);emit('studio:event',{method:'studio/conversationTerminalChanged'});return result;});
+const conversationFiles=createConversationWorkspace({records:taskRecords,catalog,worker,getSettings:()=>settings,selected:()=>workflowContext.selectedOwner(),
+ onPrepared:(scope,sourceId,run)=>{
+  const source=managedResources.listSources().find(item=>item.id===sourceId);
+  resourceActivity.recordRun({scope,sourceId,resourceId:source?source.kind+':'+source.profileId:null,kind:'run',runId:run.id,
+   workerProjectId:run.project_id,operation:'prepare',observationStartedAt:resourceActivity.nextObservationStartedAt(),
+   observation:{id:run.id,kind:'run',status:run.status}});
+  emit('studio:event',{method:'studio/managedActivity'});
+ }});
+handle('conversation.workspace.ensure',conversationFiles.ensure);
+handle('conversation.run.prepare',conversationFiles.prepare);
 handle('ssh.existing',()=>existingConnections(app.getPath('home'),{documents:app.getPath('documents'),includeXshellPicker:true}));
 handle('ssh.import',({ref})=>existingProfile(app.getPath('home'),ref,{documents:app.getPath('documents'),selectXshellSession:async()=>{
   const response=await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Xshell session',extensions:['xsh']}]});
   return response.canceled?null:response.filePaths[0];
 }}));
+const chooseClusterDestination=name=>dialog.showSaveDialog(window,{defaultPath:name});
 handle('cluster.download',async value=>{
- value=clusterDownloadRequest(value);
- const {expected_sha256,...request}=value;
- const first=await worker.request('POST','/api/cluster/browse',{...request,offset:0});
- if(typeof first.base64!=='string'||!first.sha256)throw Error('Select a regular file in an authorized read root');
- if(expected_sha256!==undefined&&expected_sha256!==first.sha256)throw Error('远程文件已变化，请重新预览后下载');
- const response=await dialog.showSaveDialog(window,{defaultPath:path.basename(value.relative)});
- if(response.canceled)return null;
- const file=response.filePath,temp=file+'.partial-'+randomUUID(),hash=createHash('sha256');let fd=null,current=first,offset=0;
- try{
-  fd=fs.openSync(temp,'w');
-  for(let pages=0;;pages++){
-   if(pages>16384)throw Error('Remote file exceeds the bounded download window');
-   const data=Buffer.from(current.base64,'base64');if(!data.length&&offset<first.size)throw Error('Remote file changed');fs.writeSync(fd,data);hash.update(data);offset=current.offset;
-   if(offset>=first.size)break;
-    current=await worker.request('POST','/api/cluster/browse',{...request,offset});if(current.size!==first.size)throw Error('Remote file changed');
-  }
-  if(hash.digest('hex')!==first.sha256)throw Error('Remote file hash mismatch');
-  fs.closeSync(fd);fd=null;
-  fs.renameSync(temp,file);
- }catch(error){if(fd!==null)try{fs.closeSync(fd)}catch{};try{fs.unlinkSync(temp)}catch{};throw error;}
- return {path:file,bytes:offset,sha256:first.sha256};
+ const {expected_sha256,...request}=clusterDownloadRequest(value);
+ const connection=worker.connection,epoch=worker.connectionEpoch;
+ const check=()=>{if(worker.connection!==connection||worker.connectionEpoch!==epoch)throw Error('文件来源已变化，请重新预览。');};
+ const read=async offset=>{check();const reply=await worker.request('POST','/api/cluster/browse',{...request,offset});check();return reply;};
+ return downloadClusterFile({...request,expected_sha256},read,chooseClusterDestination,check);
+});
+function conversationClusterFile(value){
+ const {conversationId,expected_sha256,...request}=conversationClusterFileRequest(value);
+ const selected=workflowContext.selectedOwner(),scope=selected.context;
+ if(!scope?.threadId||conversationId!==scope.provider+':'+scope.threadId)throw Error('请选择浏览此资源的原会话。');
+ const connection=worker.connection,epoch=worker.connectionEpoch;
+ const check=()=>{
+  const current=workflowContext.selectedOwner();
+  if(!connection||worker.connection!==connection||worker.connectionEpoch!==epoch||current.revision!==selected.revision||
+    current.context?.projectId!==scope.projectId||taskRecords.deleted(scope.provider,scope.threadId))throw Error('文件来源或会话已变化，请重新预览。');
+ };
+ check();
+ if(connection.health?.conversation_cluster_files_schema!==1)throw Error('此作业服务尚不支持按会话读取中转集群目录。请更新原服务，或使用该资源已授权的 SSH 通道。');
+ const skill=async()=>{
+  check();
+  const reply=await worker.request('POST','/api/desktop/cluster-files/skill',{cluster_id:request.cluster_id,profile_version:request.profile_version,project_id:scope.projectId??null});
+  check();return reply;
+ };
+ const read=async offset=>{
+  check();
+  const reply=await worker.request('POST','/api/desktop/cluster-files/browse',{...request,project_id:scope.projectId??null,offset});
+  check();return reply;
+ };
+ return {request:{...request,expected_sha256},check,read,skill};
+}
+handle('conversation.clusterFiles.skill',value=>{
+ if(!value||Object.keys(value).sort().join(',')!=='cluster_id,conversationId,profile_version')throw Error('Invalid conversation cluster skill request');
+ return conversationClusterFile(value).skill();
+});
+handle('conversation.clusterFiles.browse',value=>conversationClusterFile(value).read(0));
+handle('conversation.clusterFiles.download',value=>{
+ const {request,read,check}=conversationClusterFile(value);
+ return downloadClusterFile(request,read,chooseClusterDestination,check);
 });
 handle('agent.bindProject',({projectId,provider})=>{providerId(provider);if(typeof projectId!=='string'||!projectId||projectId.length>100)throw Error('Select a project');settings=catalog.put('settings','main',{...settings,projectAgents:{...settings.projectAgents,[projectId]:provider}});return {projectId,provider};});
 handle('state',() => ({ settings, threads:catalog.list('thread'), ssh:catalog.list('ssh'), setupGuide:verifying?null:setupGuide.info() }));
@@ -838,7 +1120,7 @@ handle('settings',data=>{
   if(previousApprovalMode!==nextApprovalMode||previousDeveloperWorkspace!==nextDeveloperWorkspace){
    developerCompute.changed(previousDeveloperWorkspace,nextDeveloperWorkspace,{modeChanged:previousApprovalMode!==nextApprovalMode});
    workspaceTerminalAuthorization.revalidatePending();
-   if(previousDeveloperWorkspace!==nextDeveloperWorkspace)managedResources.endDeveloperAccess(previousDeveloperWorkspace);
+   if(previousDeveloperWorkspace!==nextDeveloperWorkspace)managedResources.endDeveloperAccess(previousDeveloperWorkspace,scope=>!userPermissions.approvalPreference(scope));
   emit('studio:event',{method:'studio/managedActivity'});
  }
  if(projectSkills.root!==settings.userCacheDirectory){
@@ -848,7 +1130,6 @@ handle('settings',data=>{
  return settings;
 });
 function scientificSources(){return discoverSources({cwd:settings.cwd,applicationRoot:app.isPackaged?undefined:root,workspaceSources:workspace?.sources,ids:settings.sourceIds,roots:[...(settings.sourceRoots||[]),...catalog.list('source-binding').map(v=>v.root)]});}
-async function bindSources(current=()=>{}){if(worker.identity?.kind==='ssh'){current();return worker.request('GET','/api/source-projects');}const sources=scientificSources();for(const source of sources){current();await worker.request('POST','/api/source-projects',{...source,root:linuxPath(source.root)});current();catalog.put('source-binding',source.id,source);}return sources;}
 handle('sources.list',()=>scientificSources());
 handle('sources.diagnose',async()=>{const sources=scientificSources();return {sources,tools:toolInventory(sources),worker:worker.connection?await worker.request('GET','/api/tools/status'):null};});
 function assertIdleAgent(){agents.assertContextIdle();}
@@ -857,33 +1138,10 @@ function assertLegacyWorkerIdle(){
   throw Error('An active conversation is still using this workbench worker');
 }
 const configureCompute=createComputeOnboarding({worker,publish:event=>emit('studio:event',event)});
-function discoverCompute(){if(settings.autoDiscoverCompute!==false)return configureCompute().catch(()=>null);return Promise.resolve(null);}
-handle('compute.setup',async data=>configureCompute(data||{}));
-const computeConnection=createComputeConnection({worker,profiles:computeProfiles,records:taskRecords,catalog,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),source:()=>({path:workerSource,id:worker.bundledRuntimeId}),beforeSwitch:assertLegacyWorkerIdle,bindFreshSources:bindSources,saveSettings:target=>{settings=catalog.put('settings','main',{...settings,distribution:target.distribution,workerRoot:target.workerRoot,workerPort:target.workerPort});},remember:(target,evidence)=>{const value={version:1,distribution:worker.identity?.distribution,root:worker.identity?.root,port:target.workerPort,intent:evidence.intent||'standard',settingsSignature:workerSettingsSignature(settings),checkedAt:evidence.checkedAt,...evidence.serviceVersion==='current'?{sourceIdentity:{runtimeId:worker.bundledRuntimeId}}:{}};if(!validExplicitBinding(value,settings)||worker.connection?.health?.root!==value.root||worker.connectionTarget?.port!==value.port)throw Error('Verified connection receipt changed');catalog.put('worker-binding','last-explicit',value);},onConnected:view=>{emit('studio:event',{method:'studio/workerConnected',params:{}});void managedWorkbench.publishLocal(worker,view?.profileId).catch(()=>emit('studio:event',{method:'studio/managedActivity'}));}});
-handle('compute.connection.plan',value=>computeConnection.plan(value));
-handle('compute.connection.status',value=>computeConnection.status(value));
-async function connectToLocalResource(connect) {
- assertLegacyWorkerIdle();
- const before=computeResource.capture();
- if(before.selection){
-  const state=await computeResource.status({});
-  computeResource.assertCurrent(before);
-  if(state.selectionId!==before.selection.selectionId||state.status!=='unavailable'&&state.alive!==false)
-   throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');
-  assertLegacyWorkerIdle();
-  const cleared=computeResource.clear({selectionId:state.selectionId});
-  const local=computeResource.capture();
-  await publishComputeResourceChange(before,cleared);
-  computeResource.assertCurrent(local);
- }else{
-  await sshService.resourceChanged();
-  computeResource.assertCurrent(before);
- }
- assertLegacyWorkerIdle();
- return connect();
-}
-handle('compute.connection.connect',value=>connectToLocalResource(()=>computeConnection.connect(value)));
-handle('compute.connection.cancel',value=>computeConnection.cancel(value));
+handle('compute.setup',async data=>{
+ if(worker.identity?.kind!=='ssh'||!worker.connection)throw Error('ssh_reconnect_required');
+ return configureCompute(data||{});
+});
 const sshConnection=createSshConnection({worker,selection:()=>workflowContext.current(),revision:()=>workflowContext.revision(),sourceScope:request=>sshTaskSource(taskRecords,()=>workflowContext.current(),request),assertSource:request=>assertSshSource(sshTaskSource(taskRecords,()=>workflowContext.current(),request),worker),validateRunReceipt:(request,receipt)=>{const proof=sshTaskSource(taskRecords,()=>workflowContext.current(),request);assertSshSource(proof,worker);if(proof?.preparedProject&&proof.preparedProject!==receipt.projectId)throw Error('original_run_changed');},beforeStart:assertIdleAgent,observeWorker:()=>readWorkerStatus(worker,()=>settings)});
 handle('ssh.auth.plan',(value,event)=>sshConnection.plan(value,event));
 handle('ssh.auth.start',(value,event)=>sshConnection.start(value,event));
@@ -896,10 +1154,9 @@ handle('ssh.tunnel.plan',(value,event)=>sshConnection.tunnelPlan(value,event));
 handle('ssh.tunnel.start',(value,event)=>sshConnection.tunnelStart(value,event));
 handle('ssh.tunnel.status',(value,event)=>sshConnection.tunnelStatus(value,event));
 handle('ssh.tunnel.close',(value,event)=>sshConnection.tunnelClose(value,event));
-handle('worker.connect',()=>connectToLocalResource(async()=>{const target={...settings},result=await worker.connect(target,workerSource),receipt=explicitWorkerReceipt(worker,target);await bindSources();await rememberExplicitWorker({catalog,worker,settings:()=>settings},receipt);discoverCompute();await managedWorkbench.publishLocal(worker);emit('studio:event',{method:'studio/workerConnected',params:{}});return result;}));
 handle('worker.status',()=>readWorkerStatus(worker,()=>settings));
-handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek()},value));
-handle('task.authoring.bindWorker',value=>{assertIdleAgent();return bindLegacyAuthoringWorker({records:taskRecords,worker,selection:()=>workflowContext.current(),settings:()=>settings},value).then(taskForRecordIndex);});
+handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek(),captureResources:(...args)=>managedResources.capture(...args)},value));
+handle('task.authoring.bindWorker',value=>{assertIdleAgent();if(worker.identity?.kind!=='ssh')throw Error('ssh_reconnect_required');return bindLegacyAuthoringWorker({records:taskRecords,worker,selection:()=>workflowContext.current(),settings:()=>settings},value).then(taskForRecordIndex);});
 handle('worker.request',async({method,target,data,projectScope,expectedSourceId}) => {
   assertRendererWorkerRoute(method,target);
   const scopedLocalRun=expectedSourceId!==undefined&&isLocalRunRequest(method,target);
@@ -924,8 +1181,8 @@ handle('worker.request',async({method,target,data,projectScope,expectedSourceId}
   }
   if(method==='POST'&&route==='/api/cluster/submit'&&data&&Object.hasOwn(data,'managed_monitor'))throw Error('Managed submission metadata belongs to the private resource service');
   if(method==='POST'&&route==='/api/structures/create')return createStructureWithAuthoringContext({records:taskRecords,worker,selection:()=>workflowContext.current()},data);
-  if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
-  if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
+  if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data,route==='/api/clusters'))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
+  if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'&&observed.clusterProfileSchema!==1){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
   let result;
   try{
     result=expectedSourceId===undefined?await worker.request(method,target,data):
@@ -989,17 +1246,18 @@ handle('agent.connect',async({provider,repairTools=false,threadId})=>{
  if(repairTools==='managed'||repairTools&&['ssh-terminal','ssh-connection'].includes(resource.selection?.kind)){if(agents.isBusy(provider,threadId))throw Error('Conversation in progress');agents.disconnect(provider,threadId);}
  else if(repairTools){
   if(agents.isBusy(provider,threadId))throw Error('Conversation in progress');const revision=workflowContext.revision(),owner=workflowContext.current(),connection=worker.connection,epoch=worker.connectionEpoch;
-  const task=owner?.taskId?taskRecords.read(owner.taskId):null;let source,target;try{source=taskWorkerSource(task);target=task?taskWorkerTarget(task,settings,catalog):settings;}catch{throw Error('请先通过“连接计算资源”核对原服务来源和端口，再修复工具连接。');}
-  if(task&&(!source||!target||!validTransportPort(target.workerPort)))throw Error('请先通过“连接计算资源”核对原服务来源和端口，再修复工具连接。');
-  const transportScope=task?taskTransportScope(task):null,transportReceipt=task?taskTransportReceipt(task,catalog):null;
-  const observed=await readWorkerStatus(worker,()=>target||settings);
-  if(observed.status!=='connected'||workflowContext.revision()!==revision||worker.connection!==connection||worker.connectionEpoch!==epoch||task&&(JSON.stringify(transportScope)!==JSON.stringify(taskTransportScope(taskRecords.read(task.id)))||JSON.stringify(transportReceipt)!==JSON.stringify(taskTransportReceipt(taskRecords.read(task.id),catalog)))||source&&(!sameWorkerBinding(source.binding,worker)||worker.connectionTarget?.port!==target.workerPort))throw Error('请先通过“连接计算资源”恢复此流程的原作业服务，再修复工具连接。');
+  const task=owner?.taskId?taskRecords.read(owner.taskId):null,source=taskWorkerSource(task);
+  if(worker.identity?.kind!=='ssh'||task&&source?.binding?.kind!=='ssh')throw Error('请先通过“连接计算资源”核对原 SSH 作业服务，再修复工具连接。');
+  const transportScope=task?taskTransportScope(task):null;
+  const observed=await readWorkerStatus(worker,()=>settings);
+  if(observed.status!=='connected'||workflowContext.revision()!==revision||worker.connection!==connection||worker.connectionEpoch!==epoch||task&&JSON.stringify(transportScope)!==JSON.stringify(taskTransportScope(taskRecords.read(task.id)))||source&&!sameWorkerBinding(source.binding,worker))throw Error('请先通过“连接计算资源”恢复此流程的原作业服务，再修复工具连接。');
   if(agents.isBusy(provider,threadId))throw Error('Conversation in progress');
   agents.disconnect(provider,threadId);
  }
  // Model/account recovery never registers sources or environments.
  // Compute setup owns discovery/registration; App restores its saved binding separately.
- settings=catalog.put('settings','main',{...settings,agentProvider:provider});
+ const installChat=installationVerifying&&!repairTools&&threadId===undefined&&provider===installProvider?.provider;
+ if(!installChat)settings=catalog.put('settings','main',{...settings,agentProvider:provider});
  let info,owner;
  try{
   const connecting=agents.connect(provider,{threadId,checkLogin:true,assertCurrent:()=>{resource.assertCurrent();if(!current())throw Error('Agent connection was superseded');}});
@@ -1015,7 +1273,7 @@ handle('agent.connect',async({provider,repairTools=false,threadId})=>{
   return {cliRequired:error.readiness};
  }
  resource.assertCurrent();
- if(info?.loginRequired)return info;
+ if(info?.loginRequired||installChat)return info;
  const tools=await scientificTools(provider,threadId);resource.assertCurrent();
  emit('studio:event',{method:'studio/toolsStatus',provider,params:tools});
  const defaults=provider==='codex'?subscriptionRuntime.envImport.settings().defaults:null;
@@ -1151,13 +1409,20 @@ desktopShutdown=installDesktopShutdown({app,begin:()=>{
  await managedClosing;
  return await terminalClosing;
 }});
+const sourceDev=!app.isPackaged&&process.argv.includes('--aimatterlab-source-dev');
+const iconPath=process.platform==='win32'
+ ? windowsBrandIconPath(root,app.isPackaged?process.resourcesPath:null)
+ : path.join(root,'build','icon.ico');
+const brandIcon=iconPath?nativeImage.createFromPath(iconPath):nativeImage.createEmpty();
 window=new BrowserWindow({width:1540,height:980,minWidth:640,minHeight:720,frame:false,
-  backgroundColor:'#15151b',title:PRODUCT_NAME,show:false,
-  webPreferences:{backgroundThrottling:!verifying,offscreen:improvementsVerifying,preload:path.join(here,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  backgroundColor:'#15151b',title:sourceDev?PRODUCT_NAME+' [DEV]':PRODUCT_NAME,show:false,
+  ...brandIcon.isEmpty()?{}:{icon:brandIcon},
+  webPreferences:{backgroundThrottling:!verifying,offscreen:improvementsVerifying,preload:path.join(here,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,
+   additionalArguments:sourceDev?['--aimatterlab-dev-title']:[]}});
+if(sourceDev)window.on('page-title-updated',event=>event.preventDefault());
 performanceTimeline.mark('window-created');
 if(!verifying) {
- const appIcon=nativeImage.createFromPath(path.join(root,'build','icon.ico'));
- const icon=appIcon.isEmpty()?await app.getFileIcon(process.execPath,{size:'small'}):appIcon;
+ const icon=brandIcon.isEmpty()?await app.getFileIcon(process.execPath,{size:'small'}):brandIcon;
  workbenchTray=installManagedTray({app,window,Tray,Menu,icon,language:()=>settings.language,isQuitting:()=>shuttingDown});
  app.on('activate',focusExistingWindow);
 }
@@ -1167,7 +1432,7 @@ window.webContents.on('will-navigate',(event,url)=>{if(url!==window.webContents.
 // The renderer needs no web platform permissions; deny every request explicitly.
 window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
 window.webContents.session.setPermissionCheckHandler(()=>false);
-const development=process.env.STUDIO_DEV_URL;
+const development=!app.isPackaged&&process.env.STUDIO_DEV_URL;
 if(development && !/^http:\/\/127\.0\.0\.1:5173\/?$/.test(development)) throw new Error('Invalid development origin');
 const loaded=await loadRecoverableWorkbench({
  window,isQuitting:()=>shuttingDown,
@@ -1197,7 +1462,7 @@ if(updatedApplication||await installerCompletedInAppUpdate(updateWorkspace,app.g
    detail:changes.map(change=>'• '+change).join('\n'),buttons:[en?'Done':'完成']}).catch(()=>{});
  });
 }
-if(verifying){const errors=[];window.webContents.on('console-message',(...args)=>{const {level,message}=consoleMessage(args);if(level===3)errors.push(message);});const {verifyDesktop}=await import(installationVerifying?'./platform/verification/install-verification.mjs':improvementsVerifying?'./platform/verification/improvements-verification.mjs':providerVerifying?'./platform/verification/provider-verification.mjs':'./platform/verification/verification.mjs');const ok=await verifyDesktop(window,verificationRoot,errors,{publish:event=>emit('studio:event',event),packaged:app.isPackaged,version:app.getVersion(),taskAttach:(...args)=>taskRecords.attach(...args),taskEvent:event=>taskRecords.event(event),agentPaths:{kimi:settings.kimiPath,qwen:settings.qwenPath}});await desktopShutdown.run();app.exit(ok?0:1);}else window.show();
+if(verifying){const errors=[];window.webContents.on('console-message',(...args)=>{const {level,message}=consoleMessage(args);if(level===3)errors.push(message);});const {verifyDesktop}=installVerification??await import(improvementsVerifying?'./platform/verification/improvements-verification.mjs':providerVerifying?'./platform/verification/provider-verification.mjs':'./platform/verification/verification.mjs');const ok=await verifyDesktop(window,verificationRoot,errors,{publish:event=>emit('studio:event',event),packaged:app.isPackaged,version:app.getVersion(),taskAttach:(...args)=>taskRecords.attach(...args),taskEvent:event=>taskRecords.event(event),agentPaths:{kimi:settings.kimiPath,qwen:settings.qwenPath}});if(ok&&installVerification)installVerification.saveVerifiedInstallationProvider(catalog,installProvider,{profile:profileDirectory,verificationRoot});await desktopShutdown.run();app.exit(ok?0:1);}else window.show();
 app.on('window-all-closed',()=>app.quit());
 if(workspace){const timer=setTimeout(()=>{if(!shuttingDown&&updater.snapshot().phase==='idle')void updater.check();},4000);timer.unref();}
 

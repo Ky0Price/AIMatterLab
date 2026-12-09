@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import type {MagusStageComposition} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 
@@ -18,6 +19,6 @@ export function collectedComposition(text:string,run:Search,files:Asset[]):Magus
 export default function CompositionResults({report:q}:{report:MagusStageComposition}){
  if(!valid(q))return null;
  return <section data-testid="magus-stage-composition"><h4>{t('搜索组成与优选种群')}</h4><p>{t('组成池行数')}：{q.pool_rows} · {t('不同元素配比与原子数的组合')}：{q.distinct_element_counts}</p>
- <details><summary>{t('逐代种群')}</summary><table><thead><tr>{['代','当代结构数','优选结构数','优选种群的组成数'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.generations.map(g=><tr key={g.generation}><td>{g.generation}</td><td>{g.current_frames}</td><td>{g.good_frames}</td><td>{g.distinct_good_compositions}</td></tr>)}</tbody></table></details>
+ <Disclosure summary={<> {t('逐代种群')}</>}><table><thead><tr>{['代','当代结构数','优选结构数','优选种群的组成数'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.generations.map(g=><tr key={g.generation}><td>{g.generation}</td><td>{g.current_frames}</td><td>{g.good_frames}</td><td>{g.distinct_good_compositions}</td></tr>)}</tbody></table></Disclosure>
  <p>{t('末代优选种群')} · {q.symbols.join(' / ')}：{q.last_good_compositions.map(g=>`(${g.counts.join(', ')}) × ${g.frames}`).join('；')}</p></section>;
 }

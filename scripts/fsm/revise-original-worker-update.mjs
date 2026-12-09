@@ -4,7 +4,7 @@ const app='frontend/app/App.tsx';
 const clusters='frontend/features/cluster/ClusterPage.tsx';
 const connection='frontend/features/cluster/SshConnectionGuide.tsx';
 const deployment='frontend/features/workflows/DeploymentPanel.tsx';
-const guide='frontend/features/compute/ComputeConnectionGuide.tsx';
+const taskPage='frontend/features/workflows/AgentTaskPage.tsx';
 
 function anchor(file,marker) {
   const line=readSource(file).split('\n').findIndex(row=>row.includes(marker));
@@ -24,12 +24,15 @@ export function reviseOriginalWorkerUpdate(graph) {
     edge.cases.push({fromVariant:from,toVariant:to,when,gain,src:source,otherSources});
   }
   const originalReview=anchor(connection,'onWorkerUpdate||onReviewResources');
-  add('ops.auth.error','ops.chooser.service','nav','恢复此流程的连接／按原来源更新作业服务',
-    '原作业归属当前流程，且保存的原来源是 SSH。私有认证已完成关闭。',
-    '打开原 SSH 档案版本的作业服务设置。已核对的原主连接可直接使用，缺少连接证明时由用户选择。',originalReview,[review]);
-  add('ops.auth.error','term.ssh.runtimeDiff','nav','恢复此流程的连接／按原来源更新作业服务',
-    '原流程仍与已核对的托管 SSH 记录来源及代次一致，且托管服务使用不同构建。',
-    '打开原托管终端的版本审阅。仅在核对所选服务并明确确认之后才更新。',originalReview,[review,hostedReview]);
+  const retiredSource=anchor('frontend/features/compute/desktop-task-source.ts','local_compute_retired');
+  for(const [label,reason] of [['恢复此流程的连接','需要原作业服务'],[updateLabel,'需核对或更新原服务构建']]) {
+    add('ops.auth.error','ops.chooser.service','nav',label,
+      '私有向导显示'+reason+'；作业归属当前流程，已保存原 SSH 档案，且关闭私有向导取得确认。',
+      '打开原档案版本的作业服务设置。已核对的原主连接可直接定位，缺少证明时等待选择。',originalReview,[review]);
+    add('ops.auth.error','term.ssh.runtimeDiff','nav',label,
+      '私有向导显示'+reason+'；原流程与已核对托管 SSH 记录来源及代次一致，且托管服务使用不同构建。',
+      '关闭私有向导后打开原托管终端的版本审阅；不自动更新。',originalReview,[review,hostedReview]);
+  }
   add('ops.auth.error','ops.resources','nav','核对计算资源',
     '独立历史作业没有可证明的流程来源，私有核对提示需要恢复原连接或更新服务。',
     '先关闭私有核对，再打开计算资源控制台供人工查看。此动作没有连接或更新服务。',originalReview,[anchor(app,'onReviewResources={sshGuide.standalone?openComputeConsole')]);
@@ -38,7 +41,7 @@ export function reviseOriginalWorkerUpdate(graph) {
   const queueReview=anchor(clusters,'className="cluster-queues-section"');
   for(const [from,source] of [['ops.cluster',clusterReview],['ops.cluster.queues',queueReview]]){
     add(from,'ops.chooser.service','nav',updateLabel,
-      '当前集群功能需较新的作业服务。已知原流程 SSH 档案版本，或已核对当前 SSH 资源。',
+      '原服务的健康回执和实际运行时均未证明支持所用高级集群档案。已知原流程 SSH 档案版本，或已核对当前 SSH 资源。',
       '打开对应档案的作业服务设置。仅后续明确确认才更新。',source,[review]);
     add(from,'term.ssh.runtimeDiff','nav',updateLabel,
       '此流程原来源与已核对的托管 SSH 记录来源及代次一致，托管构建不同。',
@@ -51,28 +54,44 @@ export function reviseOriginalWorkerUpdate(graph) {
   }
   deploy.edges=deploy.edges.filter(edge=>edge.cases.length);
   const deploymentReview=anchor(deployment,"connectionAction==='update'&&onReviewWorkerUpdate");
-  add('work.deploy','ops.wsl.loading','nav',updateLabel,
-    '当前流程的原 WSL 服务版本需要核对，且没有正在提交的操作。',
-    '进入原 WSL 连接向导并保留发行版、目录和端口。仅显式确认才会发送更新。',deploymentReview,[review]);
+  for(const [from,id,label,src] of [
+    ['work.task','work.task.sourceUnavailable','原计算来源不可接入',anchor(taskPage,'data-testid="workflow-offline"')],
+    ['work.deploy_context','work.deploy_context.sourceUnavailable','部署原计算来源不可接入',anchor(deployment,'data-testid="deployment-context-state"')],
+  ]){
+    const owner=owners.get(from);
+    owner.variants.push({id,label,src,see:'原本地 WSL 作业服务已退役，或旧草稿缺少经核对的来源。已保存的内容与原记录仍保留。',
+      can:'查看保存内容，沿正常入口核对可读取的原记录；不提供重新连接、关联或更新已退役来源的动作。'});
+    owners.set(id,owner);graph.variantToState[id]=owner.id;
+    add(from,id,'auto','原计算来源不可接入','现有流程绑定已退役的本地服务，或旧草稿缺少可证明的原来源。',
+      '显示该来源的说明。不启动本地服务，不把流程改绑到另一连接，不重提作业。',src,[retiredSource]);
+  }
   add('work.deploy','ops.chooser.service','nav',updateLabel,
     '当前流程的原 SSH 作业服务版本需要核对，且没有正在提交的操作。',
     '打开原 SSH 档案版本的作业服务设置，等待核对主连接及人工确认。',deploymentReview,[review]);
   add('work.deploy','term.ssh.runtimeDiff','nav',updateLabel,
     '当前流程绑定与已核对托管 SSH 记录来源及代次一致，作业服务构建不同。',
     '打开原托管终端的作业服务版本对照，等待明确更新。',deploymentReview,[review,hostedReview]);
-  for(const from of ['ops.clusterRun','ops.clusterRun.stale']){
-    add(from,'term.ssh.runtimeDiff','nav','核对原作业连接',
-      '当前历史作业来自已核对的托管记录，原服务代次仍匹配且其作业服务构建不同。',
-      '打开该代次原托管终端的版本审阅。原记录保持可核对，不会重提作业。',
-      anchor('frontend/features/cluster/ClusterRunPage.tsx','onOpenConnections({runId:activeId})'),[hostedReview]);
+  const clusterRun=owners.get('ops.clusterRun');
+  const openOriginal=anchor('frontend/features/cluster/ClusterRunPage.tsx','onOpenConnections({runId:activeId})');
+  const routeOriginal=anchor(app,'function openOriginalConnection(');
+  clusterRun.edges=clusterRun.edges.filter(e=>!['恢复原作业服务','原作业需要私有认证','核对原作业连接'].includes(e.button));
+  const recovery=anchor(app,'onClick={()=>void connectWorker(original.id)}');
+  const originalRun=clusterRun.variants.find(v=>v.id==='ops.clusterRun.loading');
+  originalRun.src=openOriginal;
+  for(const from of ['ops.clusterRun.loading','ops.clusterRun.stale']){
+    add(from,'ops.chooser.service','nav','恢复原作业服务','原记录服务已断开，作业所属流程的原 SSH 档案可核对，没有匹配的活动终端。',
+      '按保存的档案和版本打开作业服务设置；不自动登录、改绑、提交或取消。',recovery,[anchor(app,'async function connectWorker(')]);
+    add(from,'term.main','nav','恢复原作业服务','原记录服务已断开，作业所属流程的原 SSH 档案与当前活动连接匹配。',
+      '展开已存在的原 SSH 终端，不新开或移交。',recovery,[anchor(app,'function reuseSelectedTerminal(')]);
   }
-
-  add('ops.wsl.connecting','ops.wsl.error','auto','服务记录格式不兼容',
-    '原目录还有未完成的作业，启动程序拒绝不兼容的作业记录格式更新。',
-    '显示等待现有作业结束的原因。重新核验原服务前不提供再次更新，可先按原来源恢复查看。',
-    anchor('backend/main/compute/compute-connection.mjs',"const compatibilityBlocked=failure.code==='job_format_requires_finished_tasks'"),
-    [anchor(guide,'job_format_requires_finished_tasks:')]);
-
+  for(const from of ['ops.clusterRun','ops.clusterRun.loading','ops.clusterRun.stale']){
+    add(from,'ops.auth.loading','nav','核对原作业连接',
+      '非托管记录入口；原作业需要核对，且不存在已退役或来源不可证明的流程绑定。',
+      '在私有向导核对原作业的保存连接快照，不重提作业。',openOriginal,[routeOriginal]);
+    add(from,'term.main','nav','核对原作业连接',
+      '托管历史记录显示核对入口，原记录来源与服务代次仍匹配。',
+      '展开原主连接，按原身份核对；版本可确认时显示该连接的服务版本，不另开登录。',openOriginal,[hostedReview]);
+  }
   function variant(ownerId,id,label,see,can,src){
     const owner=owners.get(ownerId);
     owner.variants.push({id,label,see,can,src});

@@ -34,15 +34,16 @@ const tooltip={exports:{}};new Function('require','module','exports',ts.transpil
 // Keep the real nested workflow UI in SSR; effects must still perform zero IPC.
 const frontendModule=frontendComponentLoader({...imports,'./i18n':i18n.exports},storage);
 imports['./ToolWorkflowsPanel']=frontendModule('frontend/features/workflows/ToolWorkflowsPanel.tsx');
+imports['../../api/operation-diagnostics']={markOperationError:(_id,error)=>error};
 new Function('require','module','exports',ts.transpileModule(read('WorkspacePanel.tsx'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(id=>imports[id]??(id.startsWith('../../ui/')?frontendModule(path.join('frontend/ui',id.split('/').at(-1)+'.tsx')):require(id)),mod,mod.exports);
 const Panel=mod.exports.default,base={id:'test-task',provider:'codex',threadId:'thread',parameters:{files:[]},workspaceChoice:'draft',authoring:{workspacePending:false,inputRoot:'/saved',imports:[{path:'/saved/input',sha256:'a'.repeat(64),status:'passed'}],pendingInputs:[]}};const {ToastProvider}=frontendModule('frontend/ui/Toast.tsx');const panel=task=>render(React.createElement(ToastProvider,null,React.createElement(Panel,{task,worker:false,busy:false,onRefresh:()=>{},onError:()=>{}})));
 test('full WorkspacePanel renders saved settled choice and collapsed import detail',()=>{const html=panel(base);assert.match(html,/已选择：草稿目录/);assert.match(html,/<details[^>]*data-testid="workspace-saved-imports"[^>]*>/);assert.doesNotMatch(html,/<details[^>]*open[^>]*data-testid="workspace-saved-imports"/);assert.match(html,/已记录导入成功/);assert.deepEqual(requests,[]);});
 test('full WorkspacePanel partial failure and pending do not claim settled; pending list appears once',()=>{assert.match(panel({...base,authoring:{...base.authoring,workspacePending:true}}),/工作区选择尚未确认/);const html=panel({...base,workspaceChoice:'pending',authoring:{workspacePending:true,pendingInputs:['/pending/input.xyz']}});assert.match(html,/工作区尚未选择/);assert.equal((html.match(/等待导入的当前输入/g)||[]).length,1);assert.equal((html.match(/input.xyz/g)||[]).length,2);assert.doesNotMatch(html,/workspace-saved-imports/);});
 function find(node,predicate){if(predicate(node))return node;let result;node.forEachChild(child=>{if(!result)result=find(child,predicate);});return result;}
-function byClass(file,name){return find(file,node=>ts.isJsxElement(node)&&node.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(file)==='className'&&a.initializer?.text===name));}
+function byClass(file,name){return find(file,node=>ts.isJsxElement(node)&&node.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(file)==='className'&&a.initializer?.text?.split(' ').includes(name)));}
 function jsxRender(node,file,bindings){const code=ts.transpileModule('return ('+node.getText(file)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;return render(new Function('React','t','Button','Notice','Disclosure',...Object.keys(bindings),code)(React,i18n.exports.t,frontendModule('frontend/ui/Button.tsx').default,frontendModule('frontend/ui/Notice.tsx').default,frontendModule('frontend/ui/Disclosure.tsx').default,...Object.values(bindings)));}
 const opesSource=fs.readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),op=ts.createSourceFile('AgentTaskPage.tsx',opesSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),entry=byClass(op,'local-review-entry');
-function localEntry(mode,ownerMatches=true){return jsxRender(entry,op,{task:{id:'same',threadId:'t',workflowVersion:2},Sparkles:icons.Sparkles,operation:null,canExecute:false,compositionUnsaved:false,supportsLocalReview:true,localReviewOpen:false,review:()=>{},localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),compositionBlocked:false,stageUnsaved:false,busy:false,state:{locked:false},saving:false,saveError:false,missing:[],setLocalReviewOpen:()=>{},localReady:false});}
+function localEntry(mode,ownerMatches=true){return jsxRender(entry,op,{task:{id:'same',threadId:'t',workflowVersion:2},Sparkles:icons.Sparkles,operation:null,canExecute:false,compositionUnsaved:false,supportsLocalReview:true,localReviewOpen:false,review:()=>{},localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),compositionBlocked:false,stageUnsaved:false,busy:false,state:{locked:false},saving:false,saveError:false,missing:[],setLocalReviewOpen:()=>{},localReady:false,localNotice:null,localNoticeVisible:false});}
 test('manual review appears for eligible metad/cvonly, while Agent review remains available for OPES',()=>{
  for(const mode of ['metad','cvonly'])assert.match(localEntry(mode),/data-testid="open-local-review"/);
  for(const html of [localEntry('opes'),localEntry('metad',false)]){
@@ -51,7 +52,7 @@ test('manual review appears for eligible metad/cvonly, while Agent review remain
  }
 });
 const page=ts.createSourceFile('AgentTaskPage.tsx',read('AgentTaskPage.tsx'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),requirements=byClass(page,'workflow-requirements');
-test('actual requirement JSX keeps original compound question and neutral provenance',()=>{const question='请选择工作区；构建源码仍未保存';const html=jsxRender(requirements,page,{requirements:[question]});assert.match(html,/Agent 记录的待确认事项/);assert.ok(html.includes(question));assert.doesNotMatch(html,/上轮|尚未按本次/);});
+test('actual requirement JSX keeps original compound question and neutral provenance',()=>{const question='请选择工作区；构建源码仍未保存';const html=jsxRender(requirements,page,{requirements:[question]});assert.match(html,/待确认事项/);assert.ok(html.includes(question));assert.doesNotMatch(html,/上轮|尚未按本次/);});
 const dialogNode=find(op,node=>ts.isJsxSelfClosingElement(node)&&node.tagName.getText(op)==='LocalInputReview');const dialogExpression=dialogNode.parent;
 function inspect(mode,ownerMatches=true){return jsxRender(dialogExpression,op,{localReviewOpen:true,supportsLocalReview:true,localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),LocalInputReview:()=>React.createElement('button',null,'Inspect'),task:{id:'same'},worker:true,compositionUnsaved:false,stageUnsaved:false,saving:false,saveError:false,localReviewApi:{},setLocalReviewOpen:()=>{},pageRef:{current:null},onRefresh:async()=>{},setLocalReviewNonce:()=>{}});}
 test('actual open-dialog JSX loses Inspect after mode/owner eligibility changes',()=>{assert.match(inspect('metad'),/Inspect/);assert.match(inspect('cvonly'),/Inspect/);assert.equal(inspect('opes'),'');assert.equal(inspect('metad',false),'');});
@@ -81,6 +82,17 @@ const sha='a'.repeat(64),file=(text='fixture A')=>({exists:true,base64:Buffer.fr
 function setup(override){return experienceHarness({component:'ClusterFiles',invoke:async(method,data)=>{const result=override?.(method,data);if(result!==undefined)return result;if(method==='worker.request')return file();if(method==='cluster.download')return {bytes:9,sha256:sha};throw Error('Unexpected fixture action');}});}
 const pathInput=h=>h.find(node=>node.type==='input');
 async function preview(h,path='a.xyz'){h.change(pathInput(h),path);h.button('浏览 / 预览').props.onClick();await h.flush();}
+test('ordinary conversation browses and downloads the exact registered SSH profile without a project',async()=>{
+ const h=setup((method)=>method==='conversation.clusterFiles.browse'?file():method==='conversation.clusterFiles.download'?{path:'fixture.xyz',bytes:9,sha256:sha}:undefined);
+ try{
+  h.render({projectId:undefined,conversationId:'codex:one',profileVersion:4,clusterId:'server'});
+  await preview(h);assert.match(h.text(),/fixture A/);
+  h.button('下载文件').props.onClick();await h.flush();
+  const target={cluster_id:'server',relative:'a.xyz',root_index:0,conversationId:'codex:one',profile_version:4};
+  assert.deepEqual(h.calls.map(c=>[c.method,c.data]),[['conversation.clusterFiles.browse',target],['conversation.clusterFiles.download',{...target,expected_sha256:sha}]]);
+  h.render({conversationId:'codex:two'});await h.flush();assert(!h.text().includes('fixture A'));assert.equal(h.calls.length,2);
+ }finally{h.unmount();}
+});
 for(const source of ['path','root','project','cluster','root-list','scope','connection'])test(source+' change hides remote preview/download and asks for an explicit new read',async()=>{
  const h=setup();try{await preview(h);assert.match(h.text(),/fixture A/);const calls=h.calls.length;
   if(source==='path')h.change(pathInput(h),'b.xyz');else if(source==='root'){h.change(h.find(n=>n.type==='select'),'1');assert.equal(pathInput(h).props.value,'');}else h.render(source==='project'?{projectId:'project-b'}:source==='cluster'?{clusterId:'cluster-b'}:source==='root-list'?{roots:['~/other']} :source==='scope'?{scope:'other-source'}:{enabled:false});
@@ -249,11 +261,11 @@ test('Malformed fulfilled output field degrades to blocked rather than throwing'
 await __describe("settings-save-lifecycle", async () => {
 const test = __node_test;
 const harness = _imp_2_harness;
-for(const field of ['theme','workerPort'])test('old settings acknowledgement preserves newer '+field+' edit',async()=>{
+for(const field of ['theme','terminalIdleMinutes'])test('old settings acknowledgement preserves newer '+field+' edit',async()=>{
  const h=harness();try{
   await h.flush();h.save();await h.flush();
   if(field==='theme')h.find(node=>node.type==='select'&&node.props.value==='dark').props.onChange({target:{value:'light'}});
-  else{h.find(node=>node.type==='button'&&h.text(node).includes('计算连接')).props.onClick();await h.flush();h.find(node=>node.props.testId==='worker-port').props.onChange(8768);}
+  else{h.find(node=>node.type==='button'&&h.text(node).includes('计算连接')).props.onClick();await h.flush();h.find(node=>node.props.testId==='terminal-idle-minutes').props.onChange(90);}
   await h.flush();const newer=h.settings[field];h.gate.resolve(h.calls[0].data);await h.flush();
   assert.equal(h.settings[field],newer);assert.equal(h.saved.length,1,'acknowledges the persisted baseline for Cancel');
   assert(h.text(h.find(node=>node.props?.className==='settings-footer')).includes('未保存修改'));assert.deepEqual(h.errors,[]);assert.deepEqual(h.toasts,[]);

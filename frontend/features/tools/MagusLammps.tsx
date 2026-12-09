@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import type {MagusLammps} from '../../../contracts/dto/runs';
 import type {MagusLammpsBinding} from '../../../contracts/dto/resource-tools';
 import {t} from '../../ui/i18n';
@@ -28,10 +29,10 @@ export default function LammpsResults({report:q}:{report:MagusLammps}){
  if(q.mode!=='scf'||q.units!=='metal'||!q.frames?.length)return null;
  return <section data-testid="lammps-results"><h4>LAMMPS · {q.version} · {q.pair_style??'lj/cut'}</h4>
   {q.pair_style==='eam/alloy'?<div data-testid="lammps-eam-model"><p>{t('势表元素顺序')} · {q.potential.elements.join(' / ')}　r<sub>c</sub> = {q.cutoff_A} Å　P = {q.pressure_GPa} GPa</p><p>{t('原子类型映射')} · {q.type_elements.map((s,i)=>`${i+1} = ${s}`).join('；')}<br/>{q.potential.file} · SHA-256 · <code>{q.potential.sha256}</code></p></div>:<p>ε = {q.epsilon_eV} eV　σ = {q.sigma_A} Å　r<sub>c</sub> = {q.cutoff_A} Å　shift: {q.shift?'yes':'no'}　P = {q.pressure_GPa} GPa</p>}
-  {q.frames.some(f=>f.warnings?.length)&&<details><summary>{t('LAMMPS 警告')}</summary>{q.frames.filter(f=>f.warnings?.length).map(f=><p key={f.frame}>{t('帧')} {f.frame+1} · {f.warnings?.join('; ')}</p>)}</details>}
+  {q.frames.some(f=>f.warnings?.length)&&<Disclosure summary={<> {t('LAMMPS 警告')}</>}>{q.frames.filter(f=>f.warnings?.length).map(f=><p key={f.frame}>{t('帧')} {f.frame+1} · {f.warnings?.join('; ')}</p>)}</Disclosure>}
 
   <table><thead><tr>{['帧','化学式','E (eV)','H (eV/atom)','Fmax (eV/Å)'].map(s=><th key={s}>{t(s)}</th>)}</tr></thead><tbody>{q.frames.map(r=><tr key={r.frame}><td>{r.frame+1}</td><td>{r.formula}</td><td>{r.energy_eV.toFixed(8)}</td><td>{r.enthalpy_eV_atom.toFixed(6)}</td><td>{r.max_force_eV_A.toFixed(7)}</td></tr>)}</tbody></table>
-  <details><summary>{t('拉应力与原子顺序')}</summary><p>{t('应力以拉伸为正，单位为 GPa。原子编号从 1 开始，按输出顺序列出对应的输入原子。')}</p>
-  <div style={{overflowX:'auto'}}><table><thead><tr>{['帧','xx','yy','zz','yz','xz','xy','输入原子编号'].map(s=><th key={s}>{t(s)}</th>)}</tr></thead><tbody>{q.frames.map(r=><tr key={r.frame}><td>{r.frame+1}</td>{r.tensile_stress_GPa.map((v,i)=><td key={i}>{v.toFixed(6)}</td>)}<td>{r.output_to_input.map(i=>i+1).join(', ')}</td></tr>)}</tbody></table></div></details>
-  <details><summary>{t('程序与模板')}</summary><p>LAMMPS SHA-256 · <code>{q.program_sha256}</code><br/>ELF SHA-256 · <code>{q.libraries_sha256}</code><br/>in.scf SHA-256 · <code>{q.template_sha256}</code></p></details></section>;
+  <Disclosure summary={<> {t('拉应力与原子顺序')}</>}><p>{t('应力以拉伸为正，单位为 GPa。原子编号从 1 开始，按输出顺序列出对应的输入原子。')}</p>
+  <div style={{overflowX:'auto'}}><table><thead><tr>{['帧','xx','yy','zz','yz','xz','xy','输入原子编号'].map(s=><th key={s}>{t(s)}</th>)}</tr></thead><tbody>{q.frames.map(r=><tr key={r.frame}><td>{r.frame+1}</td>{r.tensile_stress_GPa.map((v,i)=><td key={i}>{v.toFixed(6)}</td>)}<td>{r.output_to_input.map(i=>i+1).join(', ')}</td></tr>)}</tbody></table></div></Disclosure>
+  <Disclosure summary={<> {t('程序与模板')}</>}><p>LAMMPS SHA-256 · <code>{q.program_sha256}</code><br/>ELF SHA-256 · <code>{q.libraries_sha256}</code><br/>in.scf SHA-256 · <code>{q.template_sha256}</code></p></Disclosure></section>;
 }

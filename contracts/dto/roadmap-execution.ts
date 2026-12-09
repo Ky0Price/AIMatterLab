@@ -16,7 +16,7 @@ export interface RoadmapEvidence {
 export interface RoadmapAsset {resource:string;path:string;sha256:string;size:number;producer?:Producer;facts?:Record<string,unknown>}
 export interface FrozenInvocation {
  id:string;label:string;tool:string;argv:string[];registered_function?:{package_version:string;function_id:string}|null;version:{version:string;executable_sha256:string};environment:{id:string};environment_sha256:string;
- depends_on?:string[];components?:RoadmapComponent[];entry?:{kind:'native_adapter'}|{kind:'resource_tool';activation_id:string;test_target:{environment_id:string;cluster_id:string}};
+ depends_on?:string[];components?:RoadmapComponent[];entry?:{kind:'native_adapter'}|{kind:'resource_tool';activation_id:string;tested_here?:boolean;test_target:{environment_id:string;cluster_id:string}};
  parameters:Record<string,unknown>;native_controls?:string[];inputs:Record<string,{name:string;resource:string;producer:{step_id:string;port:string}|null}>;
  target?:{project_id:string;cluster_id?:string;environment_id?:string;max_seconds:number;gpu:number;local_resources?:{cpus:number;memory_mb:number};resources?:{queue?:string;queue_target_id?:string;cpus?:number;gpus?:number;memory_mb?:number;account?:string;qos?:string}};
  outputs:Record<string,{name:string;resource:string;format:string}>;

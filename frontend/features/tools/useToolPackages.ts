@@ -1,7 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import type {AgentProvider} from '../../../contracts/dto/agent';
-import type {Project,Environment} from '../../../contracts/dto/compute';
-import {deploymentProjectIssue} from '../../../contracts/compute/deployment-authorization.mjs';
+import type {Environment} from '../../../contracts/dto/compute';
 import type {ToolPackageInspection,ToolPackageRecord,ToolPackageSummary,ToolConfiguration,ToolConfigurationIndex,ToolExecutionSkill,ToolGuidanceGrant} from '../../../contracts/dto/tools';
 import type {SkillAttachment} from "../conversations/agent-types";
 import {toolPackages,toolConfigurations} from '../../api/tools';
@@ -24,7 +23,7 @@ export function useToolPackages({provider,onSelect}:{provider:AgentProvider;onSe
  const [packages,setPackages]=useState<ToolPackageSummary[]>([]),[configurations,setConfigurations]=useState<ToolConfigurationIndex[]>([]),[context,setContext]=useState<Context|null>(null);
  const [record,setRecord]=useState<ToolPackageRecord|null>(null),[candidate,setCandidate]=useState<Candidate|null>(null),[selected,setSelected]=useState(''),[version,setVersion]=useState('');
  const [busy,setBusy]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [configuring,setConfiguring]=useState(false),[projects,setProjects]=useState<Project[]>([]),[environments,setEnvironments]=useState<Environment[]>([]),[projectId,setProjectId]=useState(''),[environmentId,setEnvironmentId]=useState(''),[projectName,setProjectName]=useState('');
+ const [configuring,setConfiguring]=useState(false),[environments,setEnvironments]=useState<Environment[]>([]),[environmentId,setEnvironmentId]=useState('');
  const [configuration,setConfiguration]=useState<ToolConfiguration|null>(null),[execution,setExecution]=useState<ToolExecutionSkill|null>(null),[pollPaused,setPollPaused]=useState(false);
  const [selectedConfigurationId,setSelectedConfigurationId]=useState('');
  const [sharingProvider,setSharingProvider]=useState<AgentProvider|''>(''),[purpose,setPurpose]=useState<ToolGuidanceGrant['purpose']>('repair'),[resourceIds,setResourceIds]=useState<string[]>([]),[bound,setBound]=useState(false);
@@ -46,7 +45,7 @@ export function useToolPackages({provider,onSelect}:{provider:AgentProvider;onSe
   if(lock.current||!mounted.current)return;const operation=Symbol(label),ticket=scope.current;lock.current=operation;setBusy(label);setError('');setNotice('');
   try{await work(ticket);}catch(error){if(valid(ticket)){setError(message(error));setPollPaused(true);}}finally{if(valid(ticket)&&lock.current===operation){lock.current=null;setBusy('');}}
  }
- function clearConfiguration(){setSelectedConfigurationId('');setConfiguration(null);setExecution(null);setConfiguring(false);setProjects([]);setEnvironments([]);setProjectId('');setEnvironmentId('');setResourceIds([]);setBound(false);setPollPaused(false);}
+ function clearConfiguration(){setSelectedConfigurationId('');setConfiguration(null);setExecution(null);setConfiguring(false);setEnvironments([]);setEnvironmentId('');setResourceIds([]);setBound(false);setPollPaused(false);}
  function acceptRecord(value:ToolPackageRecord){invalidate();setSelected(value.package_id);setVersion(value.package_version);setRecord(value);setCandidate(null);clearConfiguration();}
  function selectPackage(packageId:string,packageVersion?:string){
   invalidate();setSelected(packageId);setVersion(packageVersion||'');setRecord(null);setCandidate(null);clearConfiguration();if(!packageId)return;
@@ -64,17 +63,23 @@ export function useToolPackages({provider,onSelect}:{provider:AgentProvider;onSe
   });
  }
  function startConfiguration(){if(!record||!referenceConfigurationSupported(record))return;void action('读取配置目标',async ticket=>{
-  const results=await Promise.all([api<Project[]>('GET','/api/projects'),api<Environment[]>('GET','/api/environments')]);if(!valid(ticket))return;setProjects(results[0]);setEnvironments(results[1]);setProjectId('');setEnvironmentId('');setConfiguring(true);setProjectName(record.manifest.name+' · CPU 检查');
+  const available=await api<Environment[]>('GET','/api/environments');if(!valid(ticket))return;setEnvironments(available);setEnvironmentId('');setConfiguring(true);
  });}
- function targetEnvironment(value:string){invalidate();setSelectedConfigurationId('');setEnvironmentId(value);setProjectId('');setConfiguration(null);setExecution(null);setResourceIds([]);setBound(false);}
- function targetProject(value:string){invalidate();setSelectedConfigurationId('');setProjectId(value);setConfiguration(null);setExecution(null);setResourceIds([]);setBound(false);}
- const authorizedProjects=projects.filter(project=>!deploymentProjectIssue(project,{target:'local',targetId:environmentId,gpu:0,maxSeconds:30},'installation.check')&&project.policy.max_concurrent>=1);
- function createProject(){if(!environmentId||!projectName.trim())return;void action('新建 CPU 检查项目',async ticket=>{
-  const environment=environmentId,name=projectName.trim(),value=await toolConfigurations.createProject({environment_id:environment,name,request_id:requestId('project',[environment,name])});if(!valid(ticket))return;if(!value.policy.environments.includes(environment)||!value.policy.engines.includes('installation.check')||value.authoring_only)throw Error('新项目授权与所选配置目标不符');setProjects(old=>[...old.filter(item=>item.id!==value.id),value]);setProjectId(value.id);setNotice('已新建独立 CPU 检查项目，原项目授权保持不变。');
- });}
+ function targetEnvironment(value:string){invalidate();setSelectedConfigurationId('');setEnvironmentId(value);setConfiguration(null);setExecution(null);setResourceIds([]);setBound(false);}
  function matchingConfiguration(value:{configuration_id:string;package_id:string;package_version:string},expectedId?:string){if(!record||identity(value)!==identity(record)||expectedId&&value.configuration_id!==expectedId)throw Error('配置响应与所选工具或配置不符');}
- function plan(){if(!record||!environmentId||!authorizedProjects.some(project=>project.id===projectId))return;void action('生成配置计划',async ticket=>{
-  const environment=environmentId,project=projectId,value=await toolConfigurations.plan({package_id:record.package_id,package_version:record.package_version,project_id:project,environment_id:environment,request_id:requestId('plan',[identity(record),project,environment])});if(!valid(ticket))return;matchingConfiguration(value);if(value.target.project_id!==project||value.target.environment_id!==environment)throw Error('配置计划目标与所选项目和环境不符');setConfiguration(value);setExecution(null);setPollPaused(false);setResourceIds([]);setBound(false);const entries=await toolConfigurations.list();if(valid(ticket))setConfigurations(entries);
+ function plan(){
+  if(!record||!environmentId||!context?.hasConversation||!context.owner_key)return;
+  const environment=environmentId,ownerKey=context.owner_key;
+  void action('生成配置计划',async ticket=>{
+   const owner=await toolConfigurations.context();
+   if(!valid(ticket))return;
+   if(owner.owner_key!==ownerKey||owner.provider!==provider)throw Error(t('对话、服务商或计算目标已变化，请重新选择'));
+   const value=await toolConfigurations.plan({package_id:record.package_id,package_version:record.package_version,environment_id:environment,request_id:requestId('plan',[ownerKey,identity(record),environment])});
+   if(!valid(ticket)||!await sameOwner(ticket,owner))return;
+   matchingConfiguration(value);
+   if(value.target.environment_id!==environment)throw Error('配置计划目标与所选环境不符');
+   setConfiguration(value);setExecution(null);setPollPaused(false);setResourceIds([]);setBound(false);
+   const entries=await toolConfigurations.list();if(valid(ticket))setConfigurations(entries);
  });}
  function chooseConfiguration(configurationId:string){
   invalidate();setSelectedConfigurationId(configurationId);setConfiguration(null);setExecution(null);setResourceIds([]);setBound(false);setPollPaused(false);if(!configurationId)return;
@@ -107,5 +112,5 @@ export function useToolPackages({provider,onSelect}:{provider:AgentProvider;onSe
  function toggleResource(id:string,checked:boolean){setResourceIds(old=>checked?[...new Set([...old,id])]:old.filter(value=>value!==id));}
  const matchingConfigurations=configurations.filter(value=>record&&identity(value)===identity(record));
  const configurationSource=matchingConfigurations.find(value=>value.configuration_id===(configuration?.configuration_id||selectedConfigurationId));
- return {packages,configurations:matchingConfigurations,configurationSource,selectedConfigurationId,context,record,candidate,selected,version,busy,loading,error,notice,configuring,projects:authorizedProjects,environments,projectId,environmentId,projectName,configuration,execution,pollPaused,sharingProvider,purpose,resourceIds,bound,refresh,selectPackage,choose,changePackage,startConfiguration,targetEnvironment,targetProject,setProjectName,createProject,plan,chooseConfiguration,status,execute,activate,readExecution,bind,grant,setSharingProvider,setPurpose,toggleResource};
+ return {packages,configurations:matchingConfigurations,configurationSource,selectedConfigurationId,context,record,candidate,selected,version,busy,loading,error,notice,configuring,environments,environmentId,configuration,execution,pollPaused,sharingProvider,purpose,resourceIds,bound,refresh,selectPackage,choose,changePackage,startConfiguration,targetEnvironment,plan,chooseConfiguration,status,execute,activate,readExecution,bind,grant,setSharingProvider,setPurpose,toggleResource};
 }

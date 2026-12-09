@@ -3,7 +3,7 @@ export const SSH_SERVICE_PHASES=Object.freeze(['preparing_local','preparing_envi
 const phases=new Set(SSH_SERVICE_PHASES);
 const codes=new Set(['environment_activation_failed','python_start_failed','python_unsupported','python_response_timeout','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','service_update_review_required','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_identity_unavailable','worker_health_invalid','service_request_unconfirmed','internal_error','startup_timeout','connection_unconfirmed','identity_unconfirmed','tools_unavailable','local_resources_unavailable','context_changed','stop_timeout']);
 for(const code of ['ssh_workspace_confirmation_required','worker_protocol_incompatible','ssh_service_discovery_unconfirmed','ssh_service_existing_offline','ssh_service_desktop_update_available','ssh_service_registration_identity_changed','registration_required','maintenance_required'])codes.add(code);
-for(const code of ['exec_unavailable','channel_refused','channel_timeout'])codes.add(code);
+for(const code of ['exec_unavailable','channel_refused','channel_timeout','channel_start_failed','ssh_control_timeout'])codes.add(code);
 codes.add('terminal_busy');
 const mapped={
  service_start_unknown:'startup_timeout',terminal_service_unknown:'connection_unconfirmed',service_stop_unknown:'stop_timeout',

@@ -1,6 +1,5 @@
 import {frontendComponentLoader,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
-import {parameterDisplayLabel} from "../../frontend/ui/parameter-label.mjs";
 
 import fs from 'node:fs';import assert from 'node:assert/strict';import test from 'node:test';import ts from 'typescript';import React from 'react';import {renderToStaticMarkup as render} from 'react-dom/server';
 const source=fs.readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),ast=ts.createSourceFile('AgentTaskPage.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
@@ -64,5 +63,16 @@ for(const language of ['zh-CN','en']){
   assert.equal((html.match(/<button/g)||[]).length,3);
   assert.equal((html.match(/<svg/g)||[]).length,4);assert.match(html,/aml-disclosure-arrow/);
  });
- for(const missing of [false,true])test(language+' '+(missing?'missing locator stays actionable':'complete status is noninteractive accessible')+' and heading still expands',()=>{i18n.exports.setLanguage(language);let located=[],expanded;const element=evalNode(header,{parameterDisplayLabel,task:{manualEdits:{}},t:i18n.exports.t,absent:missing?[{label:'Temperature'}]:[],step:{id:'step',title:'参数',fields:[],tool:null},index:0,expanded:false,grouped:{primary:[]},fieldSummary:()=>'',locateMissing:id=>located.push(id),setOpen:fn=>{expanded=fn({});},ChevronDown:icon}),nodes=all(element),status=nodes.find(n=>n.props.className?.startsWith('step-status')),heading=nodes.find(n=>n.props.className==='visual-step-heading');assert(status.props['aria-label'].includes(i18n.exports.t(missing?'定位模块缺项':'模块参数齐全')));assert.equal((missing?status.props.tooltip:status.props.title),i18n.exports.t(missing?'点击定位第一个缺项':'参数齐全'));if(missing){assert.equal(status.type,load('frontend/ui/Button.tsx').default);status.props.onClick();assert.deepEqual(located,['step']);assert.equal(status.props.disabled,undefined);}else{assert.equal(status.type,'span');assert.equal(status.props.role,'img');assert.equal(status.props.onClick,undefined);assert.equal(status.props.tabIndex,undefined);assert.equal(status.props.disabled,undefined);assert.equal(nodes.find(n=>n.props.className==='flow-dot ready').props['aria-hidden'],'true');}heading.props.onClick();assert.deepEqual(expanded,{step:true});const html=render(element);assert.equal((html.match(/<button/g)||[]).length,missing?2:1);assert(html.includes(missing?'flow-dot missing':'role="img"'));});
+ for(const missing of [false,true])test(language+' module header has a keyboard action and only a missing field gets a locator: '+missing,()=>{
+  i18n.exports.setLanguage(language);const located=[];let expanded;
+  const fields=[{key:'temperature',label:'Temperature'}],bodyId='group-sampling';
+  const element=evalNode(header,{t:i18n.exports.t,absent:missing?fields:[],step:{id:'step',title:'参数',fields,tool:null},index:0,expanded:false,bodyId,locateMissing:id=>located.push(id),setOpen:fn=>{expanded=fn({});},ChevronDown:icon});
+  const nodes=all(element),status=nodes.find(n=>n.props.className?.split(' ').includes('module-missing-action')),heading=nodes.find(n=>n.props.className==='visual-step-heading');
+  assert.equal(heading.props['aria-expanded'],false);assert.equal(heading.props['aria-controls'],bodyId);
+  assert(status.props['aria-label'].includes(i18n.exports.t(missing?'定位模块缺项':'模块参数齐全')));
+  if(missing){assert.equal(status.type,load('frontend/ui/Button.tsx').default);status.props.onClick();assert.deepEqual(located,['step']);}
+  else{assert.equal(status.type,'span');assert.equal(status.props.onClick,undefined);assert.equal(status.props.tabIndex,undefined);}
+  assert.equal(nodes.find(n=>n.props.className==='flow-dot '+(missing?'missing':'ready')).props['aria-hidden'],'true');
+  heading.props.onClick();assert.deepEqual(expanded,{step:true});assert.equal((render(element).match(/<button/g)||[]).length,missing?2:1);
+ });
 }

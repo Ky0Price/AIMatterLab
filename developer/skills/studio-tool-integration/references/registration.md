@@ -4,32 +4,9 @@
 
 ## 字段与默认值
 
-`tool.json` 放在 `<id>-package` 根。所有对象均拒绝 schema 未声明的字段，不能额外填入 `version`、安装成功状态或自造权限。必填字段如下：
+将 `tool.json` 放在 `<id>-package` 根目录，按[随包 schema](tool-package.schema.json)填写字段，用[声明检查器](../scripts/check-manifest.mjs)核对默认值、交叉引用及测试目录。需要完整可运行的清单时，用[CPU 示例生成器](../scripts/create-cpu-reference.mjs)生成一份独立工具包。
 
-| 字段 | 内容及默认 |
-| --- | --- |
-| `schema_version` | 固定 `1` |
-| `id`, `name` | `id` 为小写字母开头、字母数字及单连字符，最多 63 字符；包目录必须为 `<id>-package`。`name` 为人类名称 |
-| `repository` | `{path, commit}`；包内原 Git 仓库路径和真实 40/64 位小写十六进制 HEAD。不要伪造提交或改写原历史 |
-| `manual` | 包内人类操作说明文件，可以保留在原作者位置 |
-| `guidance` | 对象必填；`delivery` 默认且只能为根 `SKILL.md`；`installation`、`configuration` 默认 `[]`，列出具体指导文件 |
-| `environment` | `hardware: cpu/gpu/cpu_or_gpu`；`requirements` 字符串数组；`parallelism.supported` 为 serial/threads/processes/devices 的非空不重复数组。threads=1、processes=1、gpus=0 为默认；CPU 工具 gpus 必须为0 |
-| `functions` | 非空功能列表，逐项定义下表内容 |
-| `tests` | `{directory, introduction, cases}`；directory 必须为 `<id>-tests`，introduction 为其内 Markdown，总 cases 非空 |
-
-每个功能包含：
-
-| 字段 | 内容及默认 |
-| --- | --- |
-| `id`, `name`, `description` | 功能标识、名称和实际用途。功能/测试/端口/参数 ID 最多96字符，小写字母开头，允许字母数字及分隔的 `.`/`-` |
-| `engine` | 默认 `null`。有真实 AIMatterLab 适配时填其准确 engine 标识；仅填写字符串不创建适配器 |
-| `entrypoint` | 实际程序文件的包内相对路径 |
-| `inputs`, `outputs` | 输入可为空，输出至少一项；每项 `{id,type,format,description,required,display}`，type 为 file/files/directory/value。description 应给出定位、单位、格式约束及管理行为 |
-| `parameters` | 默认 `[]`；每项 `{id,type,description,required,display}`，type 为 string/number/integer/boolean/array/object，unit 默认 null |
-| 可选项的默认 | IO/参数 `required:false` 时必须显式有 `default`、非空 `default_behavior` 与 `default_source`，描述省略/不生成的可执行语义；required:true 不得有 default。参数非 null 默认须匹配类型；null 默认必须解释行为 |
-| `display` | 每个 IO/参数必填 `{priority:0..100,advanced:boolean,reason}`。按重要性与调整频率选择较大优先级先展示，advanced 表示二级菜单；这是声明，不代表自动生成了界面 |
-| `operation` | 非空 argv 字符串数组 `command`，必填 `failure_handling`，working_directory 默认且只能为 `{workdir}`。令牌不得包含 CR/LF/NUL；描述实际解释器、`{entrypoint}`、资源和参数如何绑定，不能当 shell 脚本或通用自动模板执行器 |
-| `tests` | 非空测试 ID 数组；所有引用必须能匹配 cases 中本功能的测试，不能重复 |
+填入包内原仓库的真实提交。已有 AIMatterLab 适配时才填写对应的 `engine`。按实际工具说明输入输出的位置、格式、单位和约束，为可选项说明省略后的行为和默认值来源。按参数重要性及调整频率安排展示优先级。用 argv 描述真实调用，说明从哪里取得参数、资源和入口，以及如何识别错误。
 
 每个 `tests.cases[]` 必填 `id,function_id,directory,instructions,entrypoint,resources,expected_outputs,pass_criteria`：
 
@@ -48,6 +25,15 @@ node <SKILL_DIR>/scripts/check-manifest.mjs <PACKAGE_ROOT>/tool.json
 ```
 
 成功为 `schema_checked`，安装/测试仍为 `not_run`。该命令只检查 manifest 及以下纯声明约束：规范路径、ID去重、测试覆盖双向一致、默认值及来源、CPU/GPU 默认一致性。它不检查仓库实际 HEAD、文件存在或链接闭包；后者是实际注册检查的职责。
+
+## 流程页中的展示绑定
+
+以已登记功能 `trace.export` 为例：对 `sample-period` 声明 `{"priority":95,"advanced":false,"reason":"每次导出都核对采样间隔"}`，对 `write-metadata` 声明 `{"priority":60,"advanced":true,"reason":"仅在交付格式有要求时调整"}`。它们仍按功能定义各自的类型、单位、必填和默认行为；二级不是可选的同义词。
+
+- 保存 `present_task` 时，表单步骤的 `id` 应和同一调用的 `roadmap.steps[].id` 一致。已绑定的冻结工具组按该版本的步骤 ID 查找准确 `tool_id`、`package_version`、`function_id`。不使用冻结工具组时，也可在表单步骤填 `tool_function: {package_id, package_version, function_id}`，使用登记回执给出的 64 位内容版本，而非最新版本或包名猜测。`tool` 留空或使用与该调用一致的引擎标识。
+- 若图上的调用声明 `parameter_field:"modules.export"`，表单字段键应为 `modules.export.sample-period`、`modules.export.write-metadata`，匹配前缀后的准确参数 ID；无前缀时用准确 ID。`parameters` 仍遵循实际调用约定，不为展示改名或改变绑定。字段键的点号表示路径层级，不会匹配声明中含点号的字面参数 ID；这种情况请在既有可编辑字段直接声明 `display`，不要为了排序重写参数。已声明的初始输入按该调用的同名端口及图上资源的 `field` 绑定展示；后续生成的输出不是可编辑输入。
+- 表单 `fields[].display`（同形但 `reason` 可省略）可针对本步骤覆盖工具推荐。没有对应工具/字段或旧版任务无元数据时，仍可按字段顺序和必填提示找到原编辑器；不会凭名称推断工具版本，也不会从清单自动加入未绑定的字段。建议每步声明不超过三个一级参数；旧草稿未声明的字段按必填和原顺序补位，其余仍可在二级编辑。默认值、缺项、单位和真实路径随原字段处理，打开页面不采纳默认值。
+- 接入验收时用实际注册版本创建一个草稿，核对一级顺序、二级和缺项定位；修改字段应仍保存到原键。另核对手册、工具功能、真实执行入口、权限及检测范围；展示绑定不是安装、配置、数值验证或运行绑定。
 
 ## 注册的额外文件约束
 

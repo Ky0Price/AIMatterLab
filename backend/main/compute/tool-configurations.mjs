@@ -11,6 +11,12 @@ const exact=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(val
 const id=value=>{if(typeof value!=='string'||! /^[A-Za-z0-9_-]{8,80}$/.test(value))throw Error('Invalid tool configuration identity');return value;};
 const bindingKey=owner=>owner?.provider&&owner?.threadId?owner.provider+':'+owner.threadId+':'+(owner.taskId??'-'):null;
 const delegationOwner=owner=>Object.fromEntries(['provider','threadId','taskId','projectId','environmentId','inputRoot'].map(key=>[key,owner?.[key]??null]));
+function localCheckScope(owner,binding,environmentId){
+ const conversation_scope={owner:digest([owner.provider,owner.threadId]),workflow:'local-tool-check',resource:digest(binding),target:'local',targetId:environmentId};
+ const id='workflow-scope-'+digest(conversation_scope).slice(0,48);
+ return {id,name:id,conversation_scope,policy:{engines:['installation.check'],gpus:[],max_seconds:30,max_concurrent:1,
+  input_roots:[path.posix.join(binding.root,'projects',id,'inputs')],environments:[environmentId]}};
+}
 const joined=(root,relative)=>/^[A-Za-z]:[\\/]|^\\\\/.test(root)?path.win32.join(root,...relative.split('/')):path.posix.join(root,relative);
 const mergedResources=(...groups)=>[...new Map(groups.flat().map(item=>[JSON.stringify([item.path,item.role,item.package_id,item.package_version,item.configuration_id]),item])).values()].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
 function executionSnapshot(value){const skill=value?.execution_skill;if(!skill)return false;if(typeof skill.id!=='string'||!skill.id||typeof skill.body!=='string'||!skill.body||!/^[a-f0-9]{64}$/.test(skill.sha256||'')||createHash('sha256').update(skill.body).digest('hex')!==skill.sha256)throw Error('Worker execution skill snapshot identity differs');return true;}
@@ -28,11 +34,18 @@ function guidancePaths(record,relative){
 export function createToolConfigurationController({catalog,packages,worker,getSettings,current,currentTarget=()=>null,getProvider=()=>current()?.provider||getSettings().agentProvider||'codex',getLease=provider=>worker.providerScopes?.scopes?.get(provider),getResourceIdentity=()=>({kind:'worker'}),assertIdle,confirm,toWorkerPath,now=Date.now}){
  const grants=new Map(),bindingOperations=new Map();
  const {currentBinding,capture,verified}=createVerifiedWorkerScope({worker,getSettings,current,currentTarget});
- function index(value){id(value);const found=catalog.get(INDEX,value);if(!found||found.schema_version!==1)throw Error('Unknown tool configuration reference');return found;}
+ function sessionCheck(reference){
+  const owner=current();
+  return !!owner?.threadId&&reference.project_id===localCheckScope(owner,reference.worker_binding,reference.environment_id).id;
+ }
+ function visible(reference){
+  return !reference.project_id?.startsWith('workflow-scope-')||sessionCheck(reference)||reference.project_id===currentTarget()?.projectId;
+ }
+ function index(value){id(value);const found=catalog.get(INDEX,value);if(!found||found.schema_version!==1||!visible(found))throw Error('Unknown tool configuration reference');return found;}
  const recordFor=reference=>{try{return packages.read({package_id:reference.package_id,package_version:reference.package_version});}catch{if(reference.package_metadata)return reference.package_metadata;throw Error('Registered package metadata unavailable');}};
  function compatibleTarget(reference){
   const selected=currentTarget();if(!selected)return true;
-  if(selected.kind!=='local'||!selected.projectId||!selected.environmentId||!selected.workerBinding||selected.projectId!==reference.project_id||selected.environmentId!==reference.environment_id||!equal(selected.workerBinding,reference.worker_binding))return false;
+  if(selected.kind!=='local'||!selected.environmentId||!selected.workerBinding||selected.projectId!==reference.project_id&&!sessionCheck(reference)||selected.environmentId!==reference.environment_id||!equal(selected.workerBinding,reference.worker_binding))return false;
   const record=recordFor(reference);
   return !selected.engine||record.manifest.functions.some(feature=>feature.engine===selected.engine);
  }
@@ -111,21 +124,33 @@ export function createToolConfigurationController({catalog,packages,worker,getSe
  }
  const api={
   context(value={}){exact(value,[]);const owner=current(),provider=getProvider(),key=bindingKey(owner),bound=key?catalog.get(BINDING,key):null;return {provider,owner_key:key?digest([owner,currentTarget(),getLease(provider)?.epoch,{distribution:worker.identity?.distribution,root:worker.identity?.root,port:worker.connectionTarget?.port}]):null,hasConversation:!!key,configuration_id:bound?.configuration_id??null,providers:[...(bound?.providers||[])]};},
-  async createProject(value){
-   exact(value,['environment_id','name','request_id']);assertIdle();id(value.request_id);if(typeof value.name!=='string'||!value.name.trim()||value.name.length>200||/[\x00-\x1f]/.test(value.name)||typeof value.environment_id!=='string'||!value.environment_id)throw Error('Choose the project name and registered environment');
-   const ticket=await verified(),environments=await worker.request('GET','/api/environments');ticket.assert();if(!Array.isArray(environments)||!environments.some(item=>item.id===value.environment_id))throw Error('Registered environment is unavailable');
-   const projectId='tool-config-'+digest([ticket.binding,value.request_id]).slice(0,24),spec={id:projectId,name:value.name.trim(),policy:{engines:['installation.check'],gpus:[0],max_seconds:30,max_concurrent:1,input_roots:[path.posix.join(ticket.binding.root,'projects',projectId,'inputs')],environments:[value.environment_id]}},projects=await worker.request('GET','/api/projects');ticket.assert();
-   if(!Array.isArray(projects))throw Error('Invalid project catalog response');const existing=projects.find(item=>item.id===projectId);
-   if(existing){if(existing.name!==spec.name||!equal(existing.policy,spec.policy))throw Error('Configuration project was changed; its authorization is preserved');return existing;}
-   const result=await worker.request('POST','/api/tool-configuration/project/create',{project_id:projectId,name:spec.name,environment_id:value.environment_id});ticket.assert();if(result.id!==projectId||result.name!==spec.name||result.authoring_only||!equal(result.policy,spec.policy))throw Error('Created project authorization differs from the reviewed scope');return result;
-  },
-  list(value={}){exact(value,[]);return catalog.list(INDEX).map(({schema_version,configuration_id,package_id,package_version,worker_binding,project_id,environment_id,created_at})=>({schema_version,configuration_id,package_id,package_version,worker_binding,project_id,environment_id,created_at}));},
+  list(value={}){exact(value,[]);return catalog.list(INDEX).filter(visible).map(({schema_version,configuration_id,package_id,package_version,worker_binding,project_id,environment_id,created_at})=>({schema_version,configuration_id,package_id,package_version,worker_binding,project_id,environment_id,created_at}));},
   async plan(value){
-   exact(value,['package_id','package_version','project_id','environment_id','request_id']);assertIdle();
+   const legacy=Object.hasOwn(value??{},'project_id');
+   exact(value,['package_id','package_version','environment_id','request_id',...(legacy?['project_id']:[])]);assertIdle();
+   const owner=current(),target=currentTarget();
+   if(!owner?.provider||!owner.threadId)throw Error('Open a conversation to configure this tool');
+   let projectId=target?.projectId||owner.projectId;
+   if(legacy&&(!projectId||value.project_id!==projectId))throw Error('Tool target differs from the current conversation');
    const record=packages.read({package_id:value.package_id,package_version:value.package_version}),ticket=await verified();
+   if(target&&(target.kind!=='local'||target.environmentId&&target.environmentId!==value.environment_id||target.workerBinding&&!equal(target.workerBinding,ticket.binding)))throw Error('Tool target differs from the current conversation');
+   if(!legacy&&projectId&&!projectId.startsWith('workflow-scope-')){
+    const projects=await worker.request('GET','/api/projects');ticket.assert();
+    const bound=projects.find(project=>project.id===projectId);
+    if(!bound)throw Error('The original conversation compute scope is unavailable');
+    if(bound.authoring_only)projectId=null;
+   }
+   if(!projectId){
+    const environments=await worker.request('GET','/api/environments');ticket.assert();
+    if(!environments.some(item=>item.id===value.environment_id))throw Error('Registered environment is unavailable');
+    const scope=localCheckScope(owner,ticket.binding,value.environment_id);
+    const saved=await worker.request('POST','/api/projects',scope);ticket.assert();
+    if(saved?.id!==scope.id||!equal(saved.policy,scope.policy)||!equal(saved.conversation_scope,scope.conversation_scope))throw Error('Worker returned a different conversation compute scope');
+    projectId=scope.id;
+   }
    await worker.request('POST','/api/tool-package/register',{snapshot_root:toWorkerPath(record.snapshot_root),origin_root:toWorkerPath(record.package_root),package_id:record.package_id,package_version:record.package_version});ticket.assert();
-   const result=await worker.request('POST','/api/tool-configuration/plan',{package_id:value.package_id,package_version:value.package_version,target:{target:'local',project_id:value.project_id,environment_id:value.environment_id},request_id:value.request_id});ticket.assert();id(result.configuration_id);
-   const reference={schema_version:1,configuration_id:result.configuration_id,package_id:value.package_id,package_version:value.package_version,worker_binding:ticket.binding,package_root:record.package_root,project_id:value.project_id,environment_id:value.environment_id,created_at:now(),has_execution:false};
+   const result=await worker.request('POST','/api/tool-configuration/plan',{package_id:value.package_id,package_version:value.package_version,target:{target:'local',project_id:projectId,environment_id:value.environment_id},request_id:value.request_id});ticket.assert();id(result.configuration_id);
+   const reference={schema_version:1,configuration_id:result.configuration_id,package_id:value.package_id,package_version:value.package_version,worker_binding:ticket.binding,package_root:record.package_root,project_id:projectId,environment_id:value.environment_id,created_at:now(),has_execution:false};
    const previous=catalog.get(INDEX,reference.configuration_id),identity=value=>[value.configuration_id,value.package_id,value.package_version,value.worker_binding,value.project_id,value.environment_id];if(previous&&!equal(identity(previous),identity(reference)))throw Error('Configuration reference changed');
    if(!previous)catalog.put(INDEX,reference.configuration_id,reference);return note(previous||reference,result);
   },
@@ -147,7 +172,7 @@ export function createToolConfigurationController({catalog,packages,worker,getSe
     catalog.transaction(()=>{const latest=index(value.configuration_id);if(!equal([latest.package_id,latest.package_version,latest.worker_binding,latest.project_id,latest.environment_id],[fresh.package_id,fresh.package_version,fresh.worker_binding,fresh.project_id,fresh.environment_id]))throw Error('Configuration reference changed');catalog.put(INDEX,value.configuration_id,{...latest,may_have_execution:true,package_metadata:{manifest:record.manifest,guidance:record.guidance,files:record.files,snapshot_root:record.snapshot_root,package_root:record.package_root,manifest_sha256:record.manifest_sha256,source_commit:record.source_commit}});});
    });
   },
-  async read(value){exact(value,['configuration_id']);const result=await request(value.configuration_id,'/api/tool-execution-skill/read');return {...result,guidance_resources:archiveResources().filter(item=>item.id.startsWith(result.package_id+':'+result.package_version+':'))};},
+  async read(value){exact(value,value?.for_workflow===true?['configuration_id','for_workflow']:['configuration_id']);const result=await request(value.configuration_id,'/api/tool-execution-skill/read',value.for_workflow?{for_workflow:true}:{});return {...result,guidance_resources:archiveResources().filter(item=>item.id.startsWith(result.package_id+':'+result.package_version+':'))};},
   async bind(value){
    exact(value,['configuration_id','providers']);assertIdle();if(!Array.isArray(value.providers)||new Set(value.providers).size!==value.providers.length||value.providers.some(item=>!providers.has(item)))throw Error('Choose explicit execution skill sharing');
    const owner=structuredClone(current()),key=bindingKey(owner);if(!key)throw Error('Select an existing conversation before attaching a configuration');const operation=(bindingOperations.get(key)||0)+1;remember(bindingOperations,key,operation,{max:256});
@@ -197,6 +222,6 @@ export function createToolConfigurationController({catalog,packages,worker,getSe
 }
 
 export function registerToolConfigurationRoutes({handle,controller}){
- for(const method of ['context','list','createProject','plan','status','activate','read','bind','grant'])handle('tools.configurations.'+method,value=>controller[method](value));
+ for(const method of ['context','list','plan','status','activate','read','bind','grant'])handle('tools.configurations.'+method,value=>controller[method](value));
  handle('tools.configurations.execute',(value,event)=>controller.execute(value,event));
 }

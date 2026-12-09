@@ -1,0 +1,7 @@
+AIMatterLab Windows Setup uses the standalone 7-Zip 24.09 command-line program
+to extract the embedded application payload. 7-Zip is copyright (C) 1999-2024
+Igor Pavlov and is licensed under the GNU Lesser General Public License.
+The license and copyright notices accompany this file.
+
+7-Zip home and source code: https://www.7-zip.org/
+Source for version 24.09: https://github.com/ip7z/7zip/releases/download/24.09/7z2409-src.7z

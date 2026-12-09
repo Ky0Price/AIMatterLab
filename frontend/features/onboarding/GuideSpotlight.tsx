@@ -124,7 +124,7 @@ export default function GuideSpotlight({step,english,shortCase,onDismiss,returnF
 
   useLayoutEffect(()=>{
     if(dismissed)return;
-    const modalStep=step==='account'||step==='wsl'||step==='choose-wsl'||step==='choose-ssh';
+    const modalStep=step==='account'||step==='choose-ssh';
     let frame=0;
     let observed=new Set<HTMLElement>();
     function schedule(){if(!frame)frame=requestAnimationFrame(update);}

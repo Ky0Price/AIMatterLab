@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "product": "AIMatterLab",
-  "version": "0.3.5",
+  "version": "0.3.7",
   "repository_url": "https://github.com/tensor4627/AIMatterLab.git",
-  "release_revision": "v0.3.5",
-  "source_ref": "refs/tags/v0.3.5",
+  "release_revision": "v0.3.7",
+  "source_ref": "refs/tags/v0.3.7",
   "tool_sources": "installation/tool-sources.json",
-  "desktop_platform": "Windows; WSL is used for selected local Linux execution or WSL SSH",
+  "desktop_platform": "Windows desktop; use SSH for compute. WSL is optional only as an explicitly selected OpenSSH client, not a local desktop compute target.",
   "entry": "INSTALL_AGENT.md",
   "cli": "scripts/one_prompt.py",
   "default_cases": [
@@ -22,6 +22,6 @@
     "sampling": "fixture_required",
     "neb": "fixture_required"
   },
-  "distribution_status": "source_and_signed_windows_x64",
-  "distribution_scope": "AIMatterLab 0.3.5 source and signed Windows x64 release. See docs/releases/aimatterlab-0.3.5.md for validation scope."
+  "distribution_status": "verify_github_release",
+  "distribution_scope": "Verify the v0.3.7 tag, Windows x64 artifacts and checksums at https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.7. This source manifest alone is not proof of a signed distribution or a successful installation. See docs/releases/aimatterlab-0.3.7.md for the tested scope."
 }

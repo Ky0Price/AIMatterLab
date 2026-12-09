@@ -46,7 +46,7 @@ export async function faultTerminalCases({check}){
    assert.equal(await page.evaluate(()=>window.__test.terminalFault.calls.filter(c=>c.method==='sharedTerminal.open').length),1);
   });
  });
- for(const [id,kind,operation] of [['c-8015f22bf0b79bdabd','local','owner'],['c-5ef5f60dda870feb12','ssh','owner'],['c-9086f61513eeb38784','ssh','close']])await check('fault-terminal-rejected-'+id,async page=>{
+ for(const [id,kind,operation] of [['c-8015f22bf0b79bdabd','local','owner'],['c-5ef5f60dda870feb12','ssh','owner'],['c-d4d2543471b5cdfc5f','ssh','close']])await check('fault-terminal-rejected-'+id,async page=>{
   await terminal(page,{kind});const button=page.getByTestId(operation==='owner'?'shared-terminal-handoff':'shared-terminal-disconnect');
   await button.click();await page.waitForFunction(()=>typeof window.__test.terminalFault.rejectOperation==='function');assert(await button.isDisabled());
   await exerciseFault(page,id,async()=>{

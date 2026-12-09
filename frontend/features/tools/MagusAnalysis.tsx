@@ -1,3 +1,4 @@
+import Notice from '../../ui/Notice';
 import {useEffect,useRef,useState} from 'react';
 import {t} from '../../ui/i18n';
 import type {MagusGenerationReport} from '../../../contracts/dto/runs';
@@ -28,7 +29,7 @@ function NativePlot({digest,size,read}:{digest:string;size:number;read:PlotRead}
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(bytes.length!==size||hash!==digest)throw Error(t('图文件与原生作业记录不符。'));
   if(seq===epoch.current)setImage('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(text));
  }catch(e){if(seq===epoch.current)setError(e instanceof Error?e.message:String(e));}finally{if(seq===epoch.current)setBusy(false);}}
- return <div>{image?<img data-testid="magus-native-generation-plot" alt={t('MAGUS 原生代际统计图')} src={image} style={{maxWidth:'100%',height:'auto'}}/>:<button className="button" type="button" disabled={busy} onClick={()=>void show()}>{t('查看原生统计图')}</button>}{error&&<p role="alert">{error}</p>}</div>;
+ return <div>{image?<img data-testid="magus-native-generation-plot" alt={t('MAGUS 原生代际统计图')} src={image} style={{maxWidth:'100%',height:'auto'}}/>:<button className="button" type="button" disabled={busy} onClick={()=>void show()}>{t('查看原生统计图')}</button>}{error&&<Notice compact severity="error">{error}</Notice>}</div>;
 }
 export function GenerationStatistics({report:r,readPlot}:{report:MagusGenerationReport;readPlot?:PlotRead}){
  const plot=r.outputs['generation-statistics.svg'];return <section data-testid="magus-generation-report"><h4>{t('代际统计')}</h4><table><caption>{t('焓')} (eV/atom)</caption><thead><tr>{['代数','结构数','平均焓','最低焓','最高焓'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{r.rows.map(row=><tr key={row.generation}><td>{row.generation}</td><td>{row.frames}</td><td>{row.mean}</td><td>{row.min}</td><td>{row.max}</td></tr>)}</tbody></table>

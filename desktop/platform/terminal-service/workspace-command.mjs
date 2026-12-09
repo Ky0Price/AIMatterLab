@@ -264,7 +264,7 @@ export function workspaceCommand({root, cwd, identity, mode, args}) {
     if (at < 0 || end !== marker || !['result','outside','destructive','changed','unavailable','submission_unconfirmed'].includes(state) || !/^\d{1,3}$/.test(code))
       throw new TerminalFault('ssh_command_receipt_invalid', 409);
     const prefix = marker + 'sandbox:', lines = text.slice(0, at).split('\n');
-    const method = confined ? lines.find(line => line === prefix+'landlock' || line === prefix+'bubblewrap')?.slice(prefix.length) : undefined;
+    const method = confined ? lines.find(line => line === prefix+'landlock' || line === prefix+'bubblewrap' || line === prefix+'workspace-direct')?.slice(prefix.length) : undefined;
     if (confined && state === 'result' && !method && code !== '125') throw new TerminalFault('ssh_command_confinement_unconfirmed', 409);
     const status = confined && !method && code === '125' ? 'unavailable' : state;
     const output = method ? lines.filter(line => line !== prefix+method).join('\n') : text.slice(0, at);

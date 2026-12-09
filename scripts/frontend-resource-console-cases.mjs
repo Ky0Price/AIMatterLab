@@ -414,9 +414,6 @@ export async function frontendResourceConsoleCases({check,out}) {
     const console=page.getByTestId('compute-resource-console'),detail=page.getByTestId('compute-console-detail'),edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
     await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
     await detail.getByRole('heading',{name:'材料中心',exact:true}).waitFor();
-    const disclosure=detail.locator('summary').filter({hasText:'项目的 SSH 终端授权'});
-    await edge('ops.resources.detail','ops.resources.project','项目的 SSH 终端授权',async()=>{await disclosure.click();await detail.getByRole('combobox',{name:'计算项目'}).selectOption('fixture-project');});
-    await edge('ops.resources.project','ops.resources.detail','折叠',()=>disclosure.click());
     const channel=detail.locator('li').filter({hasText:'材料结构分析'});
     await page.evaluate(()=>{const previous=window.studio.invoke;window.studio.invoke=async(method,data)=>{
       if(method==='compute.console.release')await new Promise(resolve=>window.__test.completeRelease=resolve);
@@ -427,32 +424,30 @@ export async function frontendResourceConsoleCases({check,out}) {
     await edge('ops.resources.pending','ops.resources','已确认回执',async()=>{await page.evaluate(()=>window.__test.completeRelease());await channel.waitFor({state:'detached'});});
     assert.equal(await console.locator('[data-resource-key="connection-a"]').getAttribute('aria-current'),'true');
   });
-  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-resource-chooser-ssh-import-edit-and-discard',async page=>{
+  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-resource-chooser-manual-ssh-edit-and-discard',async page=>{
     await mount(page);
     await page.evaluate(()=>{
       const old=window.studio.invoke;
       const fixture=window.__test.chooserFsm={calls:[],profiles:[]};
       window.studio.invoke=async(method,data)=>{
-        if(!['compute.profiles.list','compute.profiles.save','compute.profiles.inventory','ssh.existing','ssh.import'].includes(method))return old(method,data);
+        if(!['compute.profiles.list','compute.profiles.save','compute.profiles.inventory'].includes(method))return old(method,data);
         fixture.calls.push(method);
         if(method==='compute.profiles.list')return {profiles:fixture.profiles,defaults:{distribution:'Fixture WSL',root:'/fixture/worker',port:8767,ssh_client:'ssh.exe'}};
         if(method==='compute.profiles.inventory')return {distributions:['Fixture WSL']};
-        if(method==='ssh.existing')return [{ref:'fixture',label:'Fixture login'}];
-        if(method==='ssh.import')return {name:'Imported fixture',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh.exe',identity_file:'',proxy_jump:[],via:[]};
         await new Promise(resolve=>fixture.finishSave=resolve);
-        const saved={...data,id:'fixture-imported',version:1};fixture.profiles=[saved];return saved;
+        const saved={...data,id:'fixture-manual',version:1};fixture.profiles=[saved];return saved;
       };
     });
     await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
     const resources=page.getByTestId('compute-resource-console');
     await resources.getByRole('button',{name:'添加或配置连接',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'连接计算资源'}),form=dialog.getByTestId('compute-profile-editor');
-    const addLocal=dialog.getByTestId('compute-choice-local'),cancel=form.getByRole('button',{name:'取消',exact:true});
+    const addSsh=dialog.getByTestId('compute-choice-ssh'),cancel=form.getByRole('button',{name:'取消',exact:true});
     const edge=(from,to,button,action)=>captureTransition(page,{from:'ops.chooser'+from,to:'ops.chooser'+to,button,action});
-    await addLocal.waitFor();await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-choice-local"]').disabled);
-    await edge('','.wslEditor','添加本地 WSL',async()=>{await addLocal.press('Enter');await form.getByTestId('compute-profile-distribution').waitFor();});
-    await edge('.wslEditor','','返回连接列表／取消',async()=>{await cancel.click();await addLocal.waitFor();});
-    await edge('','.sshEditor','手动填写 SSH',async()=>{await dialog.getByTestId('compute-choice-ssh').click();await form.getByTestId('compute-profile-host').waitFor();});
+    await addSsh.waitFor();
+    assert.equal(await dialog.getByTestId('compute-choice-local').count(),0);
+    assert(!await page.evaluate(()=>window.__test.chooserFsm.calls.includes('compute.profiles.inventory')));
+    await edge('','.sshEditor','手动填写 SSH',async()=>{await addSsh.click();await form.getByTestId('compute-profile-host').waitFor();});
     await form.getByTestId('compute-profile-name').fill('Unsaved fixture');
     const discard=page.getByRole('dialog',{name:'放弃连接修改'});
     await edge('.sshEditor','.discard','返回连接列表／取消／关闭',async()=>{await cancel.click();await discard.waitFor();});
@@ -461,10 +456,12 @@ export async function frontendResourceConsoleCases({check,out}) {
       assert.equal(await form.getByTestId('compute-profile-name').inputValue(),'Unsaved fixture');
     });
     await cancel.click();await discard.waitFor();
-    await edge('.discard','','确认放弃（返回）',async()=>{await discard.getByRole('button',{name:'放弃修改'}).click();await addLocal.waitFor();});
-    const sources=dialog.getByRole('combobox',{name:'选择连接来源'});
-    await edge('','.import','导入已有 SSH',async()=>{await dialog.getByTestId('compute-import-ssh').click();await sources.waitFor();});
-    await edge('.import','.sshEditor','选择连接来源',async()=>{await sources.selectOption('fixture');await form.waitFor();assert.equal(await form.getByTestId('compute-profile-name').inputValue(),'Imported fixture');});
+    await edge('.discard','','确认放弃（返回）',async()=>{await discard.getByRole('button',{name:'放弃修改'}).click();await addSsh.waitFor();});
+    assert.equal(await dialog.getByTestId('compute-import-ssh').count(),0);
+    await dialog.getByTestId('compute-choice-ssh').click();
+    await form.getByTestId('compute-profile-name').fill('Manual SSH fixture');
+    await form.getByTestId('compute-profile-host').fill('fixture.invalid');
+    await form.getByTestId('compute-profile-username').fill('fixture');
     await edge('.sshEditor','.saving','保存连接',async()=>{await form.getByRole('button',{name:'保存连接',exact:true}).click();await form.getByRole('button',{name:'保存中…'}).waitFor();});
     const row=dialog.getByTestId('saved-compute-profile');
     await edge('.saving','','保存成功',async()=>{await page.evaluate(()=>window.__test.chooserFsm.finishSave());await row.waitFor();});
@@ -630,13 +627,7 @@ export async function frontendResourceConsoleCases({check,out}) {
     await showServiceWithTerminal('restore');
     await serviceLease.getByText('释放中',{exact:true}).waitFor();
 
-    await detail.getByText('项目的 SSH 终端授权',{exact:true}).click();
-    await captureState(page,'ops.resources.project','SSH 终端按项目的授权设置');
-    await detail.getByRole('combobox',{name:'计算项目'}).selectOption('fixture-project');
-    await detail.getByRole('button',{name:'禁止终端',exact:true}).click();
-    await detail.getByText('项目已明确禁止',{exact:true}).waitFor();
-    await detail.getByRole('button',{name:'允许终端',exact:true}).click();
-    await detail.getByText('项目已明确允许',{exact:true}).waitFor();
+    assert.equal(await detail.getByRole('combobox',{name:'计算项目'}).count(),0);
 
     const original=detail.locator('li').filter({hasText:'材料结构分析'});
     await original.getByRole('button',{name:'释放',exact:true}).click();
@@ -720,8 +711,6 @@ export async function frontendResourceConsoleCases({check,out}) {
     await page.waitForFunction(()=>window.__test.consoleCalls.some(row=>row.method==='conversation.select'&&row.data.id==='kimi:kimi-thread'));
     const writes=await page.evaluate(()=>window.__test.consoleCalls.filter(row=>['compute.console.release','compute.console.disconnectSsh','compute.console.projectAccess','compute.console.attachLocal','compute.console.detachLocal','compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.managed.publish','compute.managed.configureService','conversation.select'].includes(row.method)));
     assert.deepEqual(writes,[
-      {method:'compute.console.projectAccess',data:{profileId:'profile-a',profileVersion:2,connectionId:'connection-a',projectId:'fixture-project',allowed:false}},
-      {method:'compute.console.projectAccess',data:{profileId:'profile-a',profileVersion:2,connectionId:'connection-a',projectId:'fixture-project',allowed:true}},
       {method:'compute.console.release',data:{resourceId:'ssh:profile-a',connectionId:'connection-a',source:'managed',leaseId:'lease-a',provider:'codex',threadId:'codex-thread'}},
       {method:'compute.console.detachLocal',data:{profileId:'profile-local',profileVersion:3,generation:'wsl-generation',foregroundEpoch:null}},
       {method:'compute.console.attachLocal',data:{profileId:'profile-local',profileVersion:3}},

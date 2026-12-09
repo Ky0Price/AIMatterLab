@@ -19,7 +19,6 @@ async function mount(page,{transport,bound=true,section='home',foreground=false,
   const connection=profile=>({schemaVersion:2,connectionId:profile.id+'-master',profileId:profile.id,profileVersion:profile.version,status:'authenticated',authentication:'verified',capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[],revision:1});
   const service=profile=>({...connection(profile),attemptId:profile.id+'-attempt',serviceId:profile.id+'-service',status:'connected',operator:'human',workflowReady:true,serviceActive:true,phase:'ready'});
   const resource=profile=>({...connection(profile),selectionId:profile.id+'-selection',kind:'ssh-connection',status:'selected',connectionStatus:'authenticated',alive:true,operator:'human',workflowReady:true,agentReady:false,capabilities:{terminal:{status:'ready'},service:{status:'connected',workflowReady:true}}});
-  const plan={planId:'original-wsl-update-plan',scope:'task',taskId:task.id,ownerName:task.name,status:'review',phase:'review',locked:true,connection:'connected',serviceVersion:'different',canUpdate:true,distributions:[target.distribution],target,discovery:'not_run',finished:false};
   f.conversation=chat;f.task=task;
   installResourceFixture({foreground,version:'different'},({method,data,fixture,previous})=>{
    const selected=fixture.foreground?other:null;
@@ -29,6 +28,7 @@ async function mount(page,{transport,bound=true,section='home',foreground=false,
    if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[]};
    if(method==='compute.resource.status')return selected?resource(selected):{schemaVersion:2,selectionId:null,kind:null,status:'none'};
    if(method==='worker.restore'||method==='worker.status'){
+    if(transport==='wsl'&&bound)return {...data,status:'disconnected',reason:'local_compute_retired',checkedAt:1,taskId:chat.taskId,conversationId:chat.id};
     const observed=selected||(transport==='ssh'?ssh:null);
     return {...data,status:'connected',sourceId:(selected?'b':'a').repeat(64),sourceKind:transport,serviceVersion:fixture.version,checkedAt:1,taskId:chat.taskId,conversationId:chat.id,
      ...observed?{connectionId:connection(observed).connectionId,profileId:observed.id,profileVersion:observed.version}:{}};
@@ -39,12 +39,7 @@ async function mount(page,{transport,bound=true,section='home',foreground=false,
    if(method==='compute.console.snapshot'||method==='compute.console.refresh')return {checkedAt:1,observation:'complete',resources:[],standalone:[],projects:[]};
    if(method==='ssh.auth.plan')return {paneId:'original-private-review',paneEpoch:1,status:'blocked',reason:transport==='wsl'?'needs_worker_update':'needs_original_worker'};
    if(method==='ssh.auth.finish'||method==='ssh.auth.closed')return {closed:true};
-   if(method==='compute.connection.plan'||method==='compute.connection.status')return plan;
-   if(method==='compute.connection.connect'){
-    if(data.update!==true||data.planId!==plan.planId)throw Error('Unexpected WSL update target');
-    return {...plan,status:'connected',phase:'finished',serviceVersion:'current',canUpdate:false,finished:true};
-   }
-   if(method==='compute.connection.cancel')return {...plan,status:'cancelled'};
+   if(method.startsWith('compute.connection.'))throw Error('Retired local service must not be contacted');
    if(method==='compute.profiles.list')return {profiles:[ssh,other],defaults:{distribution:'Wrong default',root:'/fixture/unrelated',port:8767,ssh_client:'/usr/bin/ssh'}};
    if(method==='compute.profiles.read')return [ssh,other].find(row=>row.id===data.id&&row.version===data.version);
    if(method==='compute.sshConnection.list')return {connections:[connection(ssh),connection(other)]};
@@ -78,49 +73,47 @@ async function openRunRecovery(page){
 }
 
 export async function frontendOriginalWorkerUpdateCases({check,out}){
- for(const [transport,sourceVerified] of [['wsl',false],['ssh',false],['ssh',true]])await check('worker-upgrade-experience-original-run-reviews-'+transport+(sourceVerified?'-verified-source':''),async page=>{
-  await mount(page,{transport,sourceVerified});
+ for(const sourceVerified of [false,true])await check('worker-upgrade-experience-original-run-reviews-ssh'+(sourceVerified?'-verified-source':''),async page=>{
+  await mount(page,{transport:'ssh',sourceVerified});
   const auth=await openRunRecovery(page);
   const expected={kind:'original-run',runId:'original-update-run',taskId:'original-update-task',owner:{provider:'codex',threadId:'original-update-chat',taskId:'original-update-task'}};
   assert.deepEqual((await calls(page,'ssh.auth.plan')).map(row=>row.data),[expected]);
   assertNoWrites(await requests(page));
-  if(transport==='ssh'&&!sourceVerified)await page.evaluate(()=>{
+  if(!sourceVerified)await page.evaluate(()=>{
    const f=window.__test;f.ops.foreground=true;f.events.forEach(callback=>callback({method:'studio/computeResourceChanged'}));
   });
-  await button(auth,transport==='wsl'?'按原来源更新作业服务':'恢复此流程的连接').click();
-  const preview=page.getByTestId(transport==='wsl'?'compute-connection-guide':'ssh-service-settings');
+  await button(auth,'恢复此流程的连接').click();
+  const preview=page.getByTestId('ssh-service-settings');
   await preview.waitFor();
   assertNoWrites(await requests(page));
-  if(transport==='wsl'){
-   assert.deepEqual((await calls(page,'compute.connection.plan')).map(row=>row.data),[{taskId:'original-update-task'}]);
-   await preview.getByRole('region',{name:'连接摘要'}).getByText('Original Ubuntu',{exact:true}).waitFor();
-   await button(preview,'按原来源更新作业服务').click();
-   await preview.getByRole('button',{name:'完成',exact:true}).waitFor();
-   const [{data}]=await calls(page,'compute.connection.connect');
-   assert.deepEqual({...data,requestId:'present'},{planId:'original-wsl-update-plan',requestId:'present',update:true});
-   assert(data.requestId);
-  }else{
-   await preview.getByText('Original SSH service · 作业服务设置',{exact:true}).waitFor();
-   const choice=preview.getByTestId('ssh-service-connection');
-   await choice.locator('option[value="original-update-ssh-master"]').waitFor({state:'attached'});
-   if(sourceVerified)assert.equal(await choice.inputValue(),'original-update-ssh-master');
-   else{
-    assert.equal(await choice.inputValue(),'');
-    assert.equal(await preview.getByTestId('ssh-service-update').isDisabled(),true);
-    await choice.selectOption('original-update-ssh-master');
-   }
-   await preview.getByTestId('ssh-service-update').click();
-   await page.waitForFunction(()=>window.__test.ops.calls.some(row=>row.method==='compute.sshService.connect'));
-   const [{data}]=await calls(page,'compute.sshService.connect');
-   const expectedReview={connectionId:'original-update-ssh-master',profileId:'original-update-ssh',profileVersion:2,expectedAttemptId:'original-update-ssh-attempt'};
-   assert.deepEqual((await calls(page,'compute.sshService.reviewUpdate')).map(row=>row.data),[expectedReview]);
-   assert.deepEqual({...data,requestId:'present'},{...expectedReview,mode:'update',approvalId:'original-ssh-review',requestId:'present'});
-   assert(data.requestId);
+  await preview.getByText('Original SSH service · 作业服务设置',{exact:true}).waitFor();
+  const choice=preview.getByTestId('ssh-service-connection');
+  await choice.locator('option[value="original-update-ssh-master"]').waitFor({state:'attached'});
+  if(sourceVerified)assert.equal(await choice.inputValue(),'original-update-ssh-master');
+  else{
+   assert.equal(await choice.inputValue(),'');
+   assert.equal(await preview.getByTestId('ssh-service-update').isDisabled(),true);
+   await choice.selectOption('original-update-ssh-master');
   }
+  await preview.getByTestId('ssh-service-update').click();
+  await page.waitForFunction(()=>window.__test.ops.calls.some(row=>row.method==='compute.sshService.connect'));
+  const [{data}]=await calls(page,'compute.sshService.connect');
+  const expectedReview={connectionId:'original-update-ssh-master',profileId:'original-update-ssh',profileVersion:2,expectedAttemptId:'original-update-ssh-attempt'};
+  assert.deepEqual((await calls(page,'compute.sshService.reviewUpdate')).map(row=>row.data),[expectedReview]);
+  assert.deepEqual({...data,requestId:'present'},{...expectedReview,mode:'update',approvalId:'original-ssh-review',requestId:'present'});
+  assert(data.requestId);
   const recorded=await requests(page);
   assert.equal(recorded.filter(row=>['compute.connection.connect','compute.sshService.connect'].includes(row.method)).length,1);
   assert(!recorded.some(row=>row.method==='ssh.auth.start'||row.method==='worker.request'));
-  await writeFile(path.join(out,'original-run-'+transport+(sourceVerified?'-verified-source':'')+'-update-requests.json'),JSON.stringify(recorded,null,2)+'\n');
+  await writeFile(path.join(out,'original-run-ssh'+(sourceVerified?'-verified-source':'')+'-update-requests.json'),JSON.stringify(recorded,null,2)+'\n');
+ });
+
+ await check('worker-upgrade-experience-retired-binding-does-not-offer-local-update',async page=>{
+  await mount(page,{transport:'wsl',section:'agent-task:original-update-task'});
+  const pageState=page.getByTestId('workflow-offline');await pageState.getByText(/本地 WSL 作业服务已移除/).waitFor();
+  assert.equal(await pageState.getByRole('button').count(),0,'retired sources offer neither a reconnect nor an update');
+  assert.equal(await page.getByTestId('compute-connection-guide').count(),0);
+  const rows=await requests(page);assertNoWrites(rows);assert(!rows.some(row=>row.method==='compute.connection.plan'));
  });
 
  await check('worker-upgrade-experience-unowned-run-review-does-not-switch-source',async page=>{
@@ -158,6 +151,7 @@ export async function frontendOriginalWorkerUpdateCases({check,out}){
 
  await check('worker-upgrade-experience-deployment-opens-original-ssh-service-review',async page=>{
   await mount(page,{transport:'ssh',deployment:true});
+  await page.getByTestId('workflow-run-entry').locator(':scope > summary').click();
   await page.getByTestId('open-deployment').click();
   const notice=page.getByTestId('deployment-auth-action');
   await notice.getByText(/此连接方式需要按原来源更新作业服务/).waitFor();

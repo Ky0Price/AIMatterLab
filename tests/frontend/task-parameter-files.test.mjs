@@ -159,6 +159,25 @@ test('reference tags require explicit metadata and yield to actual manifest memb
  assert(preview(included.rows('files')[1]));
 });
 
+test('module editors directly render only primary fields; a required secondary remains in a closed menu and uses the same onChange',()=>{
+ const fields=[
+  {key:'count',label:'Count',type:'integer',required:true,display:{priority:100,advanced:false}},
+  {key:'secondary',label:'Secondary',type:'integer',required:true,display:{priority:95,advanced:true,reason:'Rarely changed'}},
+ ];
+ const f=fixture({count:0},{fields}),tree=f.render();
+ const menu=nodes(tree).find(node=>node.props?.className==='advanced-field-group');
+ assert.equal(Boolean(menu.props.open),false);
+ assert.match(text(menu.props.children[0]),/二级参数.*待补充/);
+ const secondary=nodes(menu).find(node=>node.props?.['data-field']==='secondary');
+ assert(secondary);
+ const input=nodes(secondary).find(node=>node.type==='input');
+ input.props.onChange({target:{value:'6'}});
+ assert.deepEqual(f.actions,[['secondary',6]]);
+ const primary=nodes(tree).find(node=>node.props?.['data-field']==='count');
+ assert.equal(nodes(primary).find(node=>node.type==='input').props.value,0);
+ assert(!nodes(menu).includes(primary));
+});
+
 test('path editing permits clearing and typing before one explicit save or Escape',()=>{
  const f=fixture({files:['/draft/run.in']},{fields:steps[0].fields});
  const path=()=>input(f.rows('files')[0]).props;

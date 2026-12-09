@@ -79,16 +79,20 @@ export function createToolWorkflowController({catalog,groups,configurations,work
    const ticket=await verified(value.task_id);if(ticket.workspace.id!==value.workspace_id)throw Error('Selected workspace changed');
    const frozen=groups.read({id:value.group_id,version:value.group_version});if(!frozen.has_frozen_version||frozen.version!==value.group_version||!frozen.definition_text)throw Error('Explicitly save and freeze this group before creating a workflow');
    const selected=new Map(),authorities=new Map();let target;
+   if(worker.connection.health?.tool_workflow_conversation_schema!==1)throw Error('Update this job service to create tool-group runs for the current conversation');
+   const owner=current(),conversation={owner:digest([owner.provider,owner.threadId]),workflow:value.task_id};
    const registered=configurations.list({});
    for(const item of value.configurations){
     exact(item,['step_id','configuration_id']);token(item.step_id);token(item.configuration_id);if(selected.has(item.step_id)||!frozen.compiled.steps.some(step=>step.id===item.step_id))throw Error('Duplicate or unknown group step');
     const reference=registered.find(entry=>entry.configuration_id===item.configuration_id);if(!reference||!equal(reference.worker_binding,ticket.binding))throw Error('Restore the original service for every selected configuration');
-    const configured=await configurations.read({configuration_id:item.configuration_id});ticket.assert();const step=frozen.compiled.steps.find(step=>step.id===item.step_id);
+    const configured=await configurations.read({configuration_id:item.configuration_id,for_workflow:true});ticket.assert();const step=frozen.compiled.steps.find(step=>step.id===item.step_id);
     if(configured.status!=='active'||!configured.execution_skill||configured.package_id!==step.tool_id||configured.package_version!==step.package_version||!configured.functions.some(feature=>feature.id===step.function_id))throw Error('Select an active exact package/function configuration for every step');
-    if(target&&!equal(target,configured.target))throw Error('Every group step must use the same explicitly authorized project and environment');target=structuredClone(configured.target);selected.set(item.step_id,structuredClone(item));authorities.set(item.step_id,configured.execution_skill.id);
+    if(target&&(target.environment_id!==configured.target.environment_id||target.target!==configured.target.target))throw Error('Every group step must use the same explicitly authorized environment');
+    target=structuredClone(configured.target);selected.set(item.step_id,structuredClone(item));authorities.set(item.step_id,configured.execution_skill.id);
    }
    if(selected.size!==frozen.compiled.steps.length)throw Error('Every frozen group step needs its own selected configuration');
-   const body={request_id:value.request_id,name:value.name.trim(),directory_name:value.directory_name,workspace_id:value.workspace_id,target,tool_groups:[{id:value.group_id,version:value.group_version,definition_text:frozen.definition_text}],configurations:frozen.compiled.execution_order.map(id=>selected.get(id))},key=intentKey(ticket.binding,value.task_id,value.request_id),identity=digest(body),previous=catalog.get(INTENT,key);
+   target.project_id='workflow-scope-'+digest([conversation.owner,conversation.workflow,value.workspace_id,value.request_id]).slice(0,48);
+   const body={request_id:value.request_id,name:value.name.trim(),directory_name:value.directory_name,workspace_id:value.workspace_id,target,conversation,tool_groups:[{id:value.group_id,version:value.group_version,definition_text:frozen.definition_text}],configurations:frozen.compiled.execution_order.map(id=>selected.get(id))},key=intentKey(ticket.binding,value.task_id,value.request_id),identity=digest(body),previous=catalog.get(INTENT,key);
    if(previous&&previous.request_sha256!==identity)throw Error('Creation request already belongs to a different workflow');
    if(previous?.execution_id)return api.read({task_id:value.task_id,execution_id:previous.execution_id});
    ticket.assert();catalog.put(INTENT,key,{schema_version:1,id:key,task_id:value.task_id,worker_binding:ticket.binding,request_id:value.request_id,name:body.name,group_id:value.group_id,group_version:value.group_version,status:'creating',request_sha256:identity,source_request:structuredClone(value),created_at:previous?.created_at??now()});

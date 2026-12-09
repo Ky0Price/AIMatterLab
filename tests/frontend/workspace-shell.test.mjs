@@ -13,12 +13,13 @@ test('chat input workspace filters jobs by its explicit compute binding, preserv
  const jobs=unifiedJobs([{id:'run',project_id:'compute-new',status:'draft'}],[]);
  assert.equal(filterJobs(jobs,{projectId:computeProjectForSelection('draft',task)}).length,1);
 });
-test('compact initial bottom is new-only and explicit or legacy preferences win',()=>{
+test('terminal starts collapsed even with legacy queue preferences and only restores its own explicit choice',()=>{
  const from=values=>key=>values[key]??null;
  assert.equal(initialBottomExpanded(from({})),false);
- assert.equal(initialBottomExpanded(from({'studio.bottom':'190'})),true);
- assert.equal(initialBottomExpanded(from({'studio.bottom':'270','studio.bottomExpanded':'false'})),false);
- assert.equal(initialBottomExpanded(from({'studio.bottomExpanded':'true'})),true);
+ assert.equal(initialBottomExpanded(from({'studio.bottom':'190'})),false);
+ assert.equal(initialBottomExpanded(from({'studio.bottom':'270','studio.bottomExpanded':'true'})),false);
+ assert.equal(initialBottomExpanded(from({'studio.bottomExpanded':'true','studio.terminalExpanded':'false'})),false);
+ assert.equal(initialBottomExpanded(from({'studio.terminalExpanded':'true'})),true);
  for(const value of ['',0,-1,'NaN'])assert.equal(initialBottomExpanded(from({'studio.bottom':String(value)})),false);
 });
 test('tool groups expose each actual tool exactly once and retain real management routes',()=>{

@@ -715,6 +715,60 @@ class TaskSchema(unittest.TestCase):
                     validate_task(payload)
 class FieldPresentation(unittest.TestCase):
 
+    def test_registered_function_and_display_are_advertised_and_validated(self):
+        import copy
+        schema = next(tool['inputSchema'] for tool in _s8_tools() if tool['name'] == 'present_task')
+        properties = schema['properties']['steps']['items']['anyOf'][1]['properties']
+        self.assertIn('tool_function', properties)
+        self.assertIn('display', properties['fields']['items']['properties'])
+        draft = TaskSchema().payload()
+        step = draft['steps'][0]
+        step['tool_function'] = {'package_id': 'portable-tool', 'package_version': 'a' * 64, 'function_id': 'data.transform'}
+        step['fields'][0]['display'] = {'priority': 95, 'advanced': False, 'reason': 'Confirm on every run'}
+        before = copy.deepcopy(draft)
+        validate_task(draft)
+        self.assertEqual(draft, before)
+        for bad in (None, [], {}, {'priority': True, 'advanced': False}, {'priority': 101, 'advanced': False},
+                    {'priority': 0.5, 'advanced': False}, {'priority': 1, 'advanced': 'no'},
+                    {'priority': 1, 'advanced': False, 'required': True}):
+            step['fields'][0]['display'] = bad
+            with self.subTest(display=bad), self.assertRaisesRegex(ValueError, 'display recommendation'):
+                validate_task(draft)
+        step['fields'][0].pop('display')
+        step['tool_function']['package_version'] = 'latest'
+        with self.assertRaisesRegex(ValueError, 'presentation tool function'):
+            validate_task(draft)
+
+    def test_present_and_list_preserve_the_display_declarations_without_changing_values(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from studio_worker.infrastructure.store import Store
+        from studio_worker.transport.routes import dispatch
+        draft = TaskSchema().payload()
+        draft['steps'][0]['tool_function'] = {'package_id': 'portable-tool', 'package_version': 'a' * 64, 'function_id': 'transform'}
+        draft['steps'][0]['fields'][0]['display'] = {'priority': 90, 'advanced': True}
+        with TemporaryDirectory() as directory:
+            store = Store(directory)
+            try:
+                service = SimpleNamespace(store=store)
+                dispatch(service, 'POST', '/api/tasks/present', draft)
+                saved, = dispatch(service, 'GET', '/api/task-parameters', {})
+            finally:
+                store.db.close()
+        self.assertEqual(saved['steps'], draft['steps'])
+        self.assertEqual(saved['parameters'], draft['parameters'])
+        self.assertEqual(saved['missing_fields'], draft['missing_fields'])
+
+    def test_describe_exposes_native_recommendations_beside_the_unchanged_execution_contract(self):
+        from types import SimpleNamespace
+        from studio_worker.tools.engine_contracts import describe
+        from studio_worker.transport.routes import dispatch
+        plain = describe('pygas.build')
+        observed = dispatch(SimpleNamespace(store=None), 'POST', '/api/engine/describe', {'engine': 'pygas.build'})
+        self.assertEqual(observed.pop('parameter_display')['family'], {'priority': 100, 'advanced': False})
+        self.assertIn('Display only', observed.pop('parameter_display_scope'))
+        self.assertEqual(observed, plain)
+
     def test_advanced_traceable_default_metadata(self):
         import copy
         value = {'task_id': 't', 'name': 'MetaD', 'parameters': {}, 'missing_fields': [], 'steps': [{'id': 'm', 'title': 'MetaD', 'fields': [{'key': 'metad.seed', 'label': 'Seed', 'type': 'integer', 'required': False, 'advanced': True, 'default': 0, 'default_source': 'input config'}]}]}

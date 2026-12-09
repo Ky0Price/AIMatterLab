@@ -2,7 +2,7 @@
 // Credentials remain private transport configuration, never transcript fields.
 const sensitiveFields='(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|private[_-]?key)';
 const sensitiveKey=new RegExp(`^${sensitiveFields}$`,'i');
-const possibleRedaction=new RegExp(String.raw`\\u|sk-|bearer|${sensitiveFields}`,'i');
+const possibleRedaction=new RegExp(String.raw`\\u|sk-|gh[pousr]_|bearer|${sensitiveFields}`,'i');
 const transcriptSecrets=secrets=>secrets.filter(value=>typeof value==='string'&&value);
 // The caller must also prove that these bytes equal JSON.stringify of the parsed
 // record. Unicode escapes and unmatched credential code units take the full path.
@@ -15,7 +15,7 @@ function redactKnown(text,secrets){
 }
 function projectText(text,secrets){
  text=redactKnown(text,secrets);
- return text.replace(/\bsk-[A-Za-z0-9_-]*/g,'[redacted]').replace(/(Bearer\s+)[^\s"'<>]+/gi,'$1[redacted]')
+ return text.replace(/\bsk-[A-Za-z0-9_-]*/g,'[redacted]').replace(/\bgh[pousr]_[A-Za-z0-9_]{10,}/g,'[redacted]').replace(/(Bearer\s+)[^\s"'<>]+/gi,'$1[redacted]')
   .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret)["']?\s*[=:]\s*["']?)[^\s,"'<>}]+/gi,'$1[redacted]');
 }
 const orderedSecrets=secrets=>[...new Set(secrets)].sort((a,b)=>b.length-a.length);
@@ -72,8 +72,8 @@ export function createTranscriptStream(getSecrets=()=>[]){
    if(final)for(const secret of secrets.filter(v=>typeof v==='string'&&v))for(let length=4;length<secret.length&&length<=text.length;length++)if(text.endsWith(secret.slice(0,length))){text=text.slice(0,-length)+'[redacted]';cut=text.length;break;}
    if(!final){
     for(const secret of secrets.filter(v=>typeof v==='string'&&v))for(let length=1;length<secret.length&&length<=text.length;length++)if(text.endsWith(secret.slice(0,length)))cut=Math.min(cut,text.length-length);
-    for(const label of ['sk-','Bearer ','apiKey','api_key','api-key','access_token','accessToken','refresh_token','refreshToken','password','client_secret'])for(let length=1;length<=label.length&&length<=text.length;length++)if(text.toLowerCase().endsWith(label.slice(0,length).toLowerCase()))cut=Math.min(cut,text.length-length);
-    const match=text.match(/(?:\bsk-[A-Za-z0-9_-]*|\bsk?|\bBearer\s+[^\s"'<>]*|\bB(?:e(?:a(?:r(?:e(?:r)?)?)?)?)?)$/i);
+    for(const label of ['sk-','ghp_','gho_','ghu_','ghs_','ghr_','Bearer ','apiKey','api_key','api-key','access_token','accessToken','refresh_token','refreshToken','password','client_secret'])for(let length=1;length<=label.length&&length<=text.length;length++)if(text.toLowerCase().endsWith(label.slice(0,length).toLowerCase()))cut=Math.min(cut,text.length-length);
+    const match=text.match(/(?:\bsk-[A-Za-z0-9_-]*|\bgh[pousr]_[A-Za-z0-9_]*|\bsk?|\bgh[pousr]?|\bBearer\s+[^\s"'<>]*|\bB(?:e(?:a(?:r(?:e(?:r)?)?)?)?)?)$/i);
     if(match)cut=Math.min(cut,match.index);
     const assignment=text.match(/\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret)["']?\s*[=:]\s*["']?[^\s,"'<>}]*$/i);if(assignment)cut=Math.min(cut,assignment.index);
    }

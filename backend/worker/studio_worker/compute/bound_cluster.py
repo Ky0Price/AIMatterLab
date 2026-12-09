@@ -95,7 +95,8 @@ def bound_batch_body(run, python, remote, exports, receipt):
     gpu = ' --gpu' if resources.get('gpus', 0) > 0 else ''
     def launch(cwd, command, seconds, additional=''):
         content = shlex.quote('\n'.join([*prelude, 'exec ' + command]))
-        return f'timeout --signal=TERM --kill-after=15s {seconds}s {python} -I {trusted} {cwd} {cwd} \'\'{gpu}{additional} /bin/bash -c {content} aimatterlab {cwd}'
+        timeout = f'timeout --signal=TERM --kill-after=15s {seconds}s ' if limit is not None else ''
+        return f'{timeout}{python} -I {trusted} {cwd} {cwd} \'\'{gpu}{additional} /bin/bash -c {content} aimatterlab {cwd}'
     build_roots = ''.join(' --write ' + shlex.quote(path) for path in bound.get('writable_roots', ()))
     validate = launch('"$PWD"', python + ' .studio/validate.py', limit)
     private_ipc = ''
@@ -178,10 +179,10 @@ def bound_batch_body(run, python, remote, exports, receipt):
     return ['set -u','cd -P ' + remote + ' || exit 76',
             f'printf \'%s  %s\\n\' {expected} {trusted} | sha256sum --status -c || exit 76',
             'start=$SECONDS', validate + ' >validation.stdout 2>validation.stderr',
-            'status=$?',f'remaining=$(({limit}-(SECONDS-start)))',
-            'if [ "$status" -eq 0 ] && [ "$remaining" -gt 0 ]; then',
+            'status=$?',f'remaining=$(({limit}-(SECONDS-start)))' if limit is not None else ':',
+            ('if [ "$status" -eq 0 ] && [ "$remaining" -gt 0 ]; then' if limit is not None else 'if [ "$status" -eq 0 ]; then'),
             ' ' + execute + ' >console.log 2>&1', ' status=$?',
-            'elif [ $remaining -le 0 ]; then',' status=124','fi',
+            *(['elif [ $remaining -le 0 ]; then',' status=124'] if limit is not None else []),'fi',
             python+' -c '+shlex.quote(receipt)+' "$status"','exit "$status"']
 
 

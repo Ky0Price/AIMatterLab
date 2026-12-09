@@ -12,10 +12,10 @@ function useLayoutPreference<T extends number|boolean>(key:string, fallback:T, i
  return [value,setValue,persist] as const;
 }
 
-function useSize(key:string, fallback:number) {
+function useSize(key:string, fallback:number, min=0, max=Infinity) {
  return useLayoutPreference(key,fallback,()=>{
   const value=Number(readPreference(key));
-  return Number.isFinite(value)&&value>0 ? value : fallback;
+  return Number.isFinite(value)&&value>0 ? Math.min(max,Math.max(min,value)) : fallback;
  });
 }
 
@@ -25,8 +25,8 @@ export function useWorkspaceLayout() {
  const [agentVisible,setAgentVisible,persistAgentVisible]=useLayoutPreference('studio.agent',true,()=>readPreference('studio.agent')!=='false');
  const [agentWidth,setAgentWidth,persistAgentWidth]=useSize('studio.agentWidth',0);
  const [overviewAgentWidth,setOverviewAgentWidth,persistOverviewAgentWidth]=useSize('studio.overviewAgentWidth',0);
- const [bottomHeight,setBottomHeight,persistBottomHeight]=useSize('studio.bottom',190);
- const [bottomExpanded,setBottomExpanded,persistBottomExpanded]=useLayoutPreference('studio.bottomExpanded',false,()=>initialBottomExpanded(readPreference));
+ const [bottomHeight,setBottomHeight,persistBottomHeight]=useSize('studio.bottom',300,90,380);
+ const [bottomExpanded,setBottomExpanded,persistBottomExpanded]=useLayoutPreference('studio.terminalExpanded',false,()=>initialBottomExpanded(readPreference));
  function persistLayout(mode:'defaults'|'current'){
   return [persistSidebarVisible(mode),persistSidebarWidth(mode),persistAgentVisible(mode),persistAgentWidth(mode),
    persistOverviewAgentWidth(mode),persistBottomHeight(mode),persistBottomExpanded(mode)].every(Boolean);

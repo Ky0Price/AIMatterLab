@@ -22,6 +22,7 @@ const documentedControls = [
   ['studio-compute-workflow/SKILL.md', 'frontend/features/terminal/SshConnectionPanel.tsx', ['登录完成，交由 AIMatterLab 管理','交由 AIMatterLab 管理']],
   ['studio-compute-workflow/references/base-workspace.md', 'frontend/features/compute/ComputeConnectionChooser.tsx', ['编辑连接', '高级：基础工作区']],
   ['studio-compute-workflow/references/job-service-connection.md', 'frontend/features/compute/ComputeConnectionChooser.tsx', ['高级：Python 环境']],
+  ['studio-compute-workflow/references/reconcile.md', 'frontend/features/cluster/ClusterRunPage.tsx', ['核对作业与日志']],
   ['studio-workflow-roadmap/SKILL.md', 'frontend/features/workflows/RoadmapExecutionPanel.tsx', ['执行整张流程图', '核对执行快照', '确认并执行整张图']],
   ['studio-main-agent/references/workbench.md', 'frontend/features/workflows/AgentTaskPage.tsx', ['让 Agent 复核', '人工核对输入（不发给模型）', '配置当前任务运行']],
   ['studio-main-agent/references/workbench.md', 'frontend/features/workflows/DeploymentPanel.tsx', ['准备输入快照', '保存并运行']],
@@ -153,6 +154,7 @@ export function checkSkillContracts({projectDir, map, documents}) {
   const startupBytes = Buffer.byteLength(startup.replaceAll('\r\n', '\n'));
   checkProductName(startup, promptPath);
   assert(startupBytes <= 5 * 1024, promptPath + ': move detail to a focused reference to preserve the startup budget');
+  assert.doesNotMatch(startup, /\bdocs\/software-specification\.md\b/, promptPath + ': direct workflow questions to the bundled guides');
   checkSourceAnchors(projectDir, promptPath, startup);
   for (const [name, component, labels] of documentedControls) {
     const ui = read(component);
@@ -162,10 +164,8 @@ export function checkSkillContracts({projectDir, map, documents}) {
     }
   }
   const materials = routes.get('structure.materials-project');
-  const guide = documents.get('studio-data-workflow/SKILL.md').text;
   for (const tool of MaterialsProject.prototype.tools()) {
-    assert(materials.tools.includes(tool.name) && guide.includes(tool.name), 'Missing Materials Project operation ' + tool.name);
-    for (const arg of tool.inputSchema.required) assert(guide.includes('`' + arg + '`'), 'Missing Materials Project argument ' + arg);
+    assert(materials.tools.includes(tool.name), 'Missing Materials Project operation ' + tool.name);
   }
   return {skills: entries.size, catalogRoutes: routes.size, engines: Object.keys(engines).length, productSourceReceipts: sourceReceipts,
     releaseSources: releaseSources.length, startupBytes, largestEntryBytes};

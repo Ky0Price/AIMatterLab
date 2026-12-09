@@ -8,7 +8,7 @@ async function mountConsole(page,{readErrors=false,app=false}={}){
   const shared={current:true,mode:'interactive',capacity:null,terminals:[],channels:[],projectPolicies:[],managedId:null};
   const ssh={...shared,kind:'ssh',key:'master-owned',connectionId:'master-owned',name:'Selected institution',profileId:'ssh-owned',profileVersion:7,
    target:'fixture.invalid:22',master:app?{...online,status:'lost'}:online,canDisconnect:true,service:{kind:'private',...online}};
-  const wsl={...shared,kind:'wsl',key:'wsl-owned',connectionId:null,name:'Selected local service',profileId:'wsl-owned',profileVersion:4,
+  const wsl={...shared,kind:'wsl',key:'wsl-owned',connectionId:null,name:'Selected institution',profileId:'wsl-owned',profileVersion:4,
    target:'Original Ubuntu · :8890',master:null,localGeneration:'owned-generation',foregroundEpoch:null,service:{kind:'wsl',...online}};
   const foregroundLocal={distribution:'Original foreground Ubuntu',port:8860,foregroundEpoch:9,service:{kind:'wsl',...online}};
   const profile={id:ssh.profileId,version:ssh.profileVersion,kind:'ssh',name:ssh.name,host:'fixture.invalid',username:'demo',ssh_client:'ssh.exe',port:22,mode:'interactive'};
@@ -50,14 +50,14 @@ export async function faultOpsResources({check,edge}){
   await edge(page,'c-9baaadb224ef74c001',async()=>{await finish(page,'refresh','fail');await button(error,'重试读取状态').waitFor();assert.equal(await panel.getByTestId('compute-console-detail').count(),0);});
   await edge(page,'c-f8d385d3c3cf6206a3',async()=>{await button(error,'重试读取状态').click();await gate(page,'refresh');assert.equal(await refresh.getAttribute('aria-busy'),'true');});
   await finish(page,'refresh','ok');await panel.getByRole('heading',{name:'Selected institution',exact:true}).waitFor();
-  await panel.locator('[data-resource-key="wsl-owned"]').click();
+  await panel.locator('[data-resource-key="master-owned"]').click();
   const detail=panel.getByTestId('compute-console-detail');
   await detail.getByRole('heading',{name:'Selected local service',exact:true}).waitFor();
   const timestamp=await panel.locator('.compute-console-heading time').getAttribute('datetime');
   await refresh.evaluate(element=>element.addEventListener('click',()=>{window.__test.ops.nextRefresh='fail';},{capture:true,once:true}));
   await refresh.and(page.locator(':enabled')).press('Enter');await gate(page,'refresh');assert.equal(await refresh.getAttribute('aria-busy'),'true');
   await edge(page,'c-4d9a0aeead4067f158',async()=>{await finish(page,'refresh');await error.getByText(/保留最近观测/).waitFor();assert.equal(await panel.getAttribute('data-observation'),'stale');});
-  assert.equal(await panel.locator('[data-resource-key="wsl-owned"]').getAttribute('aria-current'),'true');
+  assert.equal(await panel.locator('[data-resource-key="master-owned"]').getAttribute('aria-current'),'true');
   assert.equal(await panel.locator('.compute-console-heading time').getAttribute('datetime'),timestamp);
   assert.deepEqual((await calls(page,'compute.console.snapshot')).map(row=>row.data),[{}]);
   assert.deepEqual((await calls(page,'compute.console.refresh')).map(row=>row.data),[{},{},{}]);
@@ -68,14 +68,8 @@ export async function faultOpsResources({check,edge}){
   await mountConsole(page);
   const panel=page.getByTestId('compute-resource-console'),detail=panel.getByTestId('compute-console-detail'),confirm=page.getByTestId('compute-console-confirm');
   const dialog=page.getByRole('alertdialog').or(page.getByRole('dialog'));
-  const foreground=panel.locator('.compute-console-foreground');
-  await foreground.getByText('Original foreground Ubuntu · :8860',{exact:true}).waitFor();
-  await edge(page,'c-b4815c878cb9eb57aa',async()=>{
-   await button(foreground,'断开服务连接').click();await dialog.getByText('Original foreground Ubuntu · :8860',{exact:true}).waitFor();
-   await dialog.getByText('断开当前工作台连接。服务进程及已提交作业继续运行。',{exact:true}).waitFor();
-  });
-  await edge(page,'c-fd07060d7d3f935d00',async()=>{await button(dialog,'取消').click();await dialog.waitFor({state:'detached'});await button(foreground,'断开服务连接').waitFor();});
-  assert.equal((await calls(page,'compute.console.detachLocal')).length,0);
+  await detail.getByRole('heading',{name:'Selected institution',exact:true}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'断开服务连接',exact:true}).count(),0);
   await edge(page,'c-0d2a33b73eeed6ffdf',async()=>{
    await button(detail,'断开主连接').click();await dialog.getByText('Selected institution · master-owned',{exact:true}).waitFor();
    await dialog.getByText(/远端已提交作业继续运行/).waitFor();
@@ -90,13 +84,7 @@ export async function faultOpsResources({check,edge}){
    await confirm.click();await panel.getByText(/资源或会话已变化，请刷新后重试/).waitFor();
    assert.equal((await calls(page,'compute.console.disconnectSsh')).length,0);
   });
-  await panel.locator('[data-resource-key="wsl-owned"]').click();
-  await edge(page,'c-92f2c8b87434e3dcea',async()=>{await button(detail,'断开服务连接').click();await dialog.getByText(/Selected local service/).waitFor();});
-  await confirm.click();await gate(page,'operation');
-  await edge(page,'c-df078cfc5e6df91c56',async()=>{await finish(page,'operation','unconfirmed');await panel.getByText('操作结果待核对，请刷新原连接。',{exact:true}).waitFor();});
-  assert.deepEqual((await calls(page,'compute.console.detachLocal')).map(row=>row.data),
-   [{profileId:'wsl-owned',profileVersion:4,generation:'owned-generation',foregroundEpoch:null}]);
-  assert.equal(await panel.locator('[data-resource-key="wsl-owned"]').getAttribute('aria-current'),'true');
+  assert.equal((await calls(page,'compute.console.detachLocal')).length,0);
  });
 
  await check('fault-ops-resource-console-reconnect-opens-original-terminal',async page=>{
@@ -104,7 +92,7 @@ export async function faultOpsResources({check,edge}){
   const panel=page.getByTestId('compute-resource-console'),detail=panel.getByTestId('compute-console-detail');
   await panel.locator('[data-resource-key="master-owned"]').click();
   await detail.getByRole('heading',{name:'Selected institution',exact:true}).waitFor();
-  await edge(page,'c-67a5cb4e56694dbda9',async()=>{
+  await edge(page,'c-2f711bb9be2edc62ba',async()=>{
    await button(detail,'恢复 SSH 连接').click();
    const terminal=page.getByTestId('ssh-connection-panel');
    await terminal.waitFor();await terminal.getByText('Selected institution',{exact:true}).waitFor();await gate(page,'connect');

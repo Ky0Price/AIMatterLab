@@ -88,14 +88,18 @@ class ToolWorkflows:
     def _snapshot_step(self, execution, step):
         return next(item for item in execution['snapshot']['steps'] if item['id'] == step['id'])
 
-    def _configuration(self, configuration_id, function_id):
-        active = self.configurations.read({'configuration_id': configuration_id})
+    def _configuration(self, configuration_id, function_id, target=None):
+        active = self.configurations.read({'configuration_id': configuration_id}, for_execution=target is not None)
         if not active.get('execution_skill'): raise StaleWorkflow(active.get('reason') or 'Existing installed execution skill required')
         record = self.store.get('tool-configuration', configuration_id)
         feature = next((item for item in active['execution_skill']['facts']['functions'] if item['id'] == function_id), None)
         if feature is None: raise StaleWorkflow('Configured function is unavailable')
         identity = {'configuration_id': configuration_id, 'execution_skill_id': active['execution_skill']['id'], 'execution_skill_sha256': active['execution_skill']['sha256'], 'package_id': active['package_id'], 'package_version': active['package_version'], 'manifest_sha256': active['manifest_sha256'], 'source_commit': active['source_commit'], 'target': active['target'], 'environment_sha256': record['environment_sha256'], 'authorization_sha256': record['authorization_sha256'], 'python': record['python'], 'installed_prefix': record['installed_prefix'], 'install_files': record['install']['files'], 'max_seconds': record['max_seconds']}
         identity.update(environment_sha256=active['current_environment_sha256'], authorization_sha256=active['current_authorization_sha256'], python=active['current_python'])
+        if target is not None:
+            if (active['target']['target'],active['target']['environment_id']) != (target['target'],target['environment_id']):
+                raise StaleWorkflow('The installed tool environment differs from the selected execution environment')
+            identity['target'] = dict(target)
         return identity, feature
 
     def _fresh_step(self, execution, step, cache=None):
@@ -104,7 +108,11 @@ class ToolWorkflows:
         try:
             if cache is not None and key in cache: current, feature = cache[key]
             else:
-                current, feature = self._configuration(*key)
+                current, feature = self._configuration(*key, target=execution['target'] if 'conversation' in execution['snapshot'] else None)
+                if 'conversation' in execution['snapshot']:
+                    project = self.store.get('project',execution['target']['project_id'])
+                    current['authorization_sha256'] = sha(encoded(project['policy']))
+                    self.service.authorize({**execution['target'],'engine':'installation.check','gpu':0,'max_seconds':current['max_seconds']})
                 if cache is not None: cache[key] = (current, feature)
             stable = lambda value:{key:item for key,item in value.items() if key not in ('environment_sha256','authorization_sha256','python')}
             if encoded(stable(current)) != encoded(stable(frozen['configuration'])) or current['target'] != execution['target'] or feature['installed_entrypoint'] != frozen['installed_entrypoint']: raise StaleWorkflow('Workflow package, configuration, target or installed source changed')
@@ -176,7 +184,7 @@ class ToolWorkflows:
         return {'workflow': self.store.get('workflow', execution['workflow_id']), 'execution': execution}
 
     def create(self, data):
-        request(data, ('request_id', 'name', 'directory_name', 'workspace_id', 'target', 'tool_groups', 'configurations'))
+        request(data, ('request_id', 'name', 'directory_name', 'workspace_id', 'target', 'tool_groups', 'configurations', *(('conversation',) if 'conversation' in data else ())))
         identifier(data['request_id']); request(data['target'], ('target', 'project_id', 'environment_id'))
         if data['target']['target'] != 'local': raise ValueError('Only explicit local tool workflows supported')
         workspace_id = data['workspace_id']
@@ -198,13 +206,28 @@ class ToolWorkflows:
                 if item['step_id'] in bindings: raise ValueError('Duplicate configured step')
                 bindings[item['step_id']] = item['configuration_id']
             compiled = group['compiled']
+            conversation = data.get('conversation')
+            if conversation is not None:
+                request(conversation,('owner','workflow'))
+                if (not isinstance(conversation['owner'],str) or not re.fullmatch('[a-f0-9]{64}',conversation['owner']) or not conversation['workflow'] or
+                        data['target']['project_id'] != 'workflow-scope-'+sha(encoded([conversation['owner'],conversation['workflow'],workspace_id,data['request_id']]))[:48]):
+                    raise PermissionError('The selected workflow scope differs from its conversation')
             if set(bindings) != set(compiled['execution_order']): raise ValueError('All and only group steps require explicit active configurations')
             frozen_steps = []; steps = []
             for source in compiled['steps']:
-                current, feature = self._configuration(bindings[source['id']], source['function_id'])
+                current, feature = self._configuration(bindings[source['id']], source['function_id'],data['target'] if conversation else None)
                 if current['target'] != data['target'] or current['package_id'] != source['tool_id'] or current['package_version'] != source['package_version']: raise PermissionError('Group configuration must match exact package/function and same explicit compute project/environment')
                 frozen_steps.append({**copy.deepcopy(source), 'configuration': current, 'installed_entrypoint': feature['installed_entrypoint']})
                 steps.append({'id': source['id'], 'tool_id': source['tool_id'], 'package_version': source['package_version'], 'function_id': source['function_id'], 'configuration_id': current['configuration_id'], 'execution_skill_id': current['execution_skill_id'], 'execution_skill_sha256': current['execution_skill_sha256'], 'status': 'pending', 'reason': 'Not executed: explicit preparation and human review required', 'run_id': None, 'run_status': None, 'review': None})
+            if conversation:
+                policy={'engines':['installation.check'],'gpus':[],'max_seconds':max(step['configuration']['max_seconds'] for step in frozen_steps),
+                        'max_concurrent':1,'input_roots':sorted(set(step['installed_entrypoint'] for step in frozen_steps)),
+                        'environments':[data['target']['environment_id']]}
+                project_id=data['target']['project_id']
+                project=self.service.register_project({'id':project_id,'name':project_id,'conversation_scope':{**conversation,'target':'local',
+                    'targetId':data['target']['environment_id']},'policy':policy})
+                for step in frozen_steps:
+                    step['configuration']['authorization_sha256']=sha(encoded(project['policy']))
             old_group = self.store.get('tool-group-version', group['id'], default=None)
             if old_group is not None and encoded(old_group) != encoded(group): raise ValueError('Immutable worker tool-group version differs')
             relative = 'projects/' + workspace_id + '/workflows'
@@ -221,6 +244,9 @@ class ToolWorkflows:
             snapshot = {'schema_version': 1, 'workflow_id': workflow_id, 'workflow_revision': 1, 'workspace_id': workspace_id, 'target': copy.deepcopy(data['target']), 'group': {'id': group['group_id'], 'version': group['group_version']}, 'root': str(execution_root), 'execution_order': compiled['execution_order'], 'steps': frozen_steps, 'scope': SCOPE}
             workflow = {'schema_version': 2, 'id': workflow_id, 'project_id': data['target']['project_id'], 'workspace_id': workspace_id, 'name': data['name'].strip(), 'directory_name': directory_name, 'root': str(main_root), 'steps': copy.deepcopy(compiled['steps']), 'run_ids': [], 'tool_group_refs': [copy.deepcopy(snapshot['group'])], 'execution_ids': [execution_id], 'revision': 1, 'status': 'planned', 'execution_mode': 'manual_step_review'}
             execution = {'schema_version': 1, 'id': execution_id, 'workflow_id': workflow_id, 'revision': 1, 'status': 'planned', 'reason': None, 'execution_mode': 'manual_step_review', 'workspace_id': workspace_id, 'target': copy.deepcopy(data['target']), 'group': copy.deepcopy(snapshot['group']), 'root': str(execution_root), 'steps': steps, 'snapshot': snapshot, 'snapshot_sha256': sha(encoded(snapshot)), 'request_sha256': request_sha, 'created_at': time.time(), 'scope': SCOPE, 'scientific_status': 'not_run'}
+            if conversation:
+                snapshot['conversation'] = dict(conversation)
+                execution['snapshot_sha256'] = sha(encoded(snapshot))
             self.store.put_many([('tool-group-version', old_group or group), ('workflow', workflow), ('workflow-execution', execution)])
             try: self._mirrors(workflow, execution)
             except (OSError, ValueError) as error: self.store.event(None, {'kind': 'workflow-mirror', 'execution_id': execution_id, 'error': str(error)[:2000]})

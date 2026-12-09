@@ -1,0 +1,248 @@
+path	lines	class	claim	owner	basis
+AGENTS.md	3	judgment	最小阻塞、可选准备及兼容告警、首选流程与普通对话入口选择	docs/software-specification.md	校验是否保护实际数据、权限、目标、资源限额或不可逆副作用，需要看当前操作与用户委托。
+AGENTS.md	3	mechanizable	已获授权的普通对话可查队列、配置环境和提交独立作业	tests/integration/compute-resource-routing.test.mjs | tests/backend/managed-compute-project-grants.test.mjs	按普通对话与推荐工作流入口断言各自的读写或派发行为，以授权状态为输入。
+AGENTS.md	5	judgment	保留相邻科学仓库和用户注册的版本，报告真实观察与未知	docs/software-specification.md | docs/acceptance.md	源版本与科学判据要按当前目标确认，测试不能凭空证明真实运行。
+AGENTS.md	5	mechanizable	运行输入和原始证据留在忽略目录，序列化产物须在真实目标加载与校验	.gitignore | backend/worker/studio_worker/compute/custom_cv_check.py	提交和包清单可查运行文件是否泄漏，执行路径可断言实际加载工件及目标身份。
+AGENTS.md	5	mechanizable	显式 AOTI 不兼容须失败，不能换后端	backend/worker/studio_worker/tools/pygas_settings.py#L31 | tests/contracts/engine-contracts.test.mjs#L15	设置层已拒绝显式 .pt2 与不匹配格式组合；端到端覆盖须对不兼容目标断言失败及零次后端降级。
+AGENTS.md	7	restates	Electron 禁用 renderer Node，主进程验证 sender 与 frame	desktop/main.mjs#L231-L232 | desktop/main.mjs#L1143 | tests/contracts/ipc-and-ownership-contracts.test.mjs#L43	BrowserWindow 配置和实际 IPC 路由已声明该边界。
+AGENTS.md	7	mechanizable	IPC、MCP 权限、run/索引所有权及关闭和未知作业恢复	tests/contracts/ipc-and-ownership-contracts.test.mjs | tests/backend/spec-submit-attempt-invariants.test.mjs | backend/worker/studio_worker/compute/runs.py#L340	断言真实入口中可调用权限、状态落盘归属、关闭后的作业存活、未知回执零次额外派发；现有测试覆盖需单独核查。
+AGENTS.md	7	judgment	选择保护产品边界的工程测试并单报真实科学检查	docs/development/README.md#L43-L59	验证层、真实条件和报告的验收承诺依赖受影响行为。
+AGENTS.md	9	mechanizable	GitHub 目标、版本记录和证据目录、包检查前置	docs/development/windows-update-release.md | .gitignore | .github/workflows/check-source.yml	发布脚本可校验 remote、版本记录和实际构建证据；当前工作流存在源码检查，未见其约束所有 git tag/push 路径。
+AGENTS.md	9	judgment	用户可见变更的简短描述、镜像职责与提交或推送授权	docs/development/windows-update-release.md | CHANGELOG.md	识别可见变化和批准范围须依据用户与实际发布计划。
+AGENTS.md	11	mechanizable	源码指导及提取包读回检查、回执与版本文档字段	scripts/check-bundled-guidance.mjs#L165-L178 | .github/workflows/check-source.yml#L82-L88	检查器已有源码和包入口；仍可把版本记录和结果与实际发布包绑定。
+AGENTS.md	11	judgment	发布前核对每份指导的实义及处理回归	docs/development/windows-update-release.md#L19-L43	产品名与字段可比对，情境适用性和文字是否误导仍须审阅。
+AGENTS.md	13	judgment	兼容取舍、破坏性变化说明和真实用户状态保留例外	docs/development/README.md#L33-L39 | docs/software-specification.md	版本号、迁移布局和保存的数据可测，哪些数据属于真实生产、允许何种破坏性改动需要明确意图。
+AGENTS.md	15	judgment	按受影响行为选择测试、是否需真实科学验证或全矩阵、复用证据范围	docs/development/README.md#L43-L59 | tests/README.md	不能只凭改动目录判断一个科学结果会不会变化。
+AGENTS.md	15	mechanizable	回归证据固定字段、具体来源、隔离目录及分类	docs/development/windows-update-release.md | .gitignore	记录模式可以要求版本、入口、状态、来源、范围和隔离路径；证据有效性仍由审阅判断。
+AGENTS.md	17	restates	画布与界面指南的构建和检查命令及共享生成入口	package.json#L20-L21 | scripts/fsm/build-canvas.mjs | scripts/fsm/user-interface-guide.mjs	读取脚本定义可得命令，生成事实由源与产物对照。
+AGENTS.md	17	mechanizable	诊断编号稳定，操作和转换映射齐全，普通对话无 worker 可查	tests/contracts/frontend-operation-diagnostics.test.mjs | tests/agent/user-interface-guide.test.mjs	已有映射和查找测试，新增覆盖可按操作 ID 比对版本基线及实际入口。
+AGENTS.md	17	judgment	受影响状态和连线的语义审阅及画布作为验收依据	developer/README.md#L5-L30	动作含义、状态覆盖和用户可见恢复情形要结合交互任务。
+AGENTS.md	19	judgment	仅按明确委托启动 A/B/C 评审	docs/development/skills/studio-development-loop/SKILL.md#L8-L26	确认用户是否要求该工作流，以及角色和独立性是否满足。
+AGENTS.md	19	restates	开发评审技能在产品科学技能根之外	package.json | agent/skills/scientific-skill-map.json	包路径和路由均指向 agent/builtin-skills，开发技能处于 docs/development/skills。
+agent/context/AGENTS.md	3	judgment	科学计算助手按用户语言沟通	agent/context/agent-settings.mjs#L21	角色是产品定位，混合语言、精确技术标签和问答用语需按用户语境。
+agent/context/AGENTS.md	7	restates	首方目录、第三方用户注册路由及定义中的结构化字段	installation/tool-sources.json | agent/skills/scientific-skill-map.json | contracts/tools/tool-package.schema.json	结构和路由有目录及契约 owner；最小测试设计仍需判断。
+agent/context/AGENTS.md	7	judgment	设计程序用途、最小代表性测试和运行需求	developer/skills/studio-tool-integration/SKILL.md	有 schema 不证明最小测试代表真实使用。
+agent/context/AGENTS.md	9	judgment	解释目标上的实际配置、组合未测状态与观察	agent/builtin-skills/studio-compute-workflow/references/resource-tools.md	软件登记、一次测试和真实联用证据回答不同问题。
+agent/context/AGENTS.md	9	mechanizable	配置目标、测试回执状态、版本和激活绑定	backend/main/compute/resource-tools.mjs | tests/backend/resource-tool-controller.test.mjs	有结构化控制器和入口测试；可断言读回记录带目标标识与同版测试收据。
+agent/context/AGENTS.md	11	restates	引擎输入和工具包声明的契约位置	contracts/tools/engine-contracts.json | contracts/tools/tool-package.schema.json	导航为显式文件引用。
+agent/context/AGENTS.md	11	judgment	软件规范承担行为承诺与工作流选择	docs/software-specification.md	规范链接仍有导航用途且承诺不等同输入 schema。
+agent/context/AGENTS.md	15	restates	科学目录枚举机制及精确 document_id / function_id 参数	agent/skills/scientific-skills.mjs#L43-L44 | agent/skills/scientific-skill-router.mjs	工具 schema、读取和权限检查拥有实际参数与可读文件范围。
+agent/context/AGENTS.md	15	judgment	根据第一轮和每次新意图取聚焦指导	agent/skills/scientific-skill-map.json	路由候选可展示，语义分类及歧义解决需要用户请求。
+agent/context/AGENTS.md	17	restates	界面查找工具与产品工作台路由的名字	agent/context/user-interface-guide.mjs#L13-L14 | agent/skills/scientific-skill-map.json	可由工具定义、产品路由目录提供。
+agent/context/AGENTS.md	17	judgment	界面帮助按用户入口解释真实标签和可用条件	agent/builtin-skills/studio-main-agent/references/workbench.md#L3	入口和经历的异常决定解释。
+agent/context/AGENTS.md	18	restates	界面自定义读写工具名和委托入口	agent/tools/frontend-fsm.mjs#L4 | agent/tools/frontend-fsm.mjs#L45-L64	工具定义和当轮身份记录已拥有该边界。
+agent/context/AGENTS.md	19	judgment	证据优先级、公开与离线范围、对照修订并引用依据	desktop/platform/codex-isolation.mjs#L37 | agent/builtin-skills/studio-main-agent/references/source-navigation.md	判断证据适配当前问题和用户要求，本条在另一提示重复出现。
+agent/context/AGENTS.md	20	restates	软件目录路由与查询范围枚举	agent/skills/scientific-skill-map.json | backend/main/tools/public-software-docs.mjs	本地与公开来源路径为工具契约的一部分。
+agent/context/AGENTS.md	20	judgment	选择与实际安装或调用版本匹配的上游材料	agent/builtin-skills/studio-main-agent/references/source-navigation.md	版本措辞和来源适用性不能由路由 ID 推出。
+agent/context/AGENTS.md	21	restates	首次安装对应安装就绪路由	agent/skills/scientific-skill-map.json	函数 ID 档案已拥有入口。
+agent/context/AGENTS.md	22	restates	科学功能 ID、按引擎列出的候选和 source-only 标识	agent/skills/scientific-skill-map.json | agent/skills/scientific-skills.mjs#L43	工具目录已提供完整的结构化清单。
+agent/context/AGENTS.md	22	judgment	按结构、量纲、模型格式和输出选科学方法	agent/builtin-skills/studio-main-agent/references/scientific-methods.md	语义适用性并非存在已注册路由即可证明。
+agent/context/AGENTS.md	23	restates	已有工作流、队列、探测及独立任务的可查路由	agent/skills/scientific-skill-map.json	函数映射已有相应 ID。
+agent/context/AGENTS.md	23	mechanizable	受限 setup 指导与用户选择、版本和当轮授权绑定	agent/skills/selected-managed-guidance.mjs | tests/agent/guidance-read-policy.test.mjs | tests/agent/selected-managed-guidance.test.mjs	通过作用域/授权读取测试约束工具可见性；可生成当前界面入口说明。
+agent/context/AGENTS.md	23	judgment	以输出反推可复用流程，已有输入优先从现行入口处理	agent/builtin-skills/studio-workflow-roadmap/SKILL.md | agent/builtin-skills/studio-workflow-authoring/SKILL.md	用户是否要复用流程、交付物和边界依语境确定。
+agent/context/AGENTS.md	27	restates	技能库作用域、目录指引、原运行目录读法及 revision	agent/skills/project-skills.mjs#L120-L123 | agent/skills/project-skills.mjs#L339-L361 | agent/skills/skill-context.mjs	作用域和返回值在服务上明确，目录用途可随工具结果提供。
+agent/context/AGENTS.md	27	judgment	为当前任务选读链接并区分课题、账号和实际资源知识	agent/builtin-skills/studio-main-agent/references/workbench.md	目录能强制作用域，当前科学经验应记录何处依用途判断。
+agent/context/AGENTS.md	31	mechanizable	普通对话对已获授权的资源动作，更新使用原工作流记录	tests/backend/managed-compute-project-grants.test.mjs | backend/main/workspace/workflow-plans.mjs	测试基于写入目标记录与授权，区分明确委托和无授权请求。
+agent/context/AGENTS.md	31	judgment	复用工作流规划是引导，仍要识别独立作业委托	docs/software-specification.md#L156-L177	对话内容决定本次需要流程还是独立实验。
+agent/context/AGENTS.md	33	restates	资源选择器、命令/服务/终端访问及单选择器	agent/tools/managed-compute-tools.mjs#L110 | backend/main/compute/managed-compute-resources.mjs#L673 | agent/sessions/resource-routing.mjs#L11	已有选择回执及重试形状，可从实际工具输出获取。
+agent/context/AGENTS.md	33	mechanizable	请求 ID 稳定，恢复优先引用原资源和活动会话	backend/main/compute/managed-compute-attempts.mjs | backend/main/compute/existing-ssh.mjs | tests/backend/terminal-recovery.test.mjs	可测试重复请求、同一目标以及恢复前后会话 ID 的行为。
+agent/context/AGENTS.md	33	judgment	用户简称与资源匹配，判断历史提示被当前收据取代	agent/sessions/resource-routing.mjs#L11	资源歧义和旧证据时效需要结合当前对话。
+agent/context/AGENTS.md	35	mechanizable	对话附件和注册输入、文件授权分离	contracts/agent/chat-attachments.mjs | agent/sessions/chat-attachments.mjs | tests/integration/task-authoring-source.test.mjs	用上传未授权路径夹具验证不会自动获得数据权限或注册为运行输入。
+agent/context/AGENTS.md	35	judgment	附件在当前任务可作参考，引用真实来源、版本和行号	agent/sessions/chat-evidence.mjs	还要判断附件的适用性与充分性。
+agent/context/AGENTS.md	37	mechanizable	按草稿/停止状态、命令与作业权限、按原请求恢复并抑制再次派发	agent/context/interaction-mode.mjs | backend/main/compute/user-permissions.mjs | backend/worker/studio_worker/compute/runs.py#L340	带已确定状态或授权的分支可测试；不能假定用户自然语言已经被编码。
+agent/context/AGENTS.md	37	judgment	识别自然语言撤回、让用户认证、未知操作先取证	agent/context/agent-settings.mjs#L19-L20 | docs/software-specification.md	取证、人工交接和任务中用户指令都可能随对话变化。
+agent/context/AGENTS.md	39	judgment	判断委托是否覆盖下一步及是否需用户批准	docs/software-specification.md#L156-L177	系统可拒绝缺失 grant 的操作，语义授权由用户给出。
+agent/context/AGENTS.md	41	restates	个人技能目录由 user 作用域目录字段给出	agent/context/agent-settings.mjs#L58-L62 | agent/skills/project-skills.mjs#L339-L341	真实目录由配置替换，工具返回实际路径。
+agent/context/AGENTS.md	41	judgment	明确真实的流程冲突，并让用户选择	agent/context/agent-settings.mjs#L20	模型须先判断是冲突、别名还是范围不同的建议。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	8	judgment	识别独立作业委托、可复用流程及当前证据	docs/software-specification.md#L156-L177	入口选择、是否继续执行须结合用户委托。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	12	restates	资源挑选、确切 ID/重试回执，以及选择与取得租约分开	agent/tools/managed-compute-tools.mjs#L110 | backend/main/compute/managed-compute-resources.mjs#L673	受控工具交回 target_selected.retry；可由回执提供。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	12-13	judgment	用当前聊天简称匹配资源，按目标选择探测和阅读私有调度经验	agent/sessions/resource-routing.mjs#L11-L13	自然语言歧义、站点规定与用户目标依上下文确定。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	13	mechanizable	访问种类、探测请求身份、退出状态和观察时间	backend/main/compute/managed-compute-attempts.mjs | tests/integration/compute-resource-routing.test.mjs	可验证租约类型与目标、一对一请求归属及探测结果字段。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	14	mechanizable	真实 SSH 登录态、待恢复连接和原通道流转	tests/backend/managed-compute-service-identity.test.mjs | tests/frontend/ssh-login-recovery.test.mjs	用已验证、未验证、断线的原连接夹具检查入口和按钮条件，认证内容仍留给人。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	18-19	restates	当前工作区、资源工具、服务配置及调度档案路由	agent/skills/scientific-skill-map.json	按注册 routes 生成导航。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	20	judgment	保留真实版本及不同强度的环境/安装/执行证据	agent/builtin-skills/studio-compute-workflow/references/compute-discovery.md	当前操作需要多新、哪类证据须按目标决定。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	24	mechanizable	作业去重键及返回 run ID 的连续性，已保存工作流单独执行	backend/worker/studio_worker/compute/runs.py | tests/backend/spec-submit-attempt-invariants.test.mjs	可测试相同键及原 run id 的 validate/submit/read 行为。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	24	judgment	独立站点脚本使用有委托资源与原作业，保护草稿、无构建、无运行和停止意图	agent/context/agent-settings.mjs#L20	需要识别用户真正委托的动作和终止点。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	26	mechanizable	显式 AOTI 及不确定提交按原资源身份检查	backend/worker/studio_worker/tools/pygas_settings.py#L31 | backend/worker/studio_worker/compute/runs.py#L431	后端匹配及原操作非派发式查询可做负例；还需目标代表性。
+agent/builtin-skills/studio-compute-workflow/SKILL.md	26	judgment	实际目标科学判据和分层结果说明	agent/builtin-skills/studio-compute-workflow/references/scientific-gates.md	通过某个加载检查不推导全部科学结论。
+agent/builtin-skills/studio-main-agent/SKILL.md	8	restates	UI 查询无匹配与版本不同的回执语义	agent/context/user-interface-guide.mjs#L246-L250	查找结果已返回 status 与 version_status。
+agent/builtin-skills/studio-main-agent/SKILL.md	8	judgment	按起始页和症状选 UI 条目及诊断所需实际证据	agent/context/user-interface-guide.mjs#L15	帮助模型选择或解释并非服务自动判断当前 UI 状态。
+agent/builtin-skills/studio-main-agent/SKILL.md	10-16	restates	产品工作台、软件发现、接入、目标配置及文档 ID	agent/skills/scientific-skill-map.json	由路由的 skills/references 配置生成。
+agent/builtin-skills/studio-main-agent/SKILL.md	20-22	restates	常见计算、科学作者、材料和结构操作的目录名称	agent/skills/scientific-skill-map.json	函数分阶段可发现。
+agent/builtin-skills/studio-main-agent/SKILL.md	20-22	judgment	决定普通对话、可复用图、源代码修复与独立可推进部分	docs/software-specification.md#L156-L177	依用户委托、实际授予工具和当前产物决定。
+agent/builtin-skills/studio-main-agent/SKILL.md	24	restates	支持文档清单、精确 ID、受限读取	agent/skills/scientific-skills.mjs#L43-L44 | tests/agent/guidance-read-policy.test.mjs	调用与授权检查已有 owner。
+agent/builtin-skills/studio-main-agent/SKILL.md	24-28	judgment	当前证据、用户科学取舍、冲突澄清、实报与停止约束	agent/context/agent-settings.mjs#L20	既有输入、科学意图与准确报告要结合会话。
+agent/builtin-skills/studio-install-readiness/SKILL.md	8	restates	上游软件和目标配置的可发现路由	agent/skills/scientific-skill-map.json	按函数目录取。
+agent/builtin-skills/studio-install-readiness/SKILL.md	10	judgment	区分成品和源码安装，按所选入口和实际环境核对	INSTALL_AGENT.md | docs/one-prompt-install.md	哪些环境或准备动作相关取决于用户选择。
+agent/builtin-skills/studio-install-readiness/SKILL.md	12	mechanizable	读探测与修改分离、隔离凭据不复制、真实模型回执独立于账号元数据	desktop/platform/codex-isolation.mjs | tests/agent/codex-env-initialization.test.mjs | tests/integration/permission-and-announcement.test.mjs	可分别检查认证、模型能力、配置来源，严禁把 metadata 当作实际回复。
+agent/builtin-skills/studio-install-readiness/SKILL.md	12	judgment	选择真实目标的发现范围及安全人工认证时点	agent/builtin-skills/studio-install-readiness/references/provider-network.md	用户选 Windows 或 WSL、凭据手工处理与实际缺失都须判断。
+agent/builtin-skills/studio-install-readiness/SKILL.md	16	mechanizable	向导入口状态、延期、生成的三个示例均为未执行草稿	desktop/platform/setup-guide.mjs | tests/desktop/setup-guide.test.mjs | tests/frontend/setup-guide.test.mjs	从 UI 夹具验证按钮与草稿，不代替实际科学运行。
+agent/builtin-skills/studio-install-readiness/SKILL.md	18	mechanizable	保留升级前原 SSH 和运行身份	tests/backend/ssh-service-lifecycle.test.mjs | tests/backend/terminal-recovery.test.mjs	通过有旧 profile 和原 run 的重连回归检查。
+agent/builtin-skills/studio-install-readiness/SKILL.md	20	restates	可选供应商、账户类型及 Kimi 选择器	contracts/agent/provider-account.mjs | desktop/platform/provider-runtime.mjs | tests/frontend/agent-and-provider-ui.test.mjs	账户合同和界面/提供商入口持有支持的选项。
+agent/builtin-skills/studio-install-readiness/SKILL.md	22	restates	根据安装就绪路由发现聚焦文件	agent/skills/scientific-skill-map.json	可由函数目录生成参考列表。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	8	restates	默认本地检索与 source_only/native_adapter 目录状态	backend/main/tools/public-software-docs.mjs | agent/skills/release-tool-catalog.mjs | tests/integration/tool-source-discovery.test.mjs	条款中的返回项由真实仓库目录和搜索适配器提供。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	8	judgment	按名称别名匹配、区分代码资料与实际执行能力	agent/builtin-skills/studio-main-agent/references/source-navigation.md	用户称呼与适用修订仍需判断。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	10	restates	read_scientific_skill 的模式与精确 document_id	agent/skills/scientific-skills.mjs#L43-L44	由工具目录及读服务提供。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	10-16	judgment	按实际来源和修订回答输入/输出、环境、安装、数值证据	agent/builtin-skills/studio-main-agent/references/source-navigation.md	文献相互验证、隐私限制、是否需安装要依用户目标和目标证据。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	12	restates	公开查询 sources=public 与注册源码工具名	backend/main/tools/public-software-docs.mjs | backend/main/tools/source-projects.mjs	工具定义持有来源枚举和返回结果字段。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	18	mechanizable	目标配置计划、桌面执行、原 setup 测试收据与执行技能	backend/main/compute/resource-tools.mjs | tests/backend/resource-tool-controller.test.mjs	检查计划状态及原 setup 身份的读回、执行委托和实际输出记录。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	19	judgment	本地环境复用、授权确认、例子选择和缺失能力时的交接	agent/builtin-skills/studio-install-readiness/references/installation-audit.md	是否安装及何种验证有代表性依用户选择和实际环境。
+agent/builtin-skills/studio-tool-discovery/SKILL.md	20	restates	成品 tool.json 与声明清单源码检查入口	backend/main/tools/package-registry.mjs | backend/main/tools/aimlab-source.mjs | scripts/check-aimlab-tools.mjs	包验收与 source-only Git 契约已有代码 owner。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	8-11	judgment	选择科学可观测量，检查单位、PBC、归约和 PLUMED 物理等价	agent/builtin-skills/studio-cv-bias-planning/references/composition-details.md	科学等价受域、归一化和真实拓扑影响。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	9	mechanizable	形状、collector 的定长要求和显式一维适配器	backend/worker/studio_worker/tools/pygas_dimensions.py | backend/worker/studio_worker/tools/pygas_order.py	可用结构化图及标量、向量、索引负例约束。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	12	mechanizable	同一任务的 pyGAS 图/源码 CAS，产物重载与显式后端	backend/main/workspace/task-pygas.mjs#L67-L111 | backend/worker/studio_worker/tools/pygas_settings.py#L31	图一致性、目标 load receipt 和后端选择应由执行契约测试保护。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	12	judgment	采用证据化参数与手动改动归并，区分 authoring 与科学执行	agent/builtin-skills/studio-workflow-authoring/references/pygas-graphs.md	图能保存不证明科学合适。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	14-16	restates	采样设计、具体执行和重加权的相关路由和参考	agent/skills/scientific-skill-map.json	链接和支持文档集可生成。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	20	restates	私有 propose 保存类型数据，人工单独审阅公式、代码和数值	backend/main/workspace/task-custom-cv.mjs#L33-L36 | agent/tools/private-cv-access.mjs	服务入口隔开 propose 与批准、数值检验和访问授权。
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	20	judgment	科学讨论到何时需要新 primitive，形式、单位及适用性	agent/builtin-skills/studio-cv-bias-planning/references/custom-review.md	目录不含同名项仍不证明不存在科学等价组合。
+agent/builtin-skills/studio-md-workflow/SKILL.md	8	mechanizable	目标上的激活版本和计算指导证据对应	backend/main/compute/tool-configurations.mjs | tests/backend/resource-tool-controller.test.mjs	按工具/版本/目标元组检查回执与注册配对。
+agent/builtin-skills/studio-md-workflow/SKILL.md	10	restates	普通 MD 和采样的引擎 ID 与契约工具	contracts/tools/engine-contracts.json | agent/skills/scientific-skill-map.json	目录及参数 schema 提供。
+agent/builtin-skills/studio-md-workflow/SKILL.md	10-12	judgment	选引擎、真实结构与模型品类、物种顺序、可观测量与版本	agent/builtin-skills/studio-main-agent/references/scientific-methods.md	需要匹配科学任务及真实结构/模型。
+agent/builtin-skills/studio-md-workflow/SKILL.md	14	mechanizable	既有输入写入绑定原任务和原 SHA，记录实际保存路径	backend/main/workspace/task-authoring.mjs | tests/integration/task-authoring.test.mjs	CAS、同任务和返回路径可测试。
+agent/builtin-skills/studio-md-workflow/SKILL.md	14-16	judgment	委托边界、pilot 声明及 NVE 的漂移对照方法	agent/builtin-skills/studio-md-workflow/references/gpumd.json	试验可自动计算，但参数、约束和判据需领域判断。
+agent/builtin-skills/studio-md-workflow/SKILL.md	18	mechanizable	显式 AOTI 与实际目标校验、禁止 fallback、错误与 hash 可读回	backend/worker/studio_worker/tools/pygas_settings.py#L31 | tests/contracts/engine-contracts.test.mjs#L15	可测试格式、实际 target identity 和状态，不将局部格式检查当作完整可用性。
+agent/builtin-skills/studio-md-workflow/SKILL.md	20-24	restates	采样路由公布 GPUMD 交接、原生输入及输出文档 ID	agent/skills/scientific-skill-map.json	路由供依据，参考中的外部 parser 细节还需对照其源码。
+agent/builtin-skills/studio-md-workflow/SKILL.md	22-28	judgment	选实际 manifests、输出、重启与科学验证边界，尊重 draft-only 和原目标	agent/builtin-skills/studio-md-workflow/references/gpumd-native-input.json | agent/builtin-skills/studio-md-workflow/references/gpumd-native-output.json	当前注册修订与真实产物要额外观测。
+agent/builtin-skills/studio-md-workflow/SKILL.md	26-28	mechanizable	真实文件和 hash、无运行的草案状态、原 run reconcile	tests/integration/task-authoring.test.mjs | tests/backend/spec-submit-attempt-invariants.test.mjs	可测参数快照和 run ID 一致、未知不重复提交。
+agent/builtin-skills/studio-neb-workflow/SKILL.md	8	restates	GPUMD NEB 生效，PyDyn NEB 是规划能力	agent/skills/scientific-skill-map.json#L652 | contracts/tools/engine-contracts.json	函数路由和实现引擎契约分开描述两者。
+agent/builtin-skills/studio-neb-workflow/SKILL.md	8-10	judgment	端点对应、固定/可变单元、压力与优化设置跟随物理意图	agent/builtin-skills/studio-neb-workflow/references/native-input.md	物理路径意义、歧义和真实势由结构与用户决定。
+agent/builtin-skills/studio-neb-workflow/SKILL.md	8-10	mechanizable	原生端点结构检查、实际输入契约和单位字段	backend/worker/studio_worker/tools/neb_checks.py#L19-L88 | contracts/tools/engine-contracts.json	端点/单元/势的程序可预检；路径是否物理合理另行判断。
+agent/builtin-skills/studio-neb-workflow/SKILL.md	12	restates	已绑定工具执行范围与 native-input/neb.json 路由	agent/skills/scientific-skill-map.json	内置文件可从该函数返回的 ID 查看。
+agent/builtin-skills/studio-neb-workflow/SKILL.md	14	mechanizable	现有任务与文件版本、草案和准备/校验回执归属	backend/main/workspace/task-authoring.mjs | tests/integration/task-authoring.test.mjs	测试同一任务与当前 revision 的操作边界。
+agent/builtin-skills/studio-neb-workflow/SKILL.md	16	judgment	有限路径、实际优化停止与可验证势垒的解释	agent/builtin-skills/studio-neb-workflow/references/native-input.md	几何和能量可计算，鞍点及势垒需要适合体系的判据。
+agent/builtin-skills/studio-opes-analysis/SKILL.md	8-10	restates	原生 OPES 分析聚焦文档与可读精确标识	agent/skills/scientific-skill-map.json#L547-L562 | agent/skills/scientific-skills.mjs#L43-L44	目录已声明 CLI contract 文档及读法。
+agent/builtin-skills/studio-opes-analysis/SKILL.md	10-12	mechanizable	输入 schema、真实 log 表头引用、原有授权与实际输入快照	agent/builtin-skills/studio-opes-analysis/references/cli-contract.json | backend/main/workspace/task-input-preview.mjs#L12	可对 YAML 键、登记文件路径与元数据访问负例写测试；未运行 upstream CLI。
+agent/builtin-skills/studio-opes-analysis/SKILL.md	12-14	judgment	复用用户的 CV、温度和网格，判读瞬时偏置、ESS 与前缀诊断	agent/builtin-skills/studio-opes-analysis/references/cli-contract.json	源契约描述计算，科学解释取决于真实支持与用户目标。
+agent/builtin-skills/studio-opes-analysis/SKILL.md	14	mechanizable	草稿终点、登记源码和真实输入回执、只有委托才运行	agent/skills/scientific-skill-map.json#L547-L562 | tests/agent/scientific-opes-analysis.test.mjs	在当前 provider 共享和请求身份下核对行为。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	8	restates	发现、定义、安装/测试/激活阶段的目录与回执	agent/skills/scientific-skill-map.json#L278-L285 | backend/main/compute/resource-tools.mjs	阶段路径可通过资源工具服务和科学路由读取。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	8-10	judgment	保持生产程序与明确的实证，设计能说明目标的代表性测试	developer/skills/studio-tool-integration/SKILL.md	格式通过不证明目标使用场景可用。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	12	restates	用户作用域的模板和确切文档 URL	agent/skills/scientific-skill-map.json#L278-L285 | agent/skills/project-skills.mjs	模板与读取约束已在 owner 中声明。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	19-21	restates	选择随当前轮、返回 definitions、分块 manifest 的精确 ID	agent/skills/selected-managed-guidance.mjs#L80-L125 | tests/agent/selected-managed-guidance.test.mjs	当前版本、case ID、后续文档 id 由受限读取程序生成。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	23	restates	多函数 ID 的归一化、参数类型/默认、引用 case 与 port 转换规则	backend/main/compute/resource-tool-definition.mjs#L17-L21 | backend/main/compute/resource-tool-definition.mjs#L34-L112	结构化接口已有确定性检查；不要把未核对的所有 launcher 描述当作等价实现。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	23-25	mechanizable	实际目标、预期输出断言、setup/调度/激活版本身份	backend/main/compute/resource-tools.mjs | tests/backend/resource-tool-controller.test.mjs	通过可观测回执和原任务写入检查身份与结果。
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	25	judgment	当前部署验证与执行目标选择，区分包级参考用例和目标证据	developer/skills/studio-tool-integration/references/deliverables.md	最小参考与目标的数值科学用途不同。
+agent/builtin-skills/studio-training-workflow/SKILL.md	8	mechanizable	激活训练函数与登记目标环境身份可配对验证	backend/main/compute/tool-configurations.mjs | tests/backend/resource-tool-controller.test.mjs	创建版本、函数和目标三元组回归。
+agent/builtin-skills/studio-training-workflow/SKILL.md	10-12	restates	内置 NEP/HotPP、规划工具及 HotHam 科学路由	contracts/tools/engine-contracts.json | agent/skills/scientific-skill-map.json#L601-L615	能力等级和参数由目录与实际 worker schema 提供。
+agent/builtin-skills/studio-training-workflow/SKILL.md	14	mechanizable	数据指纹和训练/验证/测试不重叠、标签缺失时无对应指标	agent/builtin-skills/studio-training-workflow/references/native_nep.json | agent/builtin-skills/studio-training-workflow/references/hotpp.json	结构 ID 重叠和指标缺失可测试；相似结构泄漏不是简单文件 hash 能解决。
+agent/builtin-skills/studio-training-workflow/SKILL.md	14-20	judgment	训练数据适用性、物理目标、模型输出、消费兼容与证据分层	agent/builtin-skills/studio-main-agent/references/scientific-methods.md	需要数据、来源、模型和目标消费现场证据。
+agent/builtin-skills/studio-training-workflow/SKILL.md	23	restates	固定选择的 trainer reference 集	agent/skills/scientific-skill-map.json	已分路由登记参考。
+agent/builtin-skills/studio-training-workflow/SKILL.md	23	judgment	从实际源码明确版本和模型语义，选上下文相关默认值	agent/builtin-skills/studio-training-workflow/references/torchnep.json	上游具体默认与参数只记录其原版本，当前目标还要对照。
+agent/builtin-skills/studio-workflow-authoring/SKILL.md	8-10	mechanizable	原任务身份、环境输入先有真实记录、文件 CAS 与读回	backend/main/workspace/task-authoring.mjs | backend/main/workspace/task-pygas.mjs#L67-L111 | tests/integration/task-authoring.test.mjs	可检查要求的工作流字段、快照读写和冲突。
+agent/builtin-skills/studio-workflow-authoring/SKILL.md	9-10	judgment	从目标和真实材料推导参数、保留物理选择并判断需研究或留空	agent/builtin-skills/studio-workflow-authoring/references/input-files.md	没有通用算法保证参数科学适用。
+agent/builtin-skills/studio-workflow-authoring/SKILL.md	11	restates	present_task 的可编辑参数、步骤与缺值字段	contracts/workflows/plan-schema.mjs#L9 | contracts/workflows/task-draft.schema.json	字段和请求形状从契约读取；证据是否充分仍由人判断。
+agent/builtin-skills/studio-workflow-authoring/SKILL.md	12	judgment	草稿目标与正在委托实验的条件，区别产物、运行和科学证据	agent/context/agent-settings.mjs#L20	场景与授权来自动态用户请求。
+agent/builtin-skills/studio-workflow-authoring/SKILL.md	14-20	restates	工作流作者/规划/独立任务的参考路由	agent/skills/scientific-skill-map.json	可由目录生成具体引用。
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	8-9	judgment	从用户输出明确指标、单位和产物，再定位实际生产者	agent/builtin-skills/studio-workflow-roadmap/references/roadmap-contract.md	生产者能力、实际材料与验收标准随语境变化。
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	9-12	mechanizable	图上的唯一资源/步骤 ID、依赖、显式端口与组件角色	contracts/workflows/roadmap.schema.json | contracts/workflows/plan.mjs#L2 | backend/main/workspace/roadmap-execution.mjs#L240	模型、图校验及确认的输入 hash 可写变异用例；不能自动保证科学流程正确。
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	11-12	restates	present_task 可选 roadmap、steps、parameters 和 missing_fields	contracts/workflows/task-draft.schema.json | contracts/workflows/plan-schema.mjs#L9	结构化契约持有这些字段。
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	14	mechanizable	保留既有已核实资源、冻结端口及真实 workfile 快照	backend/main/workspace/roadmap-execution.mjs#L126-L157 | tests/backend/roadmap-execution-controller.test.mjs	图执行检查原资源/格式、快照和回执。
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	19	mechanizable	真实 UI 入口/确认快照和未知作业的原身份	tests/backend/roadmap-execution-controller.test.mjs | tests/frontend/roadmap-observation-scope.test.mjs	可用原快照及已知/不确定提交回执验证交互和零次意外派发。
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	19	judgment	草案终止与允许执行的边界	agent/context/agent-settings.mjs#L20	自然语言独立委托仍须识别。
+.git/info/exclude	8-10	restates	三套本地开发技能的精确忽略项由根目录规则涵盖	.gitignore#L8	git check-ignore -v 对三个技能入口和共享规程返回根 .gitignore 的 /.agents/skills/；本地 exclude 记录三个更窄的模式。
+.agents/skills/dev-orchestrator/SKILL.md	8-10	judgment	按实际工作范围在直接实施、规范澄清和漂移审查之间选择	.agents/skills/spec-architect/references/local-development-policy.md#L7-L15 | AGENTS.md#L19	角色和 A/B/C 是否适用来自用户任务和风险边界。
+.agents/skills/dev-orchestrator/SKILL.md	14	mechanizable	记录现状、目标、文件边界、依赖、验收与交付	.agents/skills/spec-architect/references/local-development-policy.md#L11-L15	可检查工单字段和互斥路径，实际模块拆解仍由实施者决定。
+.agents/skills/dev-orchestrator/SKILL.md	14-16	judgment	文件所有权、依赖顺序、复用与清理方案	docs/architecture.md | .agents/skills/spec-architect/references/local-development-policy.md#L11-L15	理解公共契约和调用者依赖，须区分用户期望和现行实现。
+.agents/skills/dev-orchestrator/SKILL.md	17-18	judgment	验证受影响层、何时独立评审和授权交付	AGENTS.md#L9-L19 | .agents/skills/spec-architect/references/local-development-policy.md#L15-L24	交付跨用户授权边界时需核对具体对象。
+.agents/skills/dev-orchestrator/SKILL.md	22	mechanizable	邀请审查的已启用治理工单结构	docs/development/skills/studio-development-loop/references/runbook.md#L29-L37	已启用时结构字段可校验；此 checkout 未见 .governance，候选检查不应强制建立它。
+.agents/skills/dev-orchestrator/SKILL.md	22	judgment	项目没启用治理时在 brief 交接，重复案例由用户授权才沉淀	.agents/skills/spec-architect/references/local-development-policy.md#L7-L15	项目启用状态和委托决定入口。
+.agents/skills/drift-auditor/SKILL.md	8-15	judgment	由明确委托和基线进行独立只读取证，核对规则、行为和授权例外	.agents/skills/spec-architect/references/local-development-policy.md#L11-L15 | docs/software-specification.md	不能从提交风格或测试数量推定意图和授权。
+.agents/skills/drift-auditor/SKILL.md	16	mechanizable	审计输出带源码位置、对应条款、预期、现状与复查方法	.agents/skills/spec-architect/references/local-development-policy.md#L11-L15	结构化审计记录可要求每条有字段，结论仍由审核人给出。
+.agents/skills/drift-auditor/SKILL.md	20-23	judgment	区分实现漂移、获准行为下文档滞后、可归纳案例与待裁决	.agents/skills/spec-architect/references/local-development-policy.md#L11-L15	类别依当前证据与用户规则，不适合固定词法判定。
+.agents/skills/drift-auditor/SKILL.md	27	judgment	按影响报告评审范围和缺口，已有治理且获委托才写工单	.agents/skills/spec-architect/references/local-development-policy.md#L15-L24	用户对归档和实际审计范围的委托要显式识别。
+.agents/skills/spec-architect/SKILL.md	8-18	judgment	最小可审阅规范、证据优先、影响范围及用户裁决	.agents/skills/spec-architect/references/local-development-policy.md#L11-L24 | docs/software-specification.md	文字是否改变公共契约和适用边界属于规范判断。
+.agents/skills/spec-architect/SKILL.md	22	mechanizable	基线/拟稿差异页面随文件修订同步，可核对显示的字节和锚点	.agents/skills/spec-architect/references/local-development-policy.md#L19-L24	diff 可绑定源文件哈希、HTML 与指定 diff 一致、人为确认另取。
+.agents/skills/spec-architect/SKILL.md	22-24	judgment	用户本人批准实际送审的两份规范，独立实施后续变化	.agents/skills/spec-architect/references/local-development-policy.md#L19-L24	用户已确认的版本和批准范围是实体决策。
+.agents/skills/spec-architect/SKILL.md	26	judgment	已启用治理后且具体授权时交接批准条款	.agents/skills/spec-architect/references/local-development-policy.md#L15-L24	本地 checkout 未见 .governance 目录。
+.agents/skills/spec-architect/references/local-development-policy.md	5	restates	本地三个技能和共享规程不属于 tracked 规则	.gitignore#L8 | .git/info/exclude#L8-L10	git check-ignore v 的生效来源是根规则。本段的共享规范链接独立保留。
+.agents/skills/spec-architect/references/local-development-policy.md	5	judgment	共享项目规范拥有作用于参与者的要求	AGENTS.md | docs/development/README.md | docs/software-specification.md	只有用户委托明确时才开启本地角色工作流。
+.agents/skills/spec-architect/references/local-development-policy.md	11-15	judgment	角色职责、独立性及 A/B/C 触发	docs/development/skills/studio-development-loop/SKILL.md | AGENTS.md#L19	同一个任务是否需要角色拆分，取决于条款风险和用户要求。
+.agents/skills/spec-architect/references/local-development-policy.md	19-24	judgment	批准人、送审范围、实质变化后二次审批	docs/development/README.md | docs/software-specification.md	用户授权的取得及其实际语义需要人判断。
+.agents/skills/spec-architect/references/local-development-policy.md	21-24	mechanizable	冻结准确基线和可追溯的获准差异身份	AGENTS.md#L9	工具能校验 diff/文件 hash 是否对应已展示版本，未核实存在统一强制器。
+docs/development/README.md	3	judgment	从目标和受影响入口定义验收	AGENTS.md#L3-L15	改动层与关键行为是上下文问题。
+docs/development/README.md	9-15	restates	各主题的维护入口和版本状态导航	AGENTS.md | docs/software-specification.md | docs/architecture.md | package.json	显式导航与数据位置能通过链接与文件路径验证，正文要求仍由对应规范拥有。
+docs/development/README.md	21-23	restates	维护、开发者交付与内置技能分发路径	package.json | docs/development/skills/studio-development-loop/SKILL.md	依发布配置和入口定位；何时启动 A/B/C 是另一项委托判断。
+docs/development/README.md	25	mechanizable	可信桌面和对应运行时拥有项目权限	tests/contracts/ipc-and-ownership-contracts.test.mjs | backend/main/compute/user-permissions.mjs	可检查工具没有持久项目授权写入路径。
+docs/development/README.md	29-31	judgment	范围、差异、正确验收替代入口和真正阻塞理由	AGENTS.md#L3-L15 | docs/software-specification.md#L158-L176	科学或权限边界需要实际行为证据。
+docs/development/README.md	35	restates	运行环境和私有证据的 Git 忽略位置	.gitignore	忽略模式已有 Git owner，生产资料是否意外落到可跟踪文件另需检查。
+docs/development/README.md	35-39	mechanizable	检出敏感配置误入提交或包、判断迁移记录与配置存在性	scripts/package-runtime.mjs | .gitignore | tests/integration/workspace-installer.test.mjs	可验提交字节、分发清单及迁移保留的实物。
+docs/development/README.md	37-39	judgment	识别用户真实配置及解绑的清理边界	docs/software-specification.md#L218	需知道隔离环境是否已经用于保存真实账户和运行。
+docs/development/README.md	47	restates	文档链接检查命令	package.json#L18 | scripts/check-doc-links.mjs#L7-L15	命令和现有入口可从 manifest 获取，该基线具体锚点和脚本命令覆盖须读实现。
+docs/development/README.md	48-51	judgment	选对应层的测试及是否需要真实科学计算	AGENTS.md#L15 | tests/README.md	机械改动分类可提供参考，无法决定行为与科学影响。
+docs/development/README.md	53	mechanizable	画布与诊断、随包界面指南构建一致性	package.json#L20-L21 | scripts/fsm/build-canvas.mjs | tests/contracts/frontend-operation-diagnostics.test.mjs	现有生成器和操作 ID 断言具备检查入口。
+docs/development/README.md	55	mechanizable	真实客户端、键盘/PTY 与固定夹具分别取证	scripts/start.mjs | tests/backend/terminal-desktop-lifecycle.test.mjs	可独立收集实际 exe 版本、事件和 PTY 输出，夹具结果另标记。
+docs/development/README.md	57-61	mechanizable	记录构建/入口/环境/结果，保留失败档案和可比性能数据	docs/development/windows-update-release.md#L19-L42 | scripts/check-bundled-guidance.mjs#L165-L178	结构化记录可检查完整性，用户可见变化及性能是否重要需判断。
+docs/development/README.md	63	judgment	发布检查与待获准推送	AGENTS.md#L9-L11 | docs/development/windows-update-release.md	Git remote、tag 和包可验证，发布授权归用户。
+docs/development/README.md	67-71	mechanizable	多桌面唯一原服务、迁移和升级警示、多版本组合及证据	backend/worker/studio_worker/workspace/service_authority.py | backend/main/compute/service-update-review.mjs#L50-L85 | tests/backend/ssh-service-lifecycle.test.mjs	定义并发、接管、过期确认和原回执测试；仍需核清真实目标和兼容矩阵实际结果。
+docs/development/windows-update-release.md	3	mechanizable	GitHub 发布目标，在 tag/release 操作前检验实际远端	AGENTS.md#L9 | .github/workflows/check-source.yml	可验仓库来源和发布清单范围；镜像后续职责由用户约定。
+docs/development/windows-update-release.md	7	mechanizable	对齐版本、构建目录及清单 source_ref，版本记录可查	package.json | installation/manifest.json | scripts/package-companions.mjs	锁定候选版本和实际字节可自动比对。
+docs/development/windows-update-release.md	8-17	restates	签名更新包、块索引、appPayload 和清单字段	package.json | scripts/package-companions.mjs | desktop/platform/workspace-updater.mjs	生成和消费端代码决定存在的附件、字段和绑定。
+docs/development/windows-update-release.md	21-23	judgment	发布前各入口指导的语义复核	AGENTS.md#L11	工具参数与界面标签能自动校对，适用范围和过去会话依场景判断。
+docs/development/windows-update-release.md	24-40	mechanizable	运行 CI 同层检查和实际解包读取，覆盖每种分发资源	scripts/check-bundled-guidance.mjs#L165-L178 | .github/workflows/check-source.yml#L82-L88	现有源码和包入口可用于检查，并比对实际发布包收据。
+docs/development/windows-update-release.md	42	mechanizable	版本记录含状态、范围，发布 gate 对应已测内容	scripts/check-bundled-guidance.mjs | AGENTS.md#L9-L11	可检查记录模式和包检查证明，改动语义还需审核。
+docs/development/windows-update-release.md	46-52	judgment	获准推送、草稿发布和附件范围	AGENTS.md#L9	标签版本和远端 SHA 可验，发布动作须视授权。
+docs/development/windows-update-release.md	54-69	restates	签名源、块缓存、整包回退和相同 ABI 更新选择	desktop/platform/update-feeds.mjs | desktop/platform/workspace-updater.mjs | desktop/platform/layered-update.mjs	本段含具体旧版示例，不能凭示例外推其他版本或现场环境。
+docs/development/windows-update-release.md	73-76	mechanizable	线上签名/摘要、Range 回执、实际更新和失败回滚	tests/integration/layered-update.test.mjs | tests/desktop/update-feeds.test.mjs	固定字段可检验；不同安装方式和线上源仍应按实际验证范围收据。
+docs/software-specification.md	19-20	mechanizable	本机轻量默认/正式算力的项目选择及硬资源限制	contracts/compute/project-policy.mjs#L1-L18 | backend/worker/studio_worker/compute/local_resources.py#L22 | backend/worker/tests/test_local_compute_policy.py	权限规格已有结构化目的和 limits；可在 worker 验实际设备与并发限制。
+docs/software-specification.md	24-30	mechanizable	连接、工作区归属与原会话恢复	backend/main/compute/existing-ssh.mjs | backend/worker/studio_worker/workspace/resource_workspace.py | tests/backend/terminal-recovery.test.mjs	可对同/异 SSH 账户和原目录、同/异会话回执写入口用例。
+docs/software-specification.md	31-65	mechanizable	作业原身份、服务更新和黄/红确认分支	backend/main/compute/service-update-review.mjs#L50-L85 | tests/backend/service-update-review.test.mjs | tests/frontend/historical-recovery-properties.test.mjs	通过已结束、在途、确定追踪丢失和观测缺失的精确夹具验。保留面向用户的产品承诺。
+docs/software-specification.md	73-78	mechanizable	共享 workspace 服务唯一性、并发幂等、状态收敛和私有终端隔离	backend/worker/studio_worker/workspace/service_authority.py | tests/backend/spec-submit-attempt-invariants.test.mjs | tests/backend/ssh-service-lifecycle.test.mjs	规范定义应有行为，需多桌面、多 dispatcher、乱序回执和撤权测试；引用文件存在不证明全部已覆盖。
+docs/software-specification.md	94-98	restates	工具入/出端口、运行模式、测试和固定源码的字段形状	contracts/tools/tool-package.schema.json | backend/main/compute/resource-tool-definition.mjs#L34-L112	字段形状可生成规范附录，用户侧契约承诺仍需保留。
+docs/software-specification.md	94-112	judgment	程序用途、最小测试代表性、实际资源配置与联用可行性	developer/skills/studio-tool-integration/SKILL.md | agent/builtin-skills/studio-compute-workflow/references/resource-tools.md	纯 schema 无法确认科学或目标操作适用性。
+docs/software-specification.md	100-112	mechanizable	配置、实测、激活回执冻结原版本/目标、联用身份	backend/main/compute/resource-tools.mjs | backend/worker/studio_worker/workspace/group_contract.py | tests/backend/resource-tool-controller.test.mjs	可对版本绑定、授权、跨资源与端口不兼容测试。
+docs/software-specification.md	120	judgment	用户目标、已提供资料和物理取舍	agent/builtin-skills/studio-workflow-roadmap/SKILL.md	从交付物倒推的是意图与科学依赖。
+docs/software-specification.md	121-123	mechanizable	端口、生产/消费关系、快照、传递回执和多目标结果	contracts/workflows/roadmap.schema.json | backend/main/workspace/roadmap-execution.mjs#L186-L188 | backend/worker/studio_worker/workspace/roadmap_execution.py	可测试 DAG 约束、不可变文件和实读证据不同于声明。
+docs/software-specification.md	129-141	mechanizable	能力标识、目标配置与真实测试激活、失败后不重派	backend/main/workspace/roadmap-execution.mjs | tests/backend/roadmap-execution-controller.test.mjs	通过执行决策、冻结调用状态与任务回执断言分支。
+docs/software-specification.md	141-143	judgment	何时替代为临时工具，科学工作流和输出验收场景	agent/builtin-skills/studio-workflow-roadmap/references/roadmap-contract.md	由用户同意、科学交付和真实目标限制决定。
+docs/software-specification.md	147-152	mechanizable	原快照复查、事实回执、结果状态、失败恢复和对话输入归属	agent/sessions/turn-input-manifest.mjs | backend/main/workspace/roadmap-execution.mjs | tests/agent/turn-input-manifest.test.mjs | tests/backend/spec-submit-attempt-invariants.test.mjs	身份、快照、字段摊分与无重发均可独立验。
+docs/software-specification.md	148	judgment	证据只能支持其实际检查范围和科学结论	docs/contracts.md | docs/acceptance.md	调度接收、序列化重载和收敛的科学强度不同。
+docs/software-specification.md	160-164	judgment	委托解释、推荐流程与独立入口的选择，防止泛化批准	AGENTS.md#L3-L15 | agent/context/agent-settings.mjs#L20	确切用户意图决定同范围调整、明确拒绝与停止。
+docs/software-specification.md	168-172	mechanizable	有证据的硬限制、目标歧义、可选告警及未知回执的恢复逻辑	tests/backend/managed-compute-project-grants.test.mjs | tests/backend/spec-submit-attempt-invariants.test.mjs | tests/backend/execution-findings.test.mjs	可对每类边界状态的实际按钮/API 响应与副作用测试。
+docs/software-specification.md	174-176	mechanizable	普通授权和持久项目权限分离，按原尝试查询而非重派	backend/main/compute/workspace-terminal-authorization.mjs | tests/backend/resource-workspace.test.mjs	角色与请求生命周期可测，文档已明确指出分段终端持久回执有待补齐。
+docs/software-specification.md	174-176	judgment	明确委托、需要人工同意或者可在同范围内继续	agent/context/agent-settings.mjs#L20	授予权限与委托任务是不同决策，具体选择不由规则词推断。
+docs/software-specification.md	178-184	mechanizable	供应商运行边界、当轮私有数据、历史范围和授权保护	desktop/platform/codex-isolation.mjs#L44 | agent/skills/selected-managed-guidance.mjs | tests/integration/guidance-bound-context.test.mjs	可以配置隔离、读回受当前授权约束、验证历史不会泄露或恢复权限。
+docs/software-specification.md	186-193	mechanizable	用户定制的受控保存与迁移	agent/tools/frontend-fsm.mjs#L45-L64 | tests/integration/frontend-customization.test.mjs	读/写工具分开，操作在受授权的当前界面配置与修订下测试。
+docs/software-specification.md	194-218	judgment	用户入口、观察结果、操作风险、严格迁移承诺和可用终端体验	developer/README.md | docs/architecture.md	明确用户可见产品承诺，应核验且不能因代码现状删除。
+docs/software-specification.md	226-233	mechanizable	面向用户的核心需求验收行为	tests/backend/conversation-resource-access.test.mjs | tests/integration/workflow-roadmap.test.mjs | tests/agent/user-interface-guide.test.mjs	原文已链接专门回归，引用只证明可复查入口，综合真实验收需另执行。
+installation/workspace-guide.md	3	restates	已安装的模板、预置指令和用户附加内容的合并方式	build/workspace-installer.nsh#L212-L214 | agent/context/agent-settings.mjs#L46-L79 | tests/agent/harness-guidance.test.mjs#L92-L123	安装器复制模板，启动逻辑去重已知 stock 内容并保留本地个人部分。
+installation/workspace-guide.md	3	judgment	用户可维护备注，避免硬写绝对缓存及过时内容	agent/context/agent-settings.mjs#L58-L79	帮助用户避免重复和错误引用。
+installation/workspace-guide.md	5	restates	工作区快捷启动、科学来源及计算登记位置	build/workspace-installer.nsh | agent/skills/scientific-skill-map.json	安装和路由提供实际入口；文字可按目标版本生成。
+installation/workspace-guide.md	7-11	restates	项目、个人、会话和资源技能库字段及工作区目录规则	agent/skills/project-skills.mjs#L120-L123 | agent/skills/project-skills.mjs#L339-L361	人读目录指引也引用实际契约，隐藏不同作用域可能诱导错误读写。
+installation/workspace-guide.md	13-15	restates	产品查询、软件目录、注册及资源级配置的路由	agent/skills/scientific-skill-map.json | backend/main/compute/resource-tools.mjs	当前目录和接口能提供固定名称与字段。
+installation/workspace-guide.md	13-15	judgment	查到安装事实、保留经验的位置及授权目标	agent/context/AGENTS.md#L27-L37	实际测试状态和笔记语境需判断。
+agent/context/agent-settings.mjs	19	mechanizable	共享终端的真实授予范围、owner epoch、动作及回执	agent/tools/terminal-mcp.mjs | backend/main/compute/shared-terminal.mjs | tests/backend/shared-terminal.test.mjs	用普通 SSH 和本地 PTY 测 tool schema、epoch 与操作结果。
+agent/context/agent-settings.mjs	19	judgment	当前作用域中使用合适批次，把交互认证交还用户	docs/ssh-cluster-management.md | agent/sessions/terminal-turn.mjs#L5-L12	实际命令影响和认证步骤需要真人与对话上下文。
+agent/context/agent-settings.mjs	20	mechanizable	撤权、已有委托、未知派发/取消检查与显式 AOTI 失败	tests/backend/spec-submit-attempt-invariants.test.mjs | backend/worker/studio_worker/tools/pygas_settings.py#L31 | tests/backend/managed-compute-project-grants.test.mjs	可以测试工具限制、同 ID 查询、真实目标 probe 类型；尚有语义判断。
+agent/context/agent-settings.mjs	20	judgment	继续独立工作、同范围修复及何时重新确认	docs/software-specification.md#L158-L176	是否存在自然语言限制、相互冲突流程、尚未决科学项依当前语境。
+agent/context/agent-settings.mjs	21	restates	运行时 instruction 直接读取 agent/context 的 AGENTS	agent/context/AGENTS.md | tests/agent/harness-guidance.test.mjs	源码导入证明与根开发规则的来源分离。
+agent/context/interaction-mode.mjs	8-10	restates	当前 checkbox、交互 scope 及模式值的源事实	agent/context/interaction-mode.mjs#L2-L10 | tests/agent/provider-context-lifecycle.test.mjs	Boolean 模式与枚举已有来源；可以把纯描述压成机器可读数据。
+agent/context/interaction-mode.mjs	11	mechanizable	模式切换保留对话与项目授权，未知操作不重派	tests/integration/guidance-bound-context.test.mjs | tests/backend/spec-submit-attempt-invariants.test.mjs	用相同对话跨模式、撤销 grant、未知 run 夹具验证行为。
+agent/context/interaction-mode.mjs	11-16	judgment	短期目标和用户草稿/停止意图在聊天、终端、定义与流程内的取舍	agent/context/agent-settings.mjs#L20	工具 scope 能限制行为，是否继续本轮动作取决于用户委托。
+agent/context/interaction-mode.mjs	15	restates	私有定义可见范围不会被规划状态扩张	agent/context/private-task-context.mjs#L6-L12 | agent/tools/private-cv-access.mjs	专用上下文和实际工具另行检查分享。
+agent/context/interaction-mode.mjs	17-21	judgment	现有 workflow、掺入新材料和 scientific field 的语义	agent/builtin-skills/studio-workflow-authoring/SKILL.md	用户提出的新问题可能只需问答、编辑现有工作流或创建独立任务。
+agent/context/interaction-mode.mjs	19-21	mechanizable	作者文件回执、实际快照与引用材料分离、字段种类	backend/main/workspace/task-authoring.mjs | contracts/workflows/task-draft.schema.json | tests/integration/workflow-input-sources.test.mjs	分层保留现有参数和实际 consumer 文件，失败/只读通过 API 测试。
+agent/context/interaction-mode.mjs	24	judgment	等待确实需要的授权，同时推进可并行步骤并准确报告状态	docs/software-specification.md#L168-L176	实际副作用及委托需要判断。
+agent/context/private-task-context.mjs	12	restates	当前定义位于独立提供商范围，公式仅建议，真实访问由工具复验	agent/tools/private-cv-access.mjs | backend/main/workspace/task-custom-cv.mjs#L33-L36 | tests/integration/private-cv-access.test.mjs	结构化入口锁定当前 task/entry/revision，私有源可见性及 draft-only 路径由 owner 掌握。
+agent/context/private-task-context.mjs	12	judgment	只讨论这份定义或审阅，区分定义可讨论与流程就绪	agent/builtin-skills/studio-cv-bias-planning/references/custom-review.md	需要用户科学目标和本轮实际证据。
+agent/context/source-context.mjs	2	restates	源码绑定、可用构建/环境审阅操作及 proposal-only 工具名	agent/skills/scientific-skill-map.json | backend/main/tools/source-projects.mjs | agent/tools/scientific-tool-readiness.mjs	查询实测状态及草案工具定义拥有字段与已授权入口。
+agent/context/source-context.mjs	2	judgment	选合适已检查的 CV、结构、设备和软件版本，谨慎解释环境证据	agent/builtin-skills/studio-main-agent/references/scientific-methods.md	可用解释依现有数据、目标、源签名和探测。
+agent/context/task-turn-context.mjs	6	judgment	用当前会话事实，保留原作业不确定状态与用户权威	agent/sessions/resource-routing.mjs#L14-L15	实时 owner 和当前用户授权优先，历史只是观察。
+agent/context/task-turn-context.mjs	19-23	restates	present_task 实参字段、步骤形状、同一 workflow identity	contracts/workflows/plan-schema.mjs#L9 | contracts/workflows/task-draft.schema.json | agent/sessions/workflow-context.mjs#L9-L22	契约及 owner 可以生成结构化工作流摘要和工具参数。
+agent/context/task-turn-context.mjs	19-23	judgment	请求是否改变现有工作流、有无复核与当前是否授权执行	agent/builtin-skills/studio-workflow-authoring/SKILL.md	当前对话的最新用户需求与已有修订需共同判断。
+agent/context/task-turn-context.mjs	24	mechanizable	科学输入与 deployment 字段分离，显式 walkers 与引擎参数约束	contracts/workflows/task-draft.schema.json | backend/worker/studio_worker/tools/pygas_settings.py | tests/backend/typed-workflow-request-shape.test.mjs	默认值、特定版本支持及禁止混写可测试，仍需核验科学建议。
+agent/context/task-turn-context.mjs	25	mechanizable	旧输入控制与可执行文件的内容绑定	backend/main/workspace/manifest-binding.mjs | tests/backend/manifest-binding.test.mjs	可验证无实际输入变化的非证据字段不冒充新科学修订。
+agent/context/task-turn-context.mjs	26-33	judgment	以用户交付倒推，清楚区分原快照科学观察、历史草案与最新授权	agent/builtin-skills/studio-workflow-roadmap/SKILL.md	需判断旧计划与现时结果是否相同且相关。
+agent/context/task-turn-context.mjs	38-39	mechanizable	保存的 pyGAS 图与源码优先于过期的摘要	backend/main/workspace/composition-authority.mjs | backend/main/workspace/task-pygas.mjs#L38-L67 | tests/integration/task-pygas.test.mjs	验证旧摘要不能覆盖更新图，只有已绑定的显式手动修订能更新。
+agent/sessions/terminal-turn.mjs	11-12	restates	当前终端选择类型及可用/未获准的 worker/共享通道	agent/tools/terminal-mcp.mjs | tests/backend/terminal-desktop-lifecycle.test.mjs	工具可见性和原连接记录可以结构化交给模型。
+agent/sessions/terminal-turn.mjs	11-12	judgment	保持原授权壳层，不把作业服务故障当作原 SSH 故障	agent/sessions/resource-routing.mjs#L12-L15	情况依实际观察，含需用户认证场景。
+agent/sessions/conversation-title-reviews.mjs	18-22	restates	review_id 与标题结果形状和字符上限	agent/sessions/conversation-title-reviews.mjs#L18-L22 | tests/agent/conversation-title-reviews.test.mjs	已声明本轮身份和长度为 60 的硬上限。
+agent/sessions/conversation-title-reviews.mjs	26-28	judgment	识别持续主题变化、语言与隐私，36 字只是表达目标	tests/agent/conversation-title-reviews.test.mjs	硬上限与简洁目标不同；主题、隐私需判断。
+agent/sessions/resource-routing.mjs	7-9	restates	验证 SSH 发现、命令与服务模式、租约非 shell	backend/main/compute/managed-compute-resources.mjs | agent/tools/managed-compute-tools.mjs#L107-L119	按回执和工具公开能力导出，不应把状态当成连接证明。
+agent/sessions/resource-routing.mjs	7-10	judgment	已委托的副作用、只读探测与不确定结果的不同处理	docs/software-specification.md#L164-L176	命令可能有真实影响，需要观察与委托共同判定重试。
+agent/sessions/resource-routing.mjs	11	restates	选择、acquired、target_selected.retry、user_answer 与 picker	agent/tools/managed-compute-tools.mjs#L107-L119 | backend/main/compute/managed-compute-resources.mjs#L673	字段与调用过程已有实际返回形状。
+agent/sessions/resource-routing.mjs	11-12	judgment	自然语言目标是否有歧义，使用同资源替代通道、保留真实失败	agent/builtin-skills/studio-compute-workflow/references/compute-discovery.md	目标兼容是当前操作的语义依赖。
+agent/sessions/resource-routing.mjs	13-15	mechanizable	任务转移、已知 workspace、复用真实 SSH/session 和原 run	agent/tools/managed-compute-tools.mjs#L53-L69 | tests/integration/compute-resource-routing.test.mjs | tests/backend/terminal-recovery.test.mjs	可针对跨范围、撤权、旧会话、未知 run 测实际归属和无回放。
+agent/sessions/resource-routing.mjs	16	mechanizable	定时动作仅有明确委托，按 mode、原身份和修订	agent/tools/managed-compute-tools.mjs#L200-L219 | tests/backend/managed-compute-resources.test.mjs	调度操作的 schema、原 owner 和 CAS 可测试，授权的用户语义还需确定。
+desktop/platform/codex-isolation.mjs	37	restates	内置科学和界面工具、空 MCP 目录回执的可用入口	agent/context/user-interface-guide.mjs#L13-L24 | agent/skills/scientific-skills.mjs#L43-L44	已知活工具由目录可查；catalog/no-server 的行为仍需服务入口专测。
+desktop/platform/codex-isolation.mjs	37	judgment	优先选内部事实、跨来源核对、引用和离线约束	agent/context/AGENTS.md#L17-L23	与运行时通用 AGENTS 意图重叠；根据用户任务决定来源和证据。
+agent/providers/dsh-policy.mjs	163-164	restates	DSH 提示受 interactiveQuestions 开关限制及选定回执重试	agent/providers/dsh-policy.mjs#L163-L164 | backend/main/compute/managed-compute-resources.mjs#L673	实际控制器与回执已有确定性选择结果。
+agent/providers/dsh-policy.mjs	163-164	judgment	何时提出真正需要用户选择的队列与路径	agent/sessions/resource-routing.mjs#L11	DSH 提示里的问法依用户任务与多目标歧义。

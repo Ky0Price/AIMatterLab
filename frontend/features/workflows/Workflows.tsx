@@ -1,3 +1,4 @@
+import MagusDraftTemplates from '../tools/MagusDraftTemplates';
 import ActionBar from '../../ui/ActionBar';
 import Field from '../../ui/Field';
 import Button from '../../ui/Button';
@@ -20,50 +21,26 @@ export function TaskCards({onOpen}:{onOpen:(id:string)=>void}){
 export function Relations({onTool,onTask}:{onTool:(id:string)=>void;onTask:(id:string)=>void}){
  return <div className="relations"><div className="relation-flow"><span>{t('任务目标 / 用户提供的输入')}</span><ArrowUpRight/><span>{t('Agent 编排与参数草稿')}</span><ArrowUpRight/><span>{t('用户审阅 → 验证 → 执行')}</span></div><div className="relation-tools">{tools.map(tool=><button data-control="row" key={tool.id} onClick={()=>onTool(tool.id)}><strong>{t(tool.name)}</strong><small>{tool.capabilities.map(value=>t(value)).join(' · ')}</small></button>)}</div><div className="relation-flow"><span>{t('数据资产与来源记录')}</span><ArrowUpRight/><span>{t('分析 / DFT 复核请求 / 复训')}</span><ArrowUpRight/><span>{t('回到下一轮任务')}</span></div><TaskCards onOpen={onTask}/></div>;
 }
-export function ToolPage({id,onTask,onNavigate,onPrepare,canPrepare,remoteResource,pinned=false,onTogglePin}:{id:string;remoteResource?:{name:string;open:()=>void};pinned?:boolean;onTogglePin?:(id:string)=>void;onTask:(id:string)=>void;onNavigate:(id:string)=>void;onPrepare:(id:string,calculator?:'nep-noselect'|'vasp'|'ml-nep'|'train-nep'|'qe'|'qe-relax'|'qe-training'|'qe-training-relax'|'tblite'|'xtb'|'binary-emt'|'mattersim-noselect'|'mattersim-relax'|'kim'|'chgnet'|'chgnet-relax'|'lammps'|'lammps-eam'|'ternary-summary'|'quip'|'gap'|'ani'|'pressure'|'dftb')=>void;canPrepare:boolean}){
- const [calculator,setCalculator]=useState<'emt'|'nep-noselect'|'vasp'>('emt');
+export function ToolPage({id,onTask,onNavigate,onPrepare,magusScope,remoteResource,prepareUnavailable,pinned=false,onTogglePin}:{id:string;magusScope?:string;remoteResource?:{name:string;open:()=>void};pinned?:boolean;onTogglePin?:(id:string)=>void;onTask:(id:string)=>void;onNavigate:(id:string)=>void;onPrepare:(engine:string)=>void;prepareUnavailable?:string}){
  const tool=tools.find(v=>v.id===id)!;if(!tool)return null;
  return <div className="page tool-page"><div className="page-heading"><h1><Tooltip content={t(tool.description)}>{t(tool.name)}</Tooltip></h1>
   {onTogglePin&&<Button type="button"  data-control="choice" data-testid="pin-tool" aria-pressed={pinned} onClick={()=>onTogglePin(id)}>
    <Pin size={15} aria-hidden="true"/>{t('固定到常用工具')}
   </Button>}</div>
   {id==='magus'?<>
-   <p>{t(tool.description)}</p>
-   {remoteResource?<section className="card"><h2>{remoteResource.name}</h2><button type="button" className="button primary" data-testid="magus-open-selected-resource" onClick={remoteResource.open}>{t('在此资源选择 MAGUS 功能和队列')}</button></section>:<>
-   <h2>{t('本地作业草稿')}</h2>
-   {!canPrepare&&<p className="muted">{t('连接本地 WSL 并选择计算项目后，即可准备草稿。')}</p>}
-   <label>{t('计算与搜索的输入模板')}<select data-testid="magus-calculator" value={calculator} onChange={e=>setCalculator(e.currentTarget.value as typeof calculator)}><option value="emt">EMT</option><option value="nep-noselect">{t('已有 NEP 势（nep-noselect）')}</option><option value="vasp">VASP · DFT</option></select></label>
-   {calculator==='vasp'&&<p>{t('选择已获许可的 VASP 环境。作业使用自己的 INCAR；执行程序与 PAW 势库在计算资源中配置。')}</p>}
-   {calculator==='nep-noselect'&&<p>{t('选择与势文件元素匹配的结构。在配置中指定 calculator: nep-noselect、jobPrefix: NEP、mode: serial，并在草稿中绑定势文件。')}</p>}
-   <div className="button-row" data-testid="magus-draft-actions">{tool.engines.map((engine,index)=><button type="button" className="button" key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine,calculator!=='emt'&&['magus.search','magus.calculate'].includes(engine)?calculator:undefined)} title={engine}>{t(tool.capabilities[index])}</button>)}</div>
-   <button className="button" disabled={!canPrepare} data-testid="magus-dftb" onClick={()=>onPrepare('magus.calculate','dftb')}>DFTB+ · H/C · SCC</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-pressure" onClick={()=>onPrepare('magus.calculate','pressure')}>EMT / LJ · {t('外压与单点焓')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-ani" onClick={()=>onPrepare('magus.calculate','ani')}>ANI-1ccx · {t('分子单点计算')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-gap" onClick={()=>onPrepare('magus.calculate','gap')}>QUIP · GAP distance_2b · {t('固定势单点计算')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-quip" onClick={()=>onPrepare('magus.calculate','quip')}>QUIP · Stillinger–Weber · {t('固定势单点计算')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-ternary" onClick={()=>onPrepare('magus.summary','ternary-summary')}>{t('焓凸包与结构导出（2–4 个端元）')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-lammps-eam" onClick={()=>onPrepare('magus.calculate','lammps-eam')}>LAMMPS · EAM/alloy · {t('固定势单点计算')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-lammps" onClick={()=>onPrepare('magus.calculate','lammps')}>LAMMPS · lj/cut · {t('固定势单点计算')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-chgnet" onClick={()=>onPrepare('magus.calculate','chgnet')}>CHGNet · {t('固定势单点计算')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-chgnet-relax" onClick={()=>onPrepare('magus.calculate','chgnet-relax')}>CHGNet · {t('固定势结构弛豫')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-kim-search" onClick={()=>onPrepare('magus.search','kim')}>OpenKIM · {t('结构搜索')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-kim" onClick={()=>onPrepare('magus.calculate','kim')}>OpenKIM · {t('已安装的势模型')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-mattersim-relax" onClick={()=>onPrepare('magus.calculate','mattersim-relax')}>MatterSim · {t('固定势结构弛豫')} · GPU</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-mattersim" onClick={()=>onPrepare('magus.calculate','mattersim-noselect')}>MatterSim · {t('固定势单点计算')} · GPU</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-binary-emt" onClick={()=>onPrepare('magus.search','binary-emt')}>EMT · {t('二元变组成搜索')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-xtb" onClick={()=>onPrepare('magus.calculate','xtb')}>xTB · {t('分子计算')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-tblite" onClick={()=>onPrepare('magus.calculate','tblite')}>TBLite · {t('紧束缚计算')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-tblite-search" onClick={()=>onPrepare('magus.search','tblite')}>TBLite · {t('结构搜索')}</button>
-    <button className="button" disabled={!canPrepare} data-testid="magus-qe-search" onClick={()=>onPrepare('magus.search','qe-relax')}>Quantum ESPRESSO · {t('结构搜索')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-qe-relax" onClick={()=>onPrepare('magus.calculate','qe-relax')}>Quantum ESPRESSO · {t('固定晶胞离子弛豫')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-qe-scf" onClick={()=>onPrepare('magus.calculate','qe')}>Quantum ESPRESSO · SCF</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-ml-search" onClick={()=>onPrepare('magus.search','ml-nep')}>{t('ML 搜索 · 使用已有势（search -m）')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-qe-training-relax" onClick={()=>onPrepare('magus.search','qe-training-relax')}>{t('ML 搜索 · QE 弛豫末态与 GPU 训练')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-qe-training" onClick={()=>onPrepare('magus.search','qe-training')}>{t('ML 搜索 · QE 标注与 GPU 训练')}</button>
-   <button className="button" disabled={!canPrepare} data-testid="magus-train-search" onClick={()=>onPrepare('magus.search','train-nep')}>{t('ML 搜索 · 在 GPU 上训练新 NEP 势')}</button>
-    <AimlabSourcesPanel/></>}
-   <p>{t('在计算资源中选择 SSH 资源，打开「配置资源工具 → MAGUS」以选择环境、队列和输入。')} <button className="text-button" onClick={()=>onNavigate('compute-resources')}>{t('计算资源')}</button></p>
-   </>:<><Notice compact announce={false} >{t(tool.id==='hamiltonian'?(canPrepare?'在任务草稿中选择输入文件。训练、评估、重构的 prediction 分别为 0、1、2。':'连接作业服务并打开项目后即可准备 HotHam 任务。'):tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice><div className="tool-capabilities">{id!=='hamiltonian'&&tool.capabilities.map(v=><span className="tag" key={v}>{t(v)}</span>)}</div><div className="button-row">{tool.page!==tool.id||['training','assets'].includes(id)?<Button  onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</Button>:null}{id==='hamiltonian'&&tool.engines.map((engine,index)=><Button key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)}>{t(tool.capabilities[index])}</Button>)}{id!=='hamiltonian'&&tool.engines.length>0&&<Disclosure className="tool-direct" summary={<>{t('直接准备引擎输入（高级）')}</>}><div className="button-row">{tool.engines.map(engine=><Button  key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)}>{engine}</Button>)}</div></Disclosure>}</div></>}<div className="section-heading"><h3>{t('这个工具参与的任务')}</h3></div><div className="tool-task-links">{tasks.filter(task=>task.tools.includes(id)).map(task=><button data-control="row" key={task.id} onClick={()=>onTask(task.id)}><GitBranch size={15}/><span>{t(task.title)}</span><ArrowUpRight size={15}/></button>)}</div></div>;
+   <MagusDraftTemplates key={magusScope} scope={magusScope||'scratch'}/>
+   <AimlabSourcesPanel/>
+   {remoteResource?<button type="button" className="button primary" data-testid="magus-open-selected-resource" onClick={remoteResource.open}>{t('在此资源选择 MAGUS 功能和队列')} · {remoteResource.name}</button>:<button type="button" className="button" onClick={()=>onNavigate('compute-resources')}>{t('选择 SSH 计算资源')}</button>}
+  </>:<>
+  <Notice compact announce={false}>{t(id==='hamiltonian'?'在任务草稿中选择输入文件。训练、评估、重构的 prediction 分别为 0、1、2。':tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice>
+  {id!=='hamiltonian'&&<div className="tool-capabilities">{tool.capabilities.map(value=><span className="tag" key={value}>{t(value)}</span>)}</div>}
+  {(tool.page!==id||['training','assets'].includes(id))&&<div className="button-row"><Button onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</Button></div>}
+  {id==='hamiltonian'?<div className="button-row">{tool.engines.map((engine,index)=><Button key={engine} data-testid={'prepare-engine-'+engine} disabled={!!prepareUnavailable} disabledReason={prepareUnavailable} onClick={()=>onPrepare(engine)}>{t(tool.capabilities[index])}</Button>)}</div>:
+   tool.engines.length>0&&<Disclosure className="tool-direct" summary={t('直接准备引擎输入（高级）')}><div className="button-row">{tool.engines.map(engine=><Button key={engine} data-testid={'prepare-engine-'+engine} disabled={!!prepareUnavailable} disabledReason={prepareUnavailable} onClick={()=>onPrepare(engine)}>{engine}</Button>)}</div></Disclosure>}
+  </>}
+  <div className="section-heading"><h3>{t('这个工具参与的任务')}</h3></div>
+  <div className="tool-task-links">{tasks.filter(task=>task.tools.includes(id)).map(task=><button data-control="row" key={task.id} onClick={()=>onTask(task.id)}><GitBranch size={15} aria-hidden="true"/><span>{t(task.title)}</span><ArrowUpRight size={15} aria-hidden="true"/></button>)}</div>
+ </div>;
 }
 export function WorkflowPage({taskId,initial,onSaved,onAgent,onTool,onError}:{taskId:string;initial?:Plan;onSaved:(v:Plan,options:{navigate:boolean})=>void;onAgent:(text:string)=>void;onTool:(id:string)=>void;onError:(e:unknown)=>void}){
  const toast=useToast();

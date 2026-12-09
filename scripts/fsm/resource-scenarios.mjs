@@ -80,21 +80,20 @@ export async function resourceScenarios(check) {
     assert.equal(await alert.count(),0);
     assert.equal(await page.evaluate(()=>window.__test.connectionLoad.reads),3);
   });
-  await check('fsm-ops-wsl-save-discards-late-connection-list',async page=>{
+  await check('fsm-ops-ssh-save-discards-late-connection-list',async page=>{
     await page.evaluate(()=>{
       localStorage.setItem('studio.section','home');
-      const original=window.studio.invoke,fixture=window.__test.lateWslList={reads:0,writes:[]};
-      const current={id:'saved-local',version:1,kind:'wsl',name:'Original WSL name',distribution:'Fixture Linux',root:'/fixture',port:8767,intent:'existing'};
+      const original=window.studio.invoke,fixture=window.__test.lateSshList={reads:0,writes:[]};
+      const current={id:'saved-remote',version:1,kind:'ssh',name:'Original SSH name',host:'original.fixture.invalid',port:22,username:'owner',ssh_client:'ssh.exe',mode:'interactive'};
       const listing={profiles:[current],defaults:{ssh_client:'ssh.exe'}};
       window.studio.invoke=async(method,data)=>{
         if(method==='compute.profiles.list'){
-          if(++fixture.reads===1)return listing;
+          if(++fixture.reads===1)return listing;if(fixture.reads>2)return {profiles:[fixture.saved],defaults:listing.defaults};
           return new Promise(resolve=>{fixture.deliverOldList=()=>resolve(listing);});
         }
-        if(method==='compute.profiles.inventory')return {distributions:[current.distribution]};
         if(method==='compute.profiles.save'){
           fixture.writes.push(data);
-          return {...current,name:data.name,version:2};
+          return fixture.saved={...current,name:data.name,version:2};
         }
         return original(method,data);
       };
@@ -103,27 +102,27 @@ export async function resourceScenarios(check) {
     const open=page.getByTestId('unified-compute-entry');await open.waitFor();assert.equal(await open.count(),1);await open.click();
     const chooser=page.getByTestId('compute-resource-manager');
     const refresh=chooser.getByRole('button',{name:'刷新连接列表',exact:true});
-    const edit=chooser.getByRole('button',{name:'编辑连接 Original WSL name',exact:true});
+    const edit=chooser.getByRole('button',{name:'编辑连接 Original SSH name',exact:true});
     await edit.waitFor();assert.equal(await refresh.count(),1);await refresh.click();
-    await page.waitForFunction(()=>typeof window.__test.lateWslList.deliverOldList==='function');
+    await page.waitForFunction(()=>typeof window.__test.lateSshList.deliverOldList==='function');
     assert.equal(await edit.count(),1);await edit.click();
-    await chooser.getByTestId('compute-profile-name').fill('Confirmed WSL name');
+    await chooser.getByTestId('compute-profile-name').fill('Confirmed SSH name');
     const save=chooser.getByRole('button',{name:'保存连接',exact:true});assert.equal(await save.count(),1);await save.click();
-    const saved=chooser.locator('[data-profile-id="saved-local"][data-profile-version="2"]');
-    await saved.getByText('Confirmed WSL name',{exact:true}).waitFor();
-    await captureTransition(page,{from:'ops.chooser',to:'ops.chooser',button:'较早的连接列表返回',when:'已有 WSL 保存回执，随后收到保存前发出的连接列表。',action:async()=>{
+    const saved=chooser.locator('[data-profile-id="saved-remote"][data-profile-version="2"]');
+    await saved.getByText('Confirmed SSH name',{exact:true}).waitFor();
+    await captureTransition(page,{from:'ops.chooser',to:'ops.chooser',button:'较早的连接列表返回',when:'已有 SSH 保存回执，随后收到保存前发出的连接列表。',action:async()=>{
       await page.evaluate(async()=>{
-        window.__test.lateWslList.deliverOldList();
+        window.__test.lateSshList.deliverOldList();
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       });
       assert.equal(await saved.isVisible(),true,'Do not replace the acknowledged version with an earlier list');
     }});
-    assert.equal(await chooser.getByText('Original WSL name',{exact:true}).count(),0);
+    assert.equal(await chooser.getByText('Original SSH name',{exact:true}).count(),0);
     assert.equal(await refresh.isEnabled(),true);
-    assert.deepEqual(await page.evaluate(()=>window.__test.lateWslList.writes),[
-      {id:'saved-local',expectedVersion:1,kind:'wsl',name:'Confirmed WSL name',distribution:'Fixture Linux',root:'/fixture',port:8767,intent:'existing'},
+    assert.deepEqual(await page.evaluate(()=>window.__test.lateSshList.writes),[
+      {id:'saved-remote',expectedVersion:1,kind:'ssh',name:'Confirmed SSH name',host:'original.fixture.invalid',port:22,username:'owner',ssh_client:'ssh.exe',mode:'interactive',identity_file:'',proxy_jump:[],via:[]},
     ]);
-    assert.equal(await page.evaluate(()=>window.__test.lateWslList.reads),2);
+    assert.equal(await page.evaluate(()=>window.__test.lateSshList.reads),3);
   });
   await check('fsm-ops-hidden-terminal-and-borrowed-service',async page=>{
     await page.evaluate(()=>{localStorage.setItem('studio.agent','false');return window.renderTest('App');});
@@ -167,16 +166,17 @@ export async function resourceScenarios(check) {
         if(method==='compute.sshService.status')return {schemaVersion:2,connectionId:data.connectionId,status:'idle',workflowReady:false,serviceActive:false};
         return previous(method,data);
       };
-      return window.renderTest('SharedTerminalPanel',{visible:true,canShare:true,request:{kind:'ssh',nonce:'fixture',profileId:'fixture-profile',version:1,profileName:'原连接示例'},onError(){}});
+      return window.renderTest('SharedTerminalPanel',{visible:true,canShare:true,provider:'codex',onError(){}});
     });
-    const edge=edges(page),more=page.getByTestId('ssh-more'),state=page.getByTestId('ssh-connection-status');
-    await waitGate(page,'list');
-    await edge('term.ssh.listing','term.ssh.choose','发现多个打开的连接',async()=>{await finish(page,'list');await page.getByText('在“更多”中选择已打开的连接。',{exact:true}).waitFor();});
-    await edge('term.ssh.choose','term.ssh.more','更多',async()=>{await more.press('Enter');await page.getByText('已打开的终端',{exact:true}).waitFor();});
-    await edge('term.ssh.more','term.ssh.authenticated','选择已打开的连接',async()=>{await page.getByRole('button',{name:/终端 2/}).click();await page.getByTestId('ssh-publish-resource').waitFor();});
-    await more.press('Enter');await page.getByTestId('ssh-connection-close').click();
-    await edge('term.ssh.closingConfirm','term.ssh.closing','断开主连接',async()=>{await page.getByTestId('ssh-connection-close-confirm').click();await waitGate(page,'disconnect');});
-    await edge('term.ssh.closing','term.ssh.closed','原连接已确认关闭',async()=>{await finish(page,'disconnect');await state.and(page.locator('[data-state=closed]')).waitFor();});
+    await waitGate(page,'list');await finish(page,'list');
+    const deck=page.getByTestId('terminal-session-tabs'),tab=id=>deck.locator(`[data-terminal-key=${JSON.stringify(JSON.stringify(['managed',id,'connection',null]))}]`);
+    const one=tab('session-A'),two=tab('session-B');await two.waitFor();await two.click();
+    await page.waitForFunction(()=>document.querySelector('[data-terminal-key][aria-selected="true"]')?.dataset.terminalKey===JSON.stringify(['managed','session-B','connection',null]));
+    await captureState(page,'term.ssh.authenticated','按底部标签选中原已认证主连接，不开新连接');
+    await page.getByTestId('ssh-more').click();await page.getByTestId('ssh-connection-close').click();
+    await edges(page)('term.ssh.closingConfirm','term.ssh.closing','断开主连接',async()=>{await page.getByTestId('ssh-connection-close-confirm').click();await waitGate(page,'disconnect');});
+    await finish(page,'disconnect');await two.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.querySelector('[data-terminal-key][aria-selected="true"]')?.dataset.terminalKey===JSON.stringify(['managed','session-A','connection',null]));assert.equal(await one.isVisible(),true);
     assert.deepEqual(await page.evaluate(()=>window.__test.sshSelect.closed),['session-B']);
   });
   for (const mode of ['interactive','key']) await check('fsm-ops-private-auth-'+mode,async page=>{
@@ -248,34 +248,28 @@ export async function resourceScenarios(check) {
     await page.evaluate(()=>{
       const gates=window.__fsmGates={},gate=name=>new Promise(resolve=>gates[name]=resolve);
       const original=window.studio.invoke;
-      const session={sessionId:'fixture-local',name:'示例本地终端',kind:'local',mode:'interactive',owner:'human',ownerEpoch:1,alive:true,status:'running',sequence:0};
-      let open=false,attempt=0;
+      const session={sessionId:'fixture-shared-ssh',name:'原 SSH 终端',kind:'ssh',mode:'interactive',owner:'human',ownerEpoch:1,alive:true,status:'running',sequence:0};
+      let open=true;
       window.studio.invoke=async(method,data)=>{
-        if(method==='compute.sshService.status')return {schemaVersion:2,status:'disconnected',serviceActive:false,workflowReady:false};
+        if(method==='compute.sshConnection.list')return {connections:[]};
+        if(method==='compute.sshService.status')return {schemaVersion:2,status:'disconnected',serviceActive:false};
         if(method==='sharedTerminal.list')return {sessions:open?[{...session}]:[]};
-        if(method==='sharedTerminal.open'){await gate('open');if(++attempt===1)throw Error('terminal_recovery_required');open=true;return {...session};}
-        if(method==='sharedTerminal.read')return {...session,cursor:1,output:data.cursor?'':'Isolated sample terminal.\r\n',dropped:false};
+        if(method==='sharedTerminal.open')throw Error('Selecting an existing tab must never open a terminal');
+        if(method==='sharedTerminal.read')return {...session,cursor:1,output:data.cursor?'':'Isolated sample terminal.',dropped:false};
         if(method==='sharedTerminal.resize')return {accepted:true};
         if(method==='sharedTerminal.owner'){await gate('handoff');session.owner=data.owner;session.ownerEpoch++;return {...session};}
-        if(method==='sharedTerminal.close'){await gate('close');open=false;return {};}
+        if(method==='sharedTerminal.close'){await gate('close');open=false;return {closed:true,sessionId:session.sessionId};}
         return original(method,data);
       };
       document.getElementById('root').style.cssText='height:320px;max-width:900px;margin:20px auto';
       return window.renderTest('SharedTerminalPanel',{visible:true,canShare:true,onError(){}});
     });
-    const panel=page.getByTestId('shared-terminal-panel'),edge=edges(page),menu=panel.locator('.shared-terminal-menu>summary'),open=panel.locator('.shared-terminal-menu').getByRole('button',{name:'打开本地交互终端',exact:true});
-    await edge('term.shared.empty','term.shared.menu','会话操作',async()=>{await menu.click();await open.waitFor();});
-    await edge('term.shared.menu','term.shared.opening','打开本地交互终端／刷新会话列表',async()=>{await open.click();await waitGate(page,'open');});
-    await edge('term.shared.opening','term.shared.recovery','原会话需核对',async()=>{await finish(page,'open');await panel.getByTestId('shared-terminal-recovery').waitFor();});
-    await edge('term.shared.recovery','term.shared.opening','保留原会话，另开新连接／另开新终端',async()=>{await panel.getByTestId('shared-terminal-recovery-new').click();await waitGate(page,'open');});
-    const handoff=panel.getByTestId('shared-terminal-handoff');
-    await edge('term.shared.opening','term.shared.human','会话可用并附加',async()=>{await finish(page,'open');await handoff.waitFor();});
-    for(const [from,to,button,receipt,label] of [['human','agent','交给 Agent／登录完成，交给 Agent','交给 Agent','由 Agent 操作'],['agent','human','我来操作','交回用户','由你操作']]){
-      await edge('term.shared.'+from,'term.shared.ownership',button,async()=>{await handoff.click();await waitGate(page,'handoff');});
-      await edge('term.shared.ownership','term.shared.'+to,receipt,async()=>{await finish(page,'handoff');await panel.getByText(label,{exact:true}).waitFor();});
-    }
-    await edge('term.shared.human','term.shared.ending','关闭当前 SSH 终端／结束此 SSH 会话／关闭终端',async()=>{await panel.getByTestId('shared-terminal-disconnect').click();await waitGate(page,'close');});
-    await edge('term.shared.ending','term.shared.empty','结束成功',async()=>{await finish(page,'close');await handoff.waitFor({state:'detached'});});
+    const panel=page.getByTestId('shared-terminal-panel'),tab=page.getByRole('tab',{name:/原 SSH 终端/});await tab.click();
+    const handoff=panel.getByTestId('shared-terminal-handoff');await handoff.waitFor();
+    for(const label of ['由 Agent 操作','由你操作']){await handoff.click();await waitGate(page,'handoff');await finish(page,'handoff');await panel.getByText(label,{exact:true}).waitFor();}
+    await panel.getByTestId('shared-terminal-disconnect').click();await waitGate(page,'close');await finish(page,'close');
+    await tab.waitFor({state:'detached'});await panel.getByTestId('terminal-empty').waitFor();
+    await captureState(page,'term.shared.empty','已关闭该 SSH 终端；没有其余可见标签。');
   });
 
   await check('fsm-ops-accounts-and-cli',async page=>{

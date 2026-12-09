@@ -1,3 +1,4 @@
+import {selectFixtureConversation} from './fixtures/frontend-conversation.mjs';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -146,32 +147,39 @@ export async function frontendWorkflowExperienceCases({check,out}){
    }]);
   });
  });
- await check('workflow-experience-entry-summary-direct-field-and-review-links',async page=>{
+ await check('workflow-experience-module-cards-direct-edit-and-secondary-locator',async page=>{
   await page.evaluate(async()=>{
    const {default:roadmap}=await import('/tests/fixtures/workflow-roadmap.json');
-   const task={id:'workflow-overview-fixture',name:'Saved sampling plan',artifacts:[],updatedAt:1,roadmap,
+   const task={id:'workflow-module-fixture',name:'Saved sampling plan',artifacts:[],updatedAt:1,roadmap,
     parameters:{engine:'gpumd.md',structure:{file:'/fixture/snapshot.xyz',elements:['Cu','Ni'],atom_count:128},potential_file:'/fixture/nep.txt',dynamics:{temperature_K:310}},
-    steps:[{id:'run-setup',title:'计算输入',fields:[{key:'control_file',label:'控制文件',type:'file',required:true},{key:'native.options',label:'原生控制选项',type:'object',required:true,advanced:true}]}],
+    steps:[{id:'run-setup',title:'计算输入',fields:[{key:'structure.file',label:'结构文件',type:'file',required:true,display:{priority:90,advanced:false}},{key:'native.options',label:'原生控制选项',type:'object',required:true,display:{priority:10,advanced:true}}]}],
     missingFields:['核对拟用的计算队列。']};
    return window.renderTest('AgentTaskPage',{worker:false,task,environments:[],onError:()=>{},onRefresh:()=>{}});
   });
-  const summary=page.getByTestId('workflow-entry-summary'),parameters=page.getByTestId('workflow-key-parameters');
-  assert.match(await summary.innerText(),/分子动力学原子轨迹/);assert.match(await summary.innerText(),/热力学时间序列 · 待确认/);
-  assert.match(await parameters.innerText(),/snapshot\.xyz[\s\S]*Cu, Ni[\s\S]*128[\s\S]*nep\.txt[\s\S]*310/);
-  assert.equal(await summary.evaluate(element=>element.previousElementSibling?.getAttribute('data-testid')),'workflow-pinned-heading');
-  await snapshot(page,'workflow-entry-summary');
+  const modules=page.getByRole('region',{name:'模块步骤与参数'}),card=modules.locator('[data-task-step="run-setup"]'),preview=card.getByTestId('module-field-preview');
+  assert.match(await preview.innerText(),/结构文件[\s\S]*snapshot\.xyz/);assert.doesNotMatch(await preview.innerText(),/原生控制选项/);
+  assert.equal(await page.getByTestId('workflow-entry-summary').count(),0);
+  assert.equal(await modules.evaluate(element=>element.previousElementSibling?.getAttribute('data-testid')),'workflow-pinned-heading');
+  await snapshot(page,'workflow-module-previews');
   await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'只看缺项 / 搜索流程参数',action:async()=>{
     await page.getByLabel('只看缺项').check();await page.getByLabel('搜索流程参数').fill('hidden by query');assert.equal(await page.locator('.visual-flow-step').count(),0);
   }});
-  const blocker=summary.getByRole('button',{name:'原生控制选项',exact:true});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点关键参数',action:async()=>{
+  const blocker=modules.getByRole('button',{name:/^定位缺项/});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点推荐参数',action:async()=>{
     await blocker.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='native.options');
   }});
   assert.equal(await page.locator('[data-field="native.options"] textarea').isVisible(),true);
+   assert.equal(await card.locator('.advanced-field-group').evaluate(element=>element.open),true);
+   assert.equal(await preview.count(),0);
+   assert.equal(await card.locator('[data-field="structure.file"] .aml-field-control button').isVisible(),true);
+   await card.locator('.visual-step-heading').click();
+   await preview.getByRole('button',{name:/结构文件/}).click();
+   await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='structure.file');
+   assert.equal(await card.locator('.advanced-field-group').evaluate(element=>element.open),false);
   assert.equal(await page.getByLabel('搜索流程参数').inputValue(),'');assert.equal(await page.getByLabel('只看缺项').isChecked(),false);
-  await summary.getByRole('button',{name:'待确认事项 · 1',exact:true}).click();
+  await page.getByTestId('workflow-requirements').click();
   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='workflow-requirements');
-  assert.match(await page.getByTestId('workflow-requirements').innerText(),/核对拟用的计算队列/);
+  assert.match(await modules.locator('.workflow-requirements[open]').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
  });
  await check('workflow-experience-magus-directory-and-drafts',async page=>{
@@ -303,9 +311,9 @@ export async function frontendWorkflowExperienceCases({check,out}){
   for(const [width,layout] of [[1366,'new'],[1024,'old']]){
    await page.setViewportSize({width,height:768});
    await page.evaluate(layout=>window.openTrainingDraft(layout),layout);
-   const entry=page.getByTestId('workflow-entry-summary');
+   const missingEntry=page.getByRole('button',{name:/^定位缺项/});
    const flow=page.getByTestId('visual-flow');
-   await entry.getByRole('button',{name:'初始检查点',exact:true}).click();
+   await missingEntry.click();
    const required=flow.locator('[data-field="training.required_file"]');
    await required.locator('button:focus').waitFor();
    const config=flow.locator('[data-field="training.config"]');
@@ -317,6 +325,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await row.getByText('完整路径',{exact:true}).click();
    assert.equal(await row.getByRole('textbox',{name:'文件路径 · input.yaml'}).inputValue(),'/fixture/train/input.yaml');
    const reference=flow.locator('[data-field="provenance.raw_file"]');
+    if(!await reference.isVisible())await reference.locator('xpath=ancestor::details[contains(@class,"advanced-field-group")][1]').locator(':scope > summary').click();
    assert.equal(await reference.getByText('仅供参考',{exact:true}).isVisible(),true);
    const validation=flow.locator('[data-field="training.validation_file"]').locator('.parameter-file');
    await validation.getByText('完整路径',{exact:true}).click();
@@ -325,10 +334,13 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await training.getByText('完整路径',{exact:true}).click();
    assert.equal(await training.getByRole('textbox',{name:'文件路径 · data.xyz'}).inputValue(),'/fixture/training/data.xyz');
    await flow.getByRole('button',{name:/优化器与损失/}).click();
+    const tuning=flow.locator('[data-task-step="parameters-tuning"]'),secondary=tuning.locator('.advanced-field-group');
+    if(await secondary.count())await secondary.locator(':scope > summary').click();
    assert.equal(await flow.getByText('优化器类型',{exact:true}).isVisible(),true);
    assert.equal(await flow.getByText('学习率',{exact:true}).isVisible(),true);
    const manifest=flow.locator('[data-field="files"]');
-   if(!await manifest.isVisible())await flow.getByRole('button',{name:/文件参数/}).click();
+   if(!await manifest.count())await flow.getByRole('button',{name:/文件参数/}).click();
+    if(!await manifest.isVisible())await manifest.locator('xpath=ancestor::details[contains(@class,"advanced-field-group")][1]').locator(':scope > summary').click();
    const manifestConfig=manifest.locator('.parameter-file').filter({hasText:'input.yaml'});
    assert.match(await manifestConfig.innerText(),/训练配置/);
    assert.equal(await manifestConfig.getByRole('button').count(),0);
@@ -345,7 +357,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    assert.deepEqual(saved.task.parameters.files,['/fixture/training/data.xyz','/fixture/validation/data.xyz','/fixture/review/input-v2.yaml']);
    assert.deepEqual(saved.task.manualEdits,{files:2,'training.config':2});
    await page.evaluate(layout=>window.openTrainingDraft(layout,true),layout);
-   await entry.getByRole('button',{name:'初始检查点',exact:true}).click();
+   await missingEntry.click();
    await config.locator('.aml-field-label').filter({hasText:'训练配置'}).waitFor();
    await config.getByText('已手动修改',{exact:true}).waitFor();
    assert.equal(await config.locator('.parameter-file-name strong').innerText(),'input-v2.yaml');
@@ -364,42 +376,63 @@ export async function frontendWorkflowExperienceCases({check,out}){
   }
  });
  await check('workflow-experience-hamiltonian-directory-opens-native-drafts',async page=>{
-  const routes=[
-   ['数据集生成','hotham.datasets','generate_dataset.py'],
-   ['模型训练','hotham.train','hotham-input.yaml'],
-   ['独立评估','hotham.eval','hotham-input.yaml'],
-   ['哈密顿量重构','hotham.export','hotham-input.yaml'],
-   ['能带与 DOS','hotham.diagonalize','diagonal.py'],
-  ];
-  await page.evaluate(engines=>{
-   window.__test.workerStatus={status:'connected',checkedAt:1};
-   window.__test.project.policy.engines=engines;
+  await selectFixtureConversation(page,'project');
+  await page.evaluate(()=>{
+   const f=window.__test,original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.run.prepare'){
+     f.calls.push({method,data});
+     return new Promise((_,reject)=>{f.rejectToolDraft=()=>reject(Error('Synthetic fixture permission denied'));});
+    }
+    return original(method,data);
+   };
    return window.renderTest('App');
-  },routes.map(([,engine])=>engine));
-  await page.locator('nav').getByTestId('navigate-tools').click();
-  const computeGroup = page.getByTestId('tools-directory').locator('section').filter({
-   has: page.getByRole('heading',{name:'计算与建模',exact:true})
   });
-  await computeGroup.getByTestId('open-tool-hamiltonian').click();
-  const detail = page.locator('.tool-page');
-  await detail.getByRole('heading',{name:'机器学习哈密顿量',exact:true}).waitFor();
-  assert.equal(await detail.getByRole('button',{name:'数据集生成',exact:true}).isDisabled(),true);
-  await page.getByTestId('open-project-selector').click();
-  await page.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();
-  for(const [label,engine,input] of routes){
-   await detail.getByRole('button',{name:label,exact:true}).click();
-   const draft=page.getByRole('dialog',{name:'高级：原生计算草稿'});
-   assert.equal(await draft.getByRole('combobox').filter({has:page.locator('option[value="hotham.train"]')}).inputValue(),engine);
-   await page.waitForFunction(engine=>JSON.parse(document.querySelector('[role="dialog"] .json-input')?.value||'{}').engine===engine,engine);
-   const spec=JSON.parse(await draft.locator('textarea').inputValue());
-   assert.equal(spec.engine,engine);assert.deepEqual(spec.inputs,{[input]:''});
+  const home=page.locator('nav:visible').getByTestId('navigate-home');await home.click();
+  await page.getByTestId('tools-directory').getByTestId('open-tool-hamiltonian').click();
+  const detail=page.locator('.tool-page');await detail.getByRole('heading',{name:'机器学习哈密顿量',exact:true}).waitFor();
+  const drafts=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='conversation.run.prepare'));
+  const draft=page.getByTestId('tool-native-draft'),json=draft.locator('textarea');
+  for(const [label,id,input] of [['数据集生成','hotham.datasets','generate_dataset.py'],['模型训练','hotham.train','hotham-input.yaml'],['独立评估','hotham.eval','hotham-input.yaml'],['哈密顿量重构','hotham.export','hotham-input.yaml'],['能带与 DOS','hotham.diagonalize','diagonal.py']]){
+   const action=detail.getByTestId('prepare-engine-'+id);
+   assert.equal(await action.innerText(),label);await action.click();
+   const spec=JSON.parse(await json.inputValue());
+   assert.equal(spec.engine,id);assert.equal(spec.project_id,'project');assert.deepEqual(spec.inputs,{[input]:''});
+   assert.equal(await draft.getByRole('textbox',{name:'引擎',exact:true}).getAttribute('readonly'),'');
    assert.match(await draft.innerText(),/HotHam 作业的已授权源文件路径/);
-   await draft.press('Escape');
+   assert.deepEqual(await drafts(),[]);
+   if(id==='hotham.train'){
+    await json.fill(JSON.stringify({...spec,engine:'gpumd.md'}));await draft.getByRole('button',{name:'应用 JSON'}).click();
+    assert.equal(await json.getAttribute('aria-invalid'),'true');assert.equal(await draft.getByTestId('confirm-native-draft').getAttribute('aria-disabled'),'true');
+   }
+   await page.keyboard.press('Escape');await draft.waitFor({state:'detached'});
   }
-  assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute'||call.method==='worker.request'&&call.data.method==='POST'&&call.data.target?.startsWith('/api/run/')).length),0);
   await snapshot(page,'hamiltonian-tool');
-  await page.locator('nav').getByTestId('navigate-tools').click();
-  await page.getByTestId('open-tool-training').waitFor();
+  await detail.getByTestId('prepare-engine-hotham.datasets').click();
+  const confirmation=draft.getByTestId('confirm-native-draft');
+  const editable={...JSON.parse(await json.inputValue()),inputs:{'generate_dataset.py':'/fixture/authorized/generate_dataset.py'}};
+  await json.fill(JSON.stringify(editable));await draft.getByRole('button',{name:'应用 JSON'}).click();
+  assert.deepEqual(await drafts(),[]);
+  await confirmation.evaluate(button=>{button.click();button.click();});
+  await page.waitForFunction(()=>!!window.__test.rejectToolDraft);
+  assert.deepEqual((await drafts()).map(({data})=>data),[{conversationId:'codex:manual-check',spec:editable}]);
+  await page.evaluate(()=>window.__test.rejectToolDraft());
+  await page.getByTestId('global-diagnostic-toast').waitFor();
+  assert.match(await page.getByTestId('global-diagnostic-toast').textContent(),/Synthetic fixture permission denied/);
+  assert.deepEqual(JSON.parse(await json.inputValue()),editable);
+  // A worker epoch change leaves the typed file input intact, but cannot issue another request.
+  await page.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'studio/workerConnected'})));
+  await draft.getByText('会话或作业服务已变化，请重新打开草稿。',{exact:true}).waitFor();
+  assert.equal(await confirmation.isDisabled(),true);assert.equal((await drafts()).length,1);
+  await page.keyboard.press('Escape');await draft.waitFor({state:'detached'});
+  await home.click();await page.getByTestId('open-tool-training').click();
+  await detail.getByRole('button',{name:'打开已接入功能'}).click();
+  for(const id of ['nep.train','nep.eval','hotpp.train','hotpp.eval','hotpp.export']){
+   await page.getByTestId('prepare-engine-'+id).click();assert.equal(JSON.parse(await json.inputValue()).engine,id);
+   await page.keyboard.press('Escape');await draft.waitFor({state:'detached'});
+  }
+  assert.equal((await drafts()).length,1);
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.create','task.execute','worker.connect'].includes(c.method)||c.method==='worker.request'&&c.data.method==='POST'&&c.data.target?.startsWith('/api/run/')).length),0);
  });
  async function setup(page){await page.evaluate(async()=>{window.workflowFixtures=await import('/tests/fixtures/frontend-workflow-experience.mjs');window.workflowEvents=[];window.workflowErrors=[];document.getElementById('root').style.cssText='padding:24px;max-width:1000px;margin:auto;background:var(--bg);color:var(--text)';});}
  async function plan(page){await setup(page);await page.evaluate(async()=>{

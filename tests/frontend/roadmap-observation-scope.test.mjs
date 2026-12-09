@@ -9,7 +9,7 @@ const receipt = (id, description) => ({
   snapshot: {initial:{}, steps:[], goals:[], target:{environment_id:'fixture'}, original_request:description},
 });
 
-test('queue options and read errors follow the open project and cluster across roadmap edits', async () => {
+test('queue options and read errors follow the registered cluster through roadmap edits without a project', async () => {
   const reads=[], calls=[];
   const env=workflowExperienceEnvironment(async method=>{
     calls.push(method);
@@ -24,9 +24,11 @@ test('queue options and read errors follow the open project and cluster across r
     nodes:[{id:'step',label:'Step'}],environments:[],onRun(){}});
   const toggle=open=>h.id('roadmap-execution').props.onToggle({currentTarget:{open}});
   const message=text=>h.nodes().some(node=>h.text(node).includes(text));
-  const queues=clusterId=>({taskId:'roadmap',
-    clusters:[{id:clusterId,version:1,queue_targets:[{id:'q',queue:clusterId,enabled:true}]}],
-    projects:[{id:'project',policy:{cluster_queue_policies:{[clusterId]:{profile_version:1,new_submission_order:['q']}}}}]});
+  const queues=clusterId=>({taskId:'roadmap',clusters:[{id:clusterId,version:1,queue_targets:[
+    {id:'q',queue:clusterId,enabled:true,usage_class:'owned'},
+    {id:'p',queue:'priced',enabled:true,usage_class:'paid'},
+    {id:'off',queue:'disabled',enabled:false,usage_class:'owned'},
+    {id:'u',queue:'unknown',enabled:true,usage_class:'unknown'}]}]});
   try{
     toggle(true);await h.flush();
     h.props({revision:'r2'});await h.flush();
@@ -42,6 +44,8 @@ test('queue options and read errors follow the open project and cluster across r
     reads[1].resolve(queues('cluster-a'));await h.flush();
     const option=()=>h.nodes().find(node=>node.type==='option'&&node.props.value==='q');
     assert.equal(h.text(option()),'cluster-a · q');
+    assert.ok(h.nodes().some(node=>node.type==='option'&&node.props.value==='p'&&h.text(node).includes('付费')));
+    assert(!h.nodes().some(node=>node.type==='option'&&['off','u'].includes(node.props.value)));
     h.props({defaultEnvironment:'cluster-b'});
     assert.equal(option(),undefined);
     await h.flush();

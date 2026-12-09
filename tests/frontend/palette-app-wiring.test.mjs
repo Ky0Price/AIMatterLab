@@ -1,12 +1,12 @@
 import {conversationSelectionHarness} from "../helpers/conversation-selection-hooks.mjs";
 import test from'node:test';import assert from'node:assert/strict';import fs from'node:fs';import ts from'typescript';
 const file=new URL("../../frontend/app/App.tsx",import.meta.url),source=fs.readFileSync(file,'utf8'),ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),nodes=[];function walk(node){nodes.push(node);ts.forEachChild(node,walk);}walk(ast);const component=nodes.filter(n=>ts.isJsxSelfClosingElement(n)&&n.tagName.getText(ast)==='ConversationCommands');assert.equal(component.length,1);const attrs=Object.fromEntries(component[0].attributes.properties.filter(ts.isJsxAttribute).map(a=>[a.name.text,a.initializer?.expression?.getText(ast)]));
-test('three ordinary actions are confined to existing secondary command list; R4 generation preserved',()=>{let p=component[0].parent;while(p&&!(ts.isJsxElement(p)&&p.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.text==='className'&&a.initializer?.text==='command-list')))p=p.parent;assert(p);assert.equal(attrs.onNewConversation,'newConversation');const compute=nodes.find(n=>ts.isJsxSelfClosingElement(n)&&n.tagName.getText(ast)==='ComputeEnvironments');assert.equal(compute.attributes.properties.find(a=>a.name?.text==='workerGeneration').initializer.expression.getText(ast),'workerHydrationEpoch.current');});
+test('conversation actions are confined to existing secondary command list; R4 generation preserved',()=>{let p=component[0].parent;while(p&&!(ts.isJsxElement(p)&&p.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.text==='className'&&a.initializer?.text==='command-list')))p=p.parent;assert(p);assert.equal(attrs.onNewConversation,'newConversation');const compute=nodes.find(n=>ts.isJsxSelfClosingElement(n)&&n.tagName.getText(ast)==='ComputeEnvironments');assert.equal(compute.attributes.properties.find(a=>a.name?.text==='workerGeneration').initializer.expression.getText(ast),'workerHydrationEpoch.current');});
 test('App palette permits independent chats during replies and respects pending UI operations',()=>{
- const locks=['deleting','renaming','busy','imageSaving','modal','deleteTarget','renameTarget'];
+ const locks=['deleting','renaming','busy','imageSaving','modal','deleteTarget','renameTarget','groupDeleteTarget'];
  const expression=nodes.find(node=>ts.isVariableDeclaration(node)&&node.name.getText(ast)===attrs.blocked)?.initializer?.getText(ast)??attrs.blocked;
  const evaluate=new Function('agentBusy',...locks,'return ('+expression+');');
- const defaults=[false,false,false,false,'',null,null];
+ const defaults=[false,false,false,false,'',null,null,null];
  for(const agentBusy of [false,true]){
   assert.equal(evaluate(agentBusy,...defaults),false);
   for(const [index,lock] of locks.entries()){
@@ -15,7 +15,7 @@ test('App palette permits independent chats during replies and respects pending 
   }
  }
 });
-test('show-list wiring only reveals existing list and preserves conversation/editor/flow state',()=>{const calls=[],run=new Function('setModal','return ('+attrs.onShowConversations+');')((...a)=>calls.push(['modal',...a]));run();assert.deepEqual(calls,[['modal','history']]);});
+test('search command opens the shared conversation-search surface',()=>{assert.equal(attrs.onShowConversations,'openConversationSearch');});
 function newConversationHarness({agentBusy=false,editorDirty=false,confirm=true,mainAck=Promise.resolve({fresh:true})}={}){
  const calls=[],errors=[],openSeq={current:0},deploymentOpening={current:'original'};
  const h=conversationSelectionHarness({ports:{editorDirty,confirmReplace:()=>{calls.push(['confirm']);return confirm;},

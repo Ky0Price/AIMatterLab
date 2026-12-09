@@ -16,11 +16,25 @@ test('WorkspacePanel composes the real workflow panel and startup performs only 
 });
 
 test('real configuration reads expose the common target; create only saves metadata and exact frozen references',async()=>{
- const h=toolWorkflowsHarness();await selected(h);assert.equal(calls(h,'tools.configurations.read').length,0);assert.equal(node(h,'tool-workflow-create').props.disabled,true);h.change('步骤配置 step-1','configuration-A');await h.flush();assert.equal(node(h,'tool-workflow-create').props.disabled,true);h.change('步骤配置 step-2','configuration-A');await h.flush();assert.match(h.text(node(h,'tool-workflow-target')),/compute-project \/ environment-A/);h.change('工具组流程目录名','..escape');assert.equal(node(h,'tool-workflow-create').props.disabled,true);h.change('工具组流程目录名','cpu-sequence-1');h.click('tool-workflow-create');await h.flush();const value=calls(h,'tools.workflows.create')[0].data;assert.equal(value.task_id,'task-A');assert.equal(value.workspace_id,'workspace-A');assert.equal(value.group_version,h.data.groups.get('cpu-sequence').version);assert.deepEqual(value.configurations,[{step_id:'step-1',configuration_id:'configuration-A'},{step_id:'step-2',configuration_id:'configuration-A'}]);assert(!Object.hasOwn(value,'target'));assert(!Object.hasOwn(value,'policy'));assert.equal(calls(h,'tools.workflows.prepareStep').length,0);assert.equal(calls(h,'tools.workflows.executeStep').length,0);h.unmount();
+ const h=toolWorkflowsHarness();await selected(h);assert.equal(calls(h,'tools.configurations.read').length,0);assert.equal(node(h,'tool-workflow-create').props.disabled,true);h.change('步骤配置 step-1','configuration-A');await h.flush();assert.equal(node(h,'tool-workflow-create').props.disabled,true);h.change('步骤配置 step-2','configuration-A');await h.flush();assert.match(h.text(node(h,'tool-workflow-target')),/environment-A/);h.change('工具组流程目录名','..escape');assert.equal(node(h,'tool-workflow-create').props.disabled,true);h.change('工具组流程目录名','cpu-sequence-1');h.click('tool-workflow-create');await h.flush();const value=calls(h,'tools.workflows.create')[0].data;assert.equal(value.task_id,'task-A');assert.equal(value.workspace_id,'workspace-A');assert.equal(value.group_version,h.data.groups.get('cpu-sequence').version);assert.deepEqual(value.configurations,[{step_id:'step-1',configuration_id:'configuration-A'},{step_id:'step-2',configuration_id:'configuration-A'}]);assert.deepEqual(value.target,{target:'local',environment_id:'environment-A'});assert(!Object.hasOwn(value,'policy'));assert.equal(calls(h,'tools.workflows.prepareStep').length,0);assert.equal(calls(h,'tools.workflows.executeStep').length,0);h.unmount();
 });
 
 test('missing execution skill, wrong function or mixed-target configurations cannot release workflow creation',async()=>{
  for(const mode of ['inactive','function','target']){const h=toolWorkflowsHarness();const second=executionConfiguration(h.data.record,'configuration-B',mode==='target'?'different-environment':'environment-A');if(mode==='inactive'){second.status='stale';second.execution_skill=undefined;}if(mode==='function')second.functions=second.functions.map(feature=>({...feature,id:'another-function'}));h.data.configurations.set(second.configuration_id,second);await selected(h);h.change('步骤配置 step-1','configuration-A');await h.flush();h.change('步骤配置 step-2','configuration-B');await h.flush();assert.equal(node(h,'tool-workflow-create').props.disabled,true);assert.equal(calls(h,'tools.workflows.create').length,0);if(mode!=='target')assert.match(h.text(node(h,'tool-workflow-error')),/激活|不匹配/);h.unmount();}
+});
+
+test('tools installed for different requests can share the selected environment',async()=>{
+ const h=toolWorkflowsHarness();
+ const other=executionConfiguration(h.data.record,'configuration-B','environment-A');
+ other.target.project_id='installation-owner-B';
+ h.data.configurations.set(other.configuration_id,other);
+ await selected(h);
+ h.change('步骤配置 step-1','configuration-A');await h.flush();
+ h.change('步骤配置 step-2','configuration-B');await h.flush();
+ assert.equal(node(h,'tool-workflow-create').props.disabled,false);
+ h.click('tool-workflow-create');await h.flush();
+ assert.deepEqual(calls(h,'tools.workflows.create')[0].data.target,{target:'local',environment_id:'environment-A'});
+ h.unmount();
 });
 
 test('historical group reads remain exact and an unfrozen legacy record cannot create a workflow',async()=>{

@@ -1,4 +1,11 @@
+// The former directory page is now part of the workspace. Normalize saved and
+// incoming destinations without discarding tool details or other workspaces.
+export function workspaceSection(section){
+ return !section||section==='tools'?'home':section;
+}
+
 export function workspaceModule(section,engine=''){
+ section=workspaceSection(section);
  if(section.startsWith('tool:'))return section.slice(5);
  if(section.startsWith('task:'))return engine==='gpumd.neb'?'neb':engine.startsWith('pydyn.')||engine.startsWith('gpumd.')?'md':engine.startsWith('hotpp.')||engine.startsWith('nep.')?'training':engine.startsWith('pygas.')||engine==='bias.validate'?'pygas':'queue';
  if(section.startsWith('agent-task:')||section.startsWith('workflow:')||section.startsWith('plan:'))return 'workflow';
@@ -10,6 +17,5 @@ export function workspaceModule(section,engine=''){
 export function primaryDestination(section){
  if(section==='compute-resources')return section;
  if(section==='runs'||section.startsWith('task:')||section.startsWith('cluster-run:'))return 'runs';
- if(['tools','extensions','skills','relations','environments','ssh','bias','assets','viewer','training','activelearning'].includes(section)||section.startsWith('tool:'))return 'tools';
  return 'home';
 }

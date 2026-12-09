@@ -1,5 +1,5 @@
 import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
-import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
+import {managedComputeCapabilities,workflowDraftToolName} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {createHash} from 'node:crypto';
 import {observeAdapterInput,observeAdapterPromise,observeMcpInventory,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
@@ -79,7 +79,7 @@ function compatibilityFailure(cause,stage,version){
 
 export class CodexBridge extends EventEmitter {
   constructor({strictIsolation=false,isolationRoot,isolationDependencies={},launchDependencies={},host=codexRuntime,approvalMode=()=> 'manual'}={}) { super();Object.assign(this,{strictIsolation,isolationRoot,isolationDependencies,launchDependencies,host,approvalMode});this.lifecycle=0;this.isolationReady=false; this.pending = new Map(); this.requests = new Map(); this.next = 1; this.activeTurns=new Set();this.turnIds=new Map();this.settledTurns=new Set();this.threadModels=new Map(); }
-  managedApprovalEnabled(){return ['auto','full'].includes(this.approvalMode());}
+  managedApprovalEnabled(){return ['manual','auto','full'].includes(this.approvalMode());}
   connectionKey(executable,worker,config,options={}){
     return createHash('sha256').update(JSON.stringify([executable,worker?.url,worker?.tokens?.mcp,config,options.authenticationOnly===true,options.historyOnly===true,!!worker&&this.managedApprovalEnabled()])).digest('hex');
   }
@@ -123,7 +123,7 @@ export class CodexBridge extends EventEmitter {
       if(!isolation)args.push('-c','mcp_servers.gpusampling.enabled=true');
       if(!isolation)args.push('-c', 'mcp_servers.gpusampling.url=' + JSON.stringify(worker.url + '/mcp'),
         '-c', 'mcp_servers.gpusampling.bearer_token_env_var="GSS_MCP_TOKEN"');
-      for(const tool of ['lookup_user_interface_guide',...Object.values(frontendFsmToolNames),'write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
+      for(const tool of [workflowDraftToolName,'lookup_user_interface_guide',...Object.values(frontendFsmToolNames),'write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       // These are transport prompts. The main-owned tool still verifies the lease and operation.
       if(this.managedApprovalAttached)for(const tool of [titleReviewToolName,...managedComputeCapabilities.codexDesktopApproval])

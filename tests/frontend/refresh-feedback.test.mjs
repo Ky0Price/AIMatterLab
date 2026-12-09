@@ -4,41 +4,61 @@ import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";import {deferre
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const feedback=h=>h.text(h.find(n=>n.props?.['data-testid']==='manual-refresh-feedback'));
+const refreshToasts=h=>h.notifications.filter(entry=>entry.testId==='manual-refresh-feedback');
+const oldChat={id:'codex:refresh-owner',provider:'codex',threadId:'refresh-owner',name:'Refresh owner',projectId:null,taskId:null};
+function ownedRefresh(override){
+ const storage=memoryStorage();storage.setItem('studio.conversation',oldChat.id);
+ return appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [oldChat];
+  if(method==='conversation.select'&&data?.id===oldChat.id)return oldChat;
+  return override(method,data,standard);
+ }});
+}
+async function changeRefreshOwner(h){
+ assert.equal(h.storage.getItem('studio.conversation'),oldChat.id);
+ h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();
+ await h.flush();
+ assert(h.calls.some(call=>call.method==='conversation.select'&&call.data?.new===true),'the new owner was selected');
+ assert.notEqual(h.storage.getItem('studio.conversation'),oldChat.id);
+ assert.throws(()=>feedback(h),'owner change clears pending inline feedback before the old read settles');
+}
 test('App explicit toolbar and Jobs sync share refresh feedback; startup does not claim manual completion',async()=>{
  const h=appWorkerHarness();await h.flush();assert.throws(()=>feedback(h));
- assert.equal(h.notifications.length,0);
+ assert.deepEqual(refreshToasts(h),[]);
  h.find(n=>n.type==='button'&&n.props?.['aria-label']==='刷新').props.onClick();await h.flush();
  const receipt={severity:'success',message:'记录已刷新',testId:'manual-refresh-feedback'};
- assert.deepEqual(h.notifications,[receipt]);assert.throws(()=>feedback(h));
- const before=h.calls.filter(c=>c.method==='worker.request').length;h.find(n=>n.type==='./JobsPage').props.onRefresh();await h.flush();assert.equal(h.calls.filter(c=>c.method==='worker.request').length-before,4);assert.deepEqual(h.notifications,[receipt,receipt]);h.unmount();
+ assert.deepEqual(refreshToasts(h),[receipt]);assert.throws(()=>feedback(h));
+ const before=h.calls.filter(c=>c.method==='worker.request').length;h.find(n=>n.type==='./JobsPage').props.onRefresh();await h.flush();assert.equal(h.calls.filter(c=>c.method==='worker.request').length-before,4);assert.deepEqual(refreshToasts(h),[receipt,receipt]);h.unmount();
  const storage=memoryStorage();storage.setItem('studio.section','assets');const assets=appWorkerHarness({storage});await assets.flush();assert(assets.calls.some(c=>c.method==='worker.request'&&c.data.target==='/api/assets'),'assets are read when the assets section is visible');assets.unmount();
 });
 test('App refresh partial/all failures do not claim complete and old owner cannot report success',async()=>{
- let fail='',wait=null;const h=appWorkerHarness({override:(m,d,standard)=>{if(m==='worker.request'){if(wait&&d.target==='/api/projects')return wait.promise;if(fail==='all'||fail===d.target)throw Error('read failed');}return standard(m,d);}});await h.flush();
+ let fail='',wait=null;const h=ownedRefresh((m,d,standard)=>{if(m==='worker.request'){if(wait&&d.target==='/api/projects')return wait.promise;if(fail==='all'||fail===d.target)throw Error('read failed');}return standard(m,d);});await h.flush();
  const click=()=>h.find(n=>n.type==='button'&&n.props?.['aria-label']==='刷新').props.onClick();
  fail='/api/runs';click();await h.flush();assert.match(feedback(h),/部分记录未刷新/);assert.doesNotMatch(feedback(h),/^记录已刷新/);
- fail='all';click();await h.flush();assert.match(feedback(h),/记录刷新失败/);
+ assert.deepEqual(refreshToasts(h),[]);
+ fail='all';click();await h.flush();assert.match(feedback(h),/记录刷新失败/);assert.deepEqual(refreshToasts(h),[]);
  fail='';wait=deferred();click();await h.flush();assert.match(feedback(h),/正在同步/);
- const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'Different fixture source'});await h.flush();wait.resolve([]);await h.flush();assert.throws(()=>feedback(h));assert.equal(h.notifications.length,0);h.unmount();
+ const previous=wait;await changeRefreshOwner(h);wait=null;
+  previous.resolve([]);await h.flush();assert.throws(()=>feedback(h));assert.deepEqual(refreshToasts(h),[]);
+ click();await h.flush();assert.deepEqual(refreshToasts(h),[{severity:'success',message:'记录已刷新',testId:'manual-refresh-feedback'}]);h.unmount();
 });
 
-test('19677f5d: manual refresh reports partial reads and discards late feedback from the previous owner', () => checkGenerated(async ({pick,string})=>{
+test('19677f5d: manual refresh reports partial reads and discards late feedback from the previous owner', () => checkGenerated(async ({pick})=>{
  let readFailure='',pending;
- const h=appWorkerHarness({override:(method,data,standard)=>{
+ const h=ownedRefresh((method,data,standard)=>{
   if(method==='worker.request'&&readFailure===data.target)throw Error('Synthetic inventory read failed');
   if(method==='worker.request'&&data.target==='/api/projects'&&pending)return pending.promise;
   return standard(method,data);
- }});
+ });
  try{
   await h.flush();
   const click=()=>h.find(node=>node.type==='button'&&node.props?.['aria-label']==='刷新').props.onClick();
   readFailure=pick(['/api/runs','/api/projects','/api/environments']);
   click();await h.flush();assert.match(feedback(h),/部分记录未刷新/);
   readFailure='';pending=deferred();click();await h.flush();assert.match(feedback(h),/正在同步/);
-  const settings=h.openSettings();
-  settings.onChange({...settings.settings,distribution:`Other ${string('abcdefghijklmnopqrstuvwxyz')}`});
-  await h.flush();pending.resolve([]);await h.flush();
-  assert.throws(()=>feedback(h));assert.equal(h.notifications.length,0);
+  const previous=pending;await changeRefreshOwner(h);pending=undefined;
+  previous.resolve([]);await h.flush();
+  assert.throws(()=>feedback(h));assert.deepEqual(refreshToasts(h),[]);
  }finally{pending?.resolve([]);h.unmount();}
 }));
 

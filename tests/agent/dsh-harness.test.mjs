@@ -8,8 +8,8 @@ import {toolActivity} from '../../frontend/features/conversations/tool-activity.
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
-import {DshBridge,dshLegacyContext,dshPublicItemId,normalizeDshPublicTurns} from '../../agent/providers/dsh.mjs';
-import {DSH_QUESTION_TOOL,dshToolAllowed,checkDshInventory} from '../../agent/providers/dsh-policy.mjs';
+import {DshBridge,dshLegacyContext,dshPublicItemId,dshPublicThread,normalizeDshPublicTurns} from '../../agent/providers/dsh.mjs';
+import {DSH_QUESTION_TOOL,DSH_SUBAGENT_TOOLS,dshToolAllowed,checkDshInventory} from '../../agent/providers/dsh-policy.mjs';
 import {inventoryDigest,prepareManifestWorkflow,readTurnInputManifest,withTurnInputManifest} from '../../agent/sessions/turn-input-manifest.mjs';
 import {dshRuntime,prepareDshProfile,scopedDshWorker} from '../../desktop/platform/dsh-runtime.mjs';
 import {baseWorkspaceTool} from '../../backend/main/workspace/base-workspace.mjs';
@@ -71,12 +71,11 @@ test('DSH uses an affirmative official kernel and only its explicit credential e
 test('DSH inventory rejects native tools, duplicates and missing tools; setup exceptions remain bounded',()=>{
  const names=new Set(['mcp__gpusampling__run_status','mcp__gpusampling__present_task']);
  for(const list of [['bash'],['mcp__gpusampling__run_status'],['mcp__gpusampling__run_status','mcp__gpusampling__run_status']])assert.throws(()=>checkDshInventory(list,names));
- assert.deepEqual(checkDshInventory([...names],names),[...names]);assert(dshToolAllowed('describe_engine',false));assert(dshToolAllowed('draft_cluster_setup',false));assert(dshToolAllowed('draft_local_environment',false));assert(!dshToolAllowed('present_task',false));assert(dshToolAllowed('present_task',true));
- for(const name of ['submit_run','validate_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']){assert(dshToolAllowed(name,true));assert(!dshToolAllowed(name,false));}
- for(const name of ['list_resource_tools','discover_resource_tool_scripts','plan_resource_tool_setup','read_resource_tool_setup']){
+ assert.deepEqual(checkDshInventory([...names],names),[...names]);assert(dshToolAllowed('describe_engine',false));assert(dshToolAllowed('draft_cluster_setup',false));assert(dshToolAllowed('draft_local_environment',false));assert(dshToolAllowed('present_task',false));assert(dshToolAllowed('present_task',true));
+ for(const name of ['submit_run','validate_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']){assert(dshToolAllowed(name,true));assert(dshToolAllowed(name,false));}
+ for(const name of ['list_resource_tools','discover_resource_tool_scripts','plan_resource_tool_setup','start_resource_tool_setup','read_resource_tool_setup']){
   assert(dshToolAllowed(name,false));assert(dshToolAllowed(name,true));
  }
- assert(!dshToolAllowed('start_resource_tool_setup',true));
  for(const name of ['bash','run_shell_command','spawn_agent'])assert(!dshToolAllowed(name,true));
 });
 for(const action of ['close','replace'])test('A pending DSH model catalog cannot launch or mutate state after '+action,async()=>{
@@ -252,18 +251,18 @@ test('official DSH classifies a lost submission receipt and only the original wo
  const entered=Promise.withResolvers(),release=Promise.withResolvers(),args={resource_id:'resource-one',run_id:'run-one'};
  const tool='submit_compute_run',definition={name:tool,description:'Submit the selected fixture run',inputSchema:{type:'object',properties:{resource_id:{type:'string'},run_id:{type:'string'}},required:['resource_id','run_id']}};
  let writes=0,row,threadId,scope;
- const ref={sourceId:'source-one',resourceId:args.resource_id,kind:'cluster-run',runId:args.run_id};
+ const ref={sourceId:'source-one',resourceId:args.resource_id,kind:'cluster-run',runId:args.run_id,workerProjectId:'workflow-scope-'+'a'.repeat(48)};
  const f=await nativeFixture(t,{toolCatalog:[definition],responses:[{tool:{name:'mcp__gpusampling__'+tool,args}},{}],async toolCall(params){
   writes++;
   const turn=f.b.activeTurns.get(threadId).turn;
   assert.match(params._meta.studioToolCallId,/^dsh-call-[a-f0-9]{64}$/);
   row=attempts.begin(scope,ref,'authorized-human-request',params._meta.studioToolCallId,turn.id);
   attempts.finish(row,undefined);entered.resolve();await release.promise;
-  return {id:ref.runId,job_id:'314',project_id:scope.projectId,status:'queued'};
+  return {id:ref.runId,job_id:'314',project_id:ref.workerProjectId,status:'queued'};
  }});
  const attempts=createComputeSubmitAttempts({catalog:f.store,onChange:row=>row&&f.b.refreshToolReceipt(row)});
  await f.b.start();({thread:{id:threadId}}=await f.b.request('thread/start'));
- scope={provider:'deepseek',threadId,projectId:'project-one'};
+ scope={provider:'deepseek',threadId,projectId:null};
  const stopped=completion(f.b);
  await f.b.request('turn/start',{threadId,input:[{type:'text',text:'Submit the selected run'}]});
  try{
@@ -279,11 +278,14 @@ test('official DSH classifies a lost submission receipt and only the original wo
  assert.equal(item.recoveryCode,'TOOL_OUTCOME_UNKNOWN');
  assert.equal(toolActivity(item).state,'unknown');
  assert.ok(item.originalRun);assert.equal(item.originalRun.sourceId,ref.sourceId);assert.equal(item.originalRun.jobId,undefined);
+ assert.equal(item.originalRun.projectId,ref.workerProjectId);
  assert.throws(()=>attempts.begin(scope,ref,'another-request'),/unconfirmed/);
  assert.equal(attempts.captureRead({...scope,threadId:'other'},ref),undefined);
  assert.equal(attempts.captureRead(scope,{...ref,sourceId:'other'}),undefined);
+ assert.equal(attempts.captureRead(scope,{...ref,resourceId:'other'}),undefined);
+ assert.equal(attempts.captureRead(scope,{...ref,runId:'other'}),undefined);
  function read(run){attempts.captureRead(scope,ref)({status:200,data:{jsonrpc:'2.0',id:'status',result:{content:[{type:'text',text:JSON.stringify(run)}]}}},'status');}
- const run={id:ref.runId,kind:ref.kind,job_id:'314',project_id:scope.projectId,status:'queued'};
+ const run={id:ref.runId,kind:ref.kind,job_id:'314',project_id:ref.workerProjectId,status:'queued'};
  read({...run,project_id:'other'});read({...run,reconciliation_evidence:{conflict:'job_id_mismatch'}});
  assert.equal(f.b.publicThread(f.b.session(threadId)).turns[0].items.find(i=>i.tool===tool).status,'unknown');
  read(run);
@@ -303,6 +305,61 @@ test('official DSH classifies a lost submission receipt and only the original wo
  read(run);
  assert.equal(f.events.findLast(e=>e.method==='studio/toolReceipt').params.item.originalRun.jobId,'314');
  assert.equal(writes,1);assert.equal(f.count,1);
+});
+
+test('only an observed original local submission leaves the DSH card confirmed without a scheduler job ID',()=>{
+ const ledger=catalog(),attempts=createComputeSubmitAttempts({catalog:ledger});
+ const scope={provider:'deepseek',projectId:'project',threadId:'local-chat'};
+ const ref={kind:'run',runId:'local-run',sourceId:'local-source',resourceId:'wsl:local'};
+ const toolCallId=dshToolCallId('native-chat',1,0,'pending-tool');
+ const turn={id:'turn-1',status:'completed',items:[{id:'pending-tool',type:'mcpToolCall',tool:'submit_compute_run',
+  status:'unknown',recoveryCode:'TOOL_OUTCOME_UNKNOWN',toolCallId,arguments:{run_id:ref.runId,resource_id:ref.resourceId}}]};
+ const thread={id:scope.threadId,turns:[turn]};
+ const dispatch=attempts.begin(scope,ref,'request-1',toolCallId,turn.id);
+ attempts.finish(dispatch);
+ const card=()=>dshPublicThread(thread,scope.provider,ledger).turns[0].items[0];
+ const observe=status=>{
+  const response={status:200,data:{jsonrpc:'2.0',id:'read',result:{content:[{type:'text',text:JSON.stringify({
+   id:ref.runId,project_id:scope.projectId,status
+  })}]}}};
+  attempts.captureRead(scope,ref)(response,'read');
+ };
+ observe('ready');
+ assert.equal(toolActivity(card()).state,'unknown');
+ observe('running');
+ const finished=card();
+ assert.equal(toolActivity(finished).state,'submitted');
+ assert.equal(finished.originalRun.runStatus,'running');
+ assert.equal(finished.originalRun.jobId,undefined);
+ assert.equal(toolActivity({...finished,originalRun:{...finished.originalRun,runStatus:undefined}}).state,'unknown');
+ assert.equal(toolActivity(card()).summary,'原作业服务已确认提交');
+ assert.equal(thread.turns[0].items[0].status,'unknown');
+});
+
+test('projectless DSH history associates only the exact worker attempt with a submission card',()=>{
+ const ledger=catalog(),threadId='ordinary-local',turnId='turn',toolCallId=dshToolCallId('native-owner',1,0,'local');
+ const scope={provider:'deepseek',threadId},ref={kind:'run',runId:'run',resourceId:'wsl:one',sourceId:'worker-one',workerProjectId:'workflow-scope-'+'b'.repeat(48)};
+ const attempts=createComputeSubmitAttempts({catalog:ledger}),attempt=attempts.begin(scope,ref,'request',toolCallId,turnId);
+ const item={id:'tool',tool:'submit_compute_run',type:'mcpToolCall',status:'unknown',toolCallId,
+  arguments:JSON.stringify({run_id:ref.runId,resource_id:ref.resourceId})};
+ const project=(overrides={},owner=scope,turn=turnId)=>dshPublicThread({id:owner.threadId,turns:[{id:turn,items:[{...item,...overrides}]}]},owner.provider,ledger).turns[0].items[0];
+ const observation={id:ref.runId,project_id:ref.workerProjectId,status:'unknown',job_id:'123',
+  validation:{status:'passed'},scientific_validation:{status:'passed'}};
+ const reply=run=>({status:200,data:{jsonrpc:'2.0',id:'read',result:{content:[{type:'text',text:JSON.stringify(run)}]}}});
+ attempts.finish(attempt,reply(observation),{rpcId:'read'});
+ assert.equal(project().status,'unknown');
+ for(const foreign of [
+  project({}, {...scope,threadId:'foreign'}),project({}, {...scope,provider:'other'}),project({},scope,'another-turn'),
+  project({arguments:{run_id:'other',resource_id:ref.resourceId}}),project({arguments:{run_id:ref.runId,resource_id:'wsl:other'}}),
+  project({type:'agentMessage'}),project({toolCallId:dshToolCallId('other',1,0,'local')})]){
+  assert.equal(foreign.originalRun,undefined);
+ }
+ attempts.captureRead(scope,ref)(reply({...observation,project_id:'other',status:'running'}),'read');
+ assert.equal(project().status,'unknown');
+ attempts.captureRead(scope,ref)(reply({...observation,status:'running'}),'read');
+ const confirmed=project();assert.equal(confirmed.status,'submitted');
+ assert.deepEqual(confirmed.originalRun,{sourceId:ref.sourceId,resourceId:ref.resourceId,kind:ref.kind,runId:ref.runId,
+  projectId:ref.workerProjectId,attemptId:attempt.attemptId,toolCallId,runStatus:'running'});
 });
 
 test('official recovery distinguishes an unstarted proposal from a started call without trusting tool prose',async()=>{
@@ -392,7 +449,8 @@ test('a rejected tool list fails DSH startup with the HTTP status and permits an
  allowed=true;
  const {studioIsolation}=await f.b.start();
  assert.equal(studioIsolation.status,'verified');
- assert.equal(studioIsolation.nativeTools,0);
+ assert.equal(studioIsolation.nativeTools,DSH_SUBAGENT_TOOLS.length);
+ assert.deepEqual([...studioIsolation.verifiedSubagentTools].sort(),[...DSH_SUBAGENT_TOOLS].sort());
  assert.equal(f.count,0);
 });
 
@@ -409,10 +467,10 @@ test('real official SDK two-turn attempt reuse keeps the first final intact in l
 
 test('Real official DSH loop uses scoped tools, rejects forged native tools, reports real efforts and resumes exact state',{timeout:60000},async t=>{
  const f=await nativeFixture(t,{responses:[{tool:{name:'bash',args:{command:'must never execute'}}},{tool:{name:'mcp__gpusampling__run_status',args:{id:'fixture'}}},{}]});
- const info=await f.b.start();assert.equal(info.agentInfo.version,'0.2.2-rc.1');assert.deepEqual(info.studioIsolation.tools,[DSH_QUESTION_TOOL,'mcp__gpusampling__run_status']);
+ const info=await f.b.start();assert.equal(info.agentInfo.version,'0.2.2-rc.1');assert.equal(info.studioIsolation.nativeTools,DSH_SUBAGENT_TOOLS.length);assert.deepEqual([...info.studioIsolation.tools].sort(),[...DSH_SUBAGENT_TOOLS,DSH_QUESTION_TOOL,'mcp__gpusampling__run_status','mcp__gpusampling__submit_run','mcp__gpusampling__present_task'].sort());
  const models=await f.b.request('model/list');assert.deepEqual(models.data[0].supportedReasoningEfforts.map(v=>v.reasoningEffort),['none','low','high','max']);assert.equal(models.data[0].defaultReasoningEffort,'none');
  const thread=await f.b.request('thread/start'),done=completion(f.b);await f.b.request('turn/start',{threadId:thread.thread.id,effort:'none',input:[{type:'text',text:'Read the fixture saved status'}]});assert.equal((await done).status,'completed');
- const api=f.calls.filter(c=>c.url==='/v1/messages'),tools=f.calls.filter(c=>c.body.method==='tools/call');assert.equal(api.length,3);assert.equal(tools.length,1);assert.equal(tools[0].body.params.name,'run_status');assert.equal(tools[0].authorization,'Bearer fixture-scoped-tool-token');assert(api.every(c=>c.apiKey===credential.apiKey));assert(api.every(c=>JSON.stringify(c.body.tools).includes('mcp__gpusampling__run_status')&&!JSON.stringify(c.body.tools).includes('submit_run')));assert.equal(api[0].body.thinking.type,'disabled');
+ const api=f.calls.filter(c=>c.url==='/v1/messages'),tools=f.calls.filter(c=>c.body.method==='tools/call');assert.equal(api.length,3);assert.equal(tools.length,1);assert.equal(tools[0].body.params.name,'run_status');assert.equal(tools[0].authorization,'Bearer fixture-scoped-tool-token');assert(api.every(c=>c.apiKey===credential.apiKey));assert(api.every(c=>JSON.stringify(c.body.tools).includes('mcp__gpusampling__run_status')&&!JSON.stringify(c.body.tools).includes('"bash"')));assert.equal(api[0].body.thinking.type,'disabled');
  assert(f.events.some(e=>e.method==='item/agentMessage/delta'&&e.params.delta.includes('Official harness fixture output')));assert(!JSON.stringify(f.events).includes('fixture-scoped-tool-token'));
  const before=f.count;f.b.close();await f.b.start();const restored=await f.b.request('thread/resume',{threadId:thread.thread.id});assert.equal(restored.thread.id,thread.thread.id);assert.equal(restored.thread.turns.length,1);assert.equal(f.count,before,'resume must not start a model turn');
  const highDone=completion(f.b);await f.b.request('turn/start',{threadId:thread.thread.id,effort:'high',input:[{type:'text',text:'Continue the same saved fixture session'}]});assert.equal((await highDone).status,'completed');const high=f.calls.filter(c=>c.url==='/v1/messages').at(-1).body;assert.equal(high.max_tokens,f.b.info.studioIsolation.models.find(v=>v.id===high.model).defaultMaxTokens);assert.equal(high.thinking.type,'enabled');
@@ -567,9 +625,6 @@ test('Restored DeepSeek sessions use the live workflow lease and ignore historic
  assert.equal(f.b.process,initialProcess);
  const updated=completion(f.b);await draftTurn(f.b,threadId,{studioToolContext:{mode:'workflow',taskId:'old-task',projectId:'old-project'}});
  assert.equal((await updated).status,'completed');assert.deepEqual(tools.calls,['current-task']);
- const terminal=completion(f.b);await draftTurn(f.b,threadId,{studioToolContext:{mode:'chat'}});
- assert.equal((await terminal).status,'completed');
- assert(!f.calls.filter(c=>c.url==='/v1/messages').at(-1).body.tools.some(tool=>tool.name===presentName));
  f.b.close();f.b.sessions.clear();f.store.put(kind,threadId,{...f.store.get(kind,threadId),toolContext:{mode:'workflow',taskId:'current-task',projectId:'current-project'}});
  tools.bind({threadId});lease=tools.connection();await f.b.start();
  const chatProcess=f.b.process;
@@ -616,7 +671,7 @@ test('actual official DSH chat runtime registers project skills and base workspa
  const tools=[...new ProjectSkills({root:'.',current:()=>null}).tools(),baseWorkspaceTool];
  const f=await nativeFixture(t,{toolCatalog:tools,responses:[{tool:{name:'mcp__gpusampling__read_project_skill',args:{name:'local-analysis'}}},{tool:{name:'mcp__gpusampling__setup_base_workspace',args:{action:'ensure'}}},{}]});
  const info=await f.b.start();
- assert.deepEqual([...info.studioIsolation.tools].sort(),[DSH_QUESTION_TOOL,...tools.map(tool=>'mcp__gpusampling__'+tool.name)].sort());
+ assert.deepEqual([...info.studioIsolation.tools].sort(),[...DSH_SUBAGENT_TOOLS,DSH_QUESTION_TOOL,...tools.map(tool=>'mcp__gpusampling__'+tool.name)].sort());
  const thread=await f.b.request('thread/start'),done=completion(f.b);
  await f.b.request('turn/start',{threadId:thread.thread.id,input:[{type:'text',text:'Read the project skill'}]});
  assert.equal((await done).status,'completed');
@@ -630,7 +685,7 @@ test('actual official DSH chat runtime registers project skills and base workspa
 test('official DeepSeek SDK waits for a listed choice or a custom answer with no scientific tool connection',{timeout:60000},async t=>{
  const ask={tool:{name:DSH_QUESTION_TOOL,args:{question:'Which approach should we use?',options:[{label:'Read the queue',description:'Inspect only'},{label:'Plan a draft'}]}}};
  const f=await nativeFixture(t,{responses:[ask,{text:'Continuing after listed choice'},ask,{text:'Continuing after custom answer'},ask],toolsConnected:false});
- const info=await f.b.start();assert.deepEqual(info.studioIsolation.tools,[DSH_QUESTION_TOOL]);
+ const info=await f.b.start();assert.deepEqual([...info.studioIsolation.tools].sort(),[...DSH_SUBAGENT_TOOLS,DSH_QUESTION_TOOL].sort());
  const {thread}=await f.b.request('thread/start');
  for(const [index,answer]of ['Read the queue','My own bounded next step'].entries()){
   const question=nextEvent(f.b,'item/tool/requestUserInput'),done=completion(f.b);

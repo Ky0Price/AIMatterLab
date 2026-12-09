@@ -42,7 +42,7 @@ export function mainPreloadBinding(source){
  const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),windows=[];
  function visit(node){if(ts.isNewExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='BrowserWindow')windows.push(node);ts.forEachChild(node,visit);}visit(ast);
  assert.equal(windows.length,1,'Expected one production BrowserWindow constructor');
- const property=(object,name)=>{assert(ts.isObjectLiteralExpression(object),'Expected literal BrowserWindow options');assert(!object.properties.some(ts.isSpreadAssignment),'Dynamic BrowserWindow options require a separate review');const item=object.properties.find(item=>ts.isPropertyAssignment(item)&&item.name.getText(ast)===name);assert(item,'Missing BrowserWindow '+name);return item.initializer;};
+ const property=(object,name)=>{assert(ts.isObjectLiteralExpression(object),'Expected literal BrowserWindow options');assert(object.properties.filter(ts.isSpreadAssignment).every(spread=>name==='webPreferences'&&spread.expression.getText(ast).replace(/\s/g,'')==='brandIcon.isEmpty()?{}:{icon:brandIcon}'),'Dynamic BrowserWindow options require a separate review');const item=object.properties.find(item=>ts.isPropertyAssignment(item)&&item.name.getText(ast)===name);assert(item,'Missing BrowserWindow '+name);return item.initializer;};
  const preload=property(property(windows[0].arguments?.[0],'webPreferences'),'preload');
  assert(ts.isCallExpression(preload)&&preload.expression.getText(ast)==='path.join'&&preload.arguments.length===2&&preload.arguments[0].getText(ast)==='here'&&ts.isStringLiteralLike(preload.arguments[1])&&preload.arguments[1].text==='preload.cjs','Unexpected production preload binding');
  const here=ast.statements.filter(ts.isVariableStatement).flatMap(node=>[...node.declarationList.declarations]).find(node=>node.name.getText(ast)==='here');
@@ -188,9 +188,10 @@ function nativeHarness(config){
 }
 
 export async function openNativeSkillLibrary(click,until,evaluate){
-  await click('button[aria-keyshortcuts="Control+K"]');
-  await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
-  await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
+  await click('[data-testid="navigate-home"]');
+  await until('workspace directory',()=>evaluate(`!!document.querySelector('[data-testid="tool-directory-resources"] summary')`));
+  await evaluate(`(()=>{const group=document.querySelector('[data-testid="tool-directory-resources"]');if(!group.open)group.querySelector('summary').click();})()`);
+  await click('[data-testid="open-directory-skills"]');
 }
 
 export async function clickNativeToolControl(evaluate,selector){

@@ -50,24 +50,10 @@ async function accessibilityTree(page){
 }
 
 export async function frontendClusterEnvironmentCases({check,out}){
- if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-cluster-project-grant',async page=>{
-  const cluster=await openClusterEnvironment(page);
-  await cluster.getByTestId('cluster-ready-ssh').click();
-  await page.evaluate(()=>{const f=window.__test;f.responses['/api/projects']=async request=>{
-   if(request.method==='GET')return [f.project];await new Promise(resolve=>f.finishFixtureGrant=resolve);return request.data;
-  };});
-  const grant=cluster.getByRole('button',{name:'允许当前项目使用此连接'});
-  await captureTransition(page,{from:'ops.cluster',to:'ops.cluster.grantPending',button:'允许当前项目使用此连接',action:async()=>{
-   await grant.click();await page.waitForFunction(()=>!!window.__test.finishFixtureGrant);
-  }});
-  await captureTransition(page,{from:'ops.cluster.grantPending',to:'ops.cluster',button:'保存授权完成／失败',action:async()=>{
-   await page.evaluate(()=>window.__test.finishFixtureGrant());await page.getByTestId('toast-region').getByText('当前项目已获准使用此连接；其它授权保持原样。',{exact:true}).waitFor();
-  }});
- });
- if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-cluster-queue-target-policy',async page=>{
+ await check('cluster-queue-registration-preserves-site-walltime',async page=>{
   const cluster=await openClusterEnvironment(page),queue=cluster.getByTestId('cluster-queue-settings');
   await cluster.getByRole('button',{name:'队列与环境',exact:true}).click();await queue.waitFor();
-  const edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  const edge=(from,to,button,action)=>process.env.STUDIO_FSM_CAPTURE==='1'?captureTransition(page,{from,to,button,action}):action();
   await edge('ops.cluster.queues','ops.cluster.queueTarget','添加队列目标',async()=>{await queue.getByTestId('queue-add').click();await queue.getByLabel('目标标识 0',{exact:true}).waitFor();});
   await edge('ops.cluster.queueTarget','ops.cluster.queueTarget','队列／使用类型／启用',async()=>{
    await queue.getByLabel('队列 / 分区 0',{exact:true}).fill('sample-cpu');await queue.getByLabel('使用类型 0',{exact:true}).selectOption('owned');
@@ -75,14 +61,14 @@ export async function frontendClusterEnvironmentCases({check,out}){
   const advanced=queue.locator('summary').filter({hasText:'高级环境配置'});
   await edge('ops.cluster.queueTarget','ops.cluster.queueTargetAdvanced','高级环境配置',async()=>{await advanced.click();await queue.getByTestId('queue-account-0').waitFor();});
   await edge('ops.cluster.queueTargetAdvanced','ops.cluster.queueTarget','折叠高级环境',async()=>{await advanced.click();await queue.getByTestId('queue-account-0').waitFor({state:'hidden'});});
-  const paid=queue.locator('summary').filter({hasText:'付费条件与资源上限'});
-  await paid.scrollIntoViewIfNeeded();
-  await edge('ops.cluster.queuePolicy','ops.cluster.queuePaid','付费条件与资源上限',async()=>{await paid.click();await queue.getByTestId('queue-paid-known').waitFor();});
-  await edge('ops.cluster.queuePaid','ops.cluster.queuePaid','允许使用付费队列／已确认费用条件／费用说明及限额',async()=>{
-   await queue.getByTestId('queue-paid-permit').check();await queue.getByTestId('queue-paid-conditions').fill('Synthetic review condition');
+  await edge('ops.cluster.queues','ops.cluster.queues','编辑站点时限规则',async()=>{
+   const max=queue.getByLabel('max_seconds 0');await max.fill('');assert.equal(await max.inputValue(),'');
+   await queue.getByTestId('queue-requires-walltime-0').check();
+   const duration=queue.getByTestId('queue-default-seconds-0');assert.equal(await duration.inputValue(),'');
+   await duration.fill('30');assert.equal(await duration.inputValue(),'30');
   });
-  await edge('ops.cluster.queuePaid','ops.cluster.queuePolicy','折叠',async()=>{await paid.click();await queue.getByTestId('queue-paid-known').waitFor({state:'hidden'});});
-  await edge('ops.cluster.queuePolicy','ops.cluster.queuePolicy','取消策略修改',()=>queue.getByTestId('queue-policy-cancel').click());
+  assert.equal(await cluster.getByRole('button',{name:'允许当前项目使用此连接'}).count(),0);
+  assert.equal(await queue.getByTestId('queue-policy-approve').count(),0);
   assert.equal(await page.evaluate(()=>window.__test.environmentSaves.length),0);
  });
  await check('cluster-readiness-normal-settings-entry-works-offline',async page=>{
@@ -272,8 +258,8 @@ export async function frontendClusterEnvironmentCases({check,out}){
   await cluster.locator('[data-testid="cluster-ready-ssh"][data-state="verified"]').waitFor();
   assert.equal(await indicator('scheduler').getAttribute('data-state'),'verified');
   assert.match(await indicator('scheduler').innerText(),/登录节点 · Slurm/);
-  assert.equal(await indicator('queues').getAttribute('data-state'),'verified');
-  assert.match(await indicator('queues').innerText(),/当前项目.*v4/);
+  assert.equal(await indicator('queues').getAttribute('data-state'),'configured');
+  assert.match(await indicator('queues').innerText(),/已登记队列.*v4/);
   await indicator('scheduler').click();
   assert.equal(await indicator('science').getAttribute('data-state'),'configured');
   assert.match(await indicator('science').innerText(),/计算节点待验证/);
@@ -297,13 +283,13 @@ export async function frontendClusterEnvironmentCases({check,out}){
   await page.clock.fastForward(901000);
   await cluster.locator('[data-testid="cluster-ready-ssh"][data-state="expired"]').waitFor();
   assert.equal(await indicator('scheduler').getAttribute('data-state'),'expired');
-  assert.equal(await indicator('queues').getAttribute('data-state'),'verified');
+  assert.equal(await indicator('queues').getAttribute('data-state'),'configured');
   await page.evaluate(()=>{
    const f=window.__test,project=f.readinessProps.project;
    const stalePolicy={...project.policy.cluster_queue_policies['ready-cluster'],profile_version:3};
    return window.renderTest('ClusterPage',{...f.readinessProps,project:{...project,policy:{...project.policy,cluster_queue_policies:{'ready-cluster':stalePolicy}}}});
   });
-  await cluster.locator('[data-testid="cluster-ready-queues"][data-state="stale"]').waitFor();
+  await cluster.locator('[data-testid="cluster-ready-queues"][data-state="configured"]').waitFor();
   await page.evaluate(()=>{
    const f=window.__test,project={...f.project,id:'unrelated-project'};
    return window.renderTest('ClusterPage',{...f.readinessProps,project});
@@ -440,7 +426,7 @@ export async function frontendClusterEnvironmentCases({check,out}){
   assert.equal(await page.evaluate(()=>window.__test.environmentSaves.length),0);
   await gpu.fill('0');
   await cluster.getByRole('button',{name:'保存连接',exact:true}).click();
-  await page.getByTestId('toast-region').getByText('连接已保存；项目授权未改变。',{exact:true}).waitFor();
+  await page.getByTestId('toast-region').getByText('连接已保存',{exact:true}).waitFor();
   const saved=await page.evaluate(()=>window.__test.environmentSaves);
   assert.equal(saved.length,1);
   assert.equal(saved[0].id,'environment-cluster');assert.equal(saved[0].version,4);assert.equal(saved[0].limits.gpus,0);

@@ -174,6 +174,35 @@ export async function frontendManagedComputeCases({check, out}) {
     await capture(page,'managed-concurrent-clock');
   });
 
+  await check('managed-compute-experience-legacy-workspace-badges', async (page,captureNative) => {
+    await managedApp(page);
+    await page.evaluate(() => {
+      const f=window.__test;
+      const profile={profileId:'fixture-profile',kind:'ssh',label:'研究集群',color:1,observedAt:null};
+      const badges=[
+        {...profile,badgeKey:'workspace:original',workspaceRoot:'/fixture/project-a',status:'offline'},
+        {...profile,badgeKey:'profile:fixture-profile',status:'unknown'},
+        {...profile,badgeKey:'workspace:current',workspaceRoot:'/fixture/project-b',status:'queued'},
+      ];
+      for(const [index,badge] of badges.entries())f.managed.conversations[index].badges=[badge];
+      f.emitManaged();
+    });
+    const expected=[
+      ['offline','研究集群 · /fixture/project-a · 连接已断开'],
+      ['unknown','研究集群 · fixture-profile · 状态待核对'],
+      ['queued','研究集群 · /fixture/project-b · 作业排队中'],
+    ];
+    for(const [index,[status,title]] of expected.entries()){
+      const chat=row(page,names[index]),badges=chat.locator('.conversation-resource-badge');
+      await chat.getByTitle(title,{exact:true}).waitFor();
+      assert.equal(await badges.count(),1);
+      assert.equal(await badges.getAttribute('data-status'),status);
+      assert.equal(await badges.getAttribute('aria-label'),title);
+    }
+    await captureState(page,'chat.sidebar','历史工作区已核对、目录待核对档案及当前工作区分别显示自己的徽记');
+    await captureNative('managed-legacy-workspace-badges');
+  });
+
   await check('managed-compute-experience-badge-styles-reduced-motion-and-wrap', async (page,captureNative) => {
     await managedApp(page,{manyBadges:true});
     const first = row(page,names[0]), badges = first.locator('.conversation-resource-badge');

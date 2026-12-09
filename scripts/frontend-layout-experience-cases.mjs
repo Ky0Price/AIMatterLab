@@ -7,20 +7,19 @@ export async function frontendLayoutExperienceCases({check,out}){
   const positions=[];
   await page.evaluate(()=>{
    localStorage.setItem('studio.sidebarVisible','true');
-   localStorage.setItem('studio.bottomExpanded','false');
+   localStorage.setItem('studio.bottomExpanded','true');localStorage.removeItem('studio.terminalExpanded');
    return window.renderTest('App');
   });
   const nav=page.getByTestId('toggle-navigation'),sidebar=page.locator('nav.sidebar'),dock=page.getByTestId('toggle-bottom-panel');
-  const queue=page.locator('.bottom-tabs').getByRole('button',{name:/运行队列/});
-  const terminal=page.locator('.bottom-tabs').getByRole('button',{name:'终端',exact:true});
+  const panel=page.locator('#workspace-terminal');
   const focused=locator=>locator.evaluate(el=>document.activeElement===el);
   async function roundTrip(control,visible,initial,width){
    const before=await control.boundingBox();
    const point={x:before.x+before.width/2,y:before.y+before.height/2};
    const hit=await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('button,aside,section,div')?.outerHTML.slice(0,260),point);
    assert(hit?.includes(await control.getAttribute('data-testid')),'control center unavailable at '+width+': '+hit);
-   const closeNav=control===nav,first={from:closeNav?'app.shell.wide':'app.shell',to:closeNav?'app.shell.rail':'app.queue',button:closeNav?'收起导航':'展开底部面板'};
-   const second={from:first.to,to:first.from,button:closeNav?'展开导航':'收起底部面板'};
+   const closeNav=control===nav,first={from:closeNav?'app.shell.wide':'app.shell',to:closeNav?'app.shell.rail':'term.main',button:closeNav?'收起导航':'终端'};
+   const second={from:first.to,to:first.from,button:closeNav?'展开导航':'终端'};
    const toggle=async show=>{await page.mouse.click(point.x,point.y);await visible.waitFor({state:show?'visible':'hidden'});};
    if(width===1440&&closeNav)await captureState(page,'app.shell.wide','宽屏展开的工作台导航。');
    if(width===1440)await captureTransition(page,{...first,action:()=>toggle(!initial)});
@@ -29,7 +28,7 @@ export async function frontendLayoutExperienceCases({check,out}){
    assert.deepEqual(after,before);
    assert.equal(await control.getAttribute('aria-expanded'),String(!initial));
    assert.equal(await focused(control),true);
-   if(width===1440)await captureState(page,closeNav?'app.shell.rail':'app.queue',closeNav?'收起到图标栏后的工作台。':'工作区底部显示当前队列。');
+   if(width===1440)await captureState(page,closeNav?'app.shell.rail':'term.main',closeNav?'收起到图标栏后的工作台。':'工作区底部显示终端。');
    if(width===1440)await captureTransition(page,{...second,action:()=>toggle(initial)});
    else await toggle(initial);
    assert.equal(await control.getAttribute('aria-expanded'),String(initial));
@@ -45,39 +44,34 @@ export async function frontendLayoutExperienceCases({check,out}){
    assert.equal(await focused(nav),true);
    await nav.press('Space');await sidebar.waitFor();
    assert.equal(await focused(nav),true);
-   await roundTrip(dock,page.locator('#workspace-queue'),false,width);
+   await roundTrip(dock,panel,false,width);
   }
-  for(const view of [queue,terminal])assert.equal(await view.getAttribute('aria-pressed'),'false');
-  await captureTransition(page,{from:'app.shell',to:'term.main',button:'终端',action:async()=>{await terminal.press('Enter');await page.locator('#workspace-terminal').waitFor();}});
-  await captureState(page,'term.main','从折叠的底部区域打开终端。');
-  assert.equal(await terminal.getAttribute('aria-pressed'),'true');
-  await queue.click();await page.locator('#workspace-queue').waitFor();
-  assert.equal(await terminal.getAttribute('aria-pressed'),'false');
-  assert.equal(await queue.getAttribute('aria-pressed'),'true');
-  await page.locator('.dock-new-terminal').focus();
-  await page.keyboard.press('Control+j');await page.locator('#workspace-queue').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.bottom-tabs button').count(),1);
+  assert.equal(await dock.getAttribute('aria-expanded'),'false');
+  await dock.press('Enter');await panel.waitFor();
+  await page.keyboard.press('Control+j');await panel.waitFor({state:'hidden'});
   assert.equal(await focused(dock),true);
-  assert.equal(await queue.getAttribute('aria-pressed'),'false');
+  assert.equal(await dock.getAttribute('aria-expanded'),'false');
   await page.setViewportSize({width:640,height:760});
   await page.locator('.navigation-rail').waitFor();
   assert.equal(await nav.isVisible(),false);
-  const history=page.getByTestId('open-conversation-history');
-  const dialog=page.getByRole('dialog',{name:'历史会话',exact:true});
+  const history=page.getByTestId('open-conversation-search');
+  const dialog=page.getByRole('dialog',{name:'搜索会话',exact:true});
   await history.focus();
-  await captureState(page,'app.shell.compact','640 像素窗口中的图标导航与历史会话入口。');
-  await captureTransition(page,{from:'app.shell.compact',to:'chat.history.list',button:'历史会话 / Ctrl+B',action:async()=>{await page.keyboard.press('Control+b');await dialog.waitFor();}});
-  await captureState(page,'chat.history.list','窄窗使用 Ctrl+B 打开的历史会话窗口。');
+  await captureState(page,'app.shell.compact','640 像素窗口中的图标导航与搜索会话入口。');
+  await captureTransition(page,{from:'app.shell.compact',to:'chat.history.list',button:'搜索会话 / Ctrl+B',action:async()=>{await page.keyboard.press('Control+b');await dialog.waitFor();}});
+  await captureState(page,'chat.history.list','窄窗使用 Ctrl+B 打开的搜索会话窗口。');
   await dialog.press('Escape');
   await dialog.waitFor({state:'detached'});assert.equal(await focused(history),true);
   await page.getByTestId('show-workspace').click();
-  await roundTrip(dock,page.locator('#workspace-queue'),false,640);
+  await roundTrip(dock,panel,false,640);
   await fs.writeFile(path.join(out,'shell-control-positions.json'),JSON.stringify(positions,null,2));
   assert(!await page.evaluate(()=>window.__test.calls.some(call=>call.method==='sharedTerminal.open'||call.method==='task.execute')));
  });
  await check('review-pinned-tools-sidebar-directory-and-reload',async page=>{
   await page.setViewportSize({width:1366,height:768});
   await page.evaluate(()=>{localStorage.setItem('studio.pinnedTools','["unknown"]');return window.renderTest('App');});
-  await page.getByTestId('navigate-tools').click();
+  await page.getByTestId('navigate-home').click();
   await page.getByTestId('open-tool-md').click();
   const pin=page.getByTestId('pin-tool');
   assert.equal(await pin.getAttribute('aria-pressed'),'false');
@@ -88,21 +82,21 @@ export async function frontendLayoutExperienceCases({check,out}){
   await page.reload();await page.waitForFunction(()=>window.renderTest);
   await page.evaluate(()=>window.renderTest('App'));
   await sidebar.getByRole('button',{name:'分子动力学引擎'}).waitFor();
-  await page.getByTestId('navigate-tools').click();
+  await page.getByTestId('navigate-home').click();
   const directory=page.getByTestId('directory-pinned-tools');
   await directory.getByTestId('open-tool-md').waitFor();
   assert.equal(await page.getByTestId('open-tool-md').count(),1);
   assert.equal(await sidebar.count(),0);
   await page.setViewportSize({width:640,height:720});
   await page.locator('.workspace-shell.single-panel').waitFor();
-  await page.locator('.navigation-rail:not([hidden])').getByTestId('navigate-tools').click();
+  await page.locator('.navigation-rail:not([hidden])').getByTestId('navigate-home').click();
   await directory.getByRole('button',{name:'分子动力学引擎'}).click();
   assert.equal(await pin.getAttribute('aria-pressed'),'true');
-  await pin.click();await page.getByTestId('navigate-tools').click();
+  await pin.click();await page.getByTestId('navigate-home').click();
   assert.equal(await directory.count(),0);
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.pinnedTools')),'[]');
  });
- await check('review-home-actions-follow-visible-sidebar-and-queue',async page=>{
+ await check('review-home-actions-follow-visible-sidebar-and-terminal',async page=>{
   await page.setViewportSize({width:1440,height:960});
   await page.evaluate(()=>{
    const f=window.__test,prior=window.studio.invoke;
@@ -112,7 +106,7 @@ export async function frontendLayoutExperienceCases({check,out}){
    f.run={...f.run,name:'Active local job',status:'running'};
    f.responses={'/api/cluster-runs':()=>[{...f.run,name:'Completed cluster job',kind:'cluster-run',status:'succeeded'}]};
    window.studio.invoke=(method,data)=>method==='conversation.list'?Promise.resolve(chats):prior(method,data);
-   localStorage.setItem('studio.section','home');localStorage.setItem('studio.sidebarVisible','true');localStorage.setItem('studio.bottomExpanded','false');
+   localStorage.setItem('studio.section','home');localStorage.setItem('studio.sidebarVisible','true');localStorage.setItem('studio.bottomExpanded','true');localStorage.removeItem('studio.terminalExpanded');
    return window.renderTest('App');
   });
   const home=page.locator('.home-page'),sidebar=page.locator('.sidebar'),bottom=page.getByTestId('toggle-bottom-panel');
@@ -132,8 +126,8 @@ export async function frontendLayoutExperienceCases({check,out}){
   const run=(kind,tag='button')=>home.locator(tag+'[data-job-key="'+kind+'"]');
   await run(local).waitFor();await run(cluster).waitFor();assert.equal(await run(local).isEnabled(),true);
   await bottom.press('Enter');
-  await run(local,'div').waitFor();await run(cluster).waitFor();
-  assert.equal(await page.locator('.queue-strip').getByRole('button',{name:/Active local job/}).isEnabled(),true);
+  await run(local).waitFor();await run(cluster).waitFor();
+  assert.equal(await page.locator('.queue-strip').count(),0);assert.equal(await run(local).isEnabled(),true);
   await bottom.press('Enter');await run(local).waitFor();
   await page.setViewportSize({width:640,height:760});
   await page.locator('.workspace-shell.single-panel').waitFor();
@@ -151,7 +145,7 @@ export async function frontendLayoutExperienceCases({check,out}){
    };
    return window.renderTest('App');
   });
-  await page.getByTestId('navigate-tools').click();
+  await page.getByTestId('navigate-home').click();
   await page.getByTestId('tool-directory-resources').locator('summary').click();
   const field=page.getByTestId('open-tool-hamiltonian');
   await field.focus();
@@ -192,11 +186,11 @@ export async function frontendLayoutExperienceCases({check,out}){
   });
   assert.deepEqual(observed,{exact:true,lines:20000,spans:1,selection:'step 19998\nstep 19999'});
  });
- async function app(page){await page.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='compute.resource.status'?{schemaVersion:1,kind:'none',selectionId:null}:method==='compute.profiles.list'?{profiles:[],defaults:{}}:method==='sharedTerminal.list'?{sessions:[]}:original(method,data);localStorage.setItem('studio.bottomExpanded','true');localStorage.setItem('studio.bottom','190');return window.renderTest('App');});await page.getByTestId('toggle-bottom-panel').waitFor();if(await page.locator('.sidebar').isVisible())await page.getByTestId('toggle-navigation').click();}
+ async function app(page){await page.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='compute.resource.status'?{schemaVersion:1,kind:'none',selectionId:null}:method==='compute.profiles.list'?{profiles:[],defaults:{}}:method==='sharedTerminal.list'?{sessions:[]}:original(method,data);localStorage.setItem('studio.terminalExpanded','true');localStorage.setItem('studio.bottom','190');return window.renderTest('App');});await page.getByTestId('toggle-bottom-panel').waitFor();if(await page.locator('.sidebar').isVisible())await page.getByTestId('toggle-navigation').click();}
  await check('third-layout-pointer-preview-and-single-commit',async page=>{
   await page.setViewportSize({width:1440,height:900});
   await page.evaluate(async()=>{
-   localStorage.setItem('studio.sidebarVisible','true');localStorage.setItem('studio.bottomExpanded','true');localStorage.setItem('studio.section','runs');
+   localStorage.setItem('studio.sidebarVisible','true');localStorage.setItem('studio.terminalExpanded','true');localStorage.setItem('studio.section','runs');
    // Keep real layout events independent of synthetic worker polling.
    const original=window.studio.invoke;
    window.studio.invoke=(method,data)=>method==='worker.restore'||method==='worker.status'?Promise.resolve({status:'disconnected',checkedAt:1}):original(method,data);
@@ -207,7 +201,7 @@ export async function frontendLayoutExperienceCases({check,out}){
   const cases=[
    {name:'调整会话列表宽度',target:'.workspace-shell .sidebar',key:'studio.sidebarWidth',axis:'width',delta:34},
    {name:'调整对话与内容比例',target:'.workspace-panels>.agent-panel',key:'studio.overviewAgentWidth',axis:'width',delta:-34},
-   {name:'调整终端与队列高度',target:'[data-testid="bottom-panel"]',key:'studio.bottom',axis:'height',delta:-30},
+   {name:'调整终端高度',target:'[data-testid="bottom-panel"]',key:'studio.bottom',axis:'height',delta:-30},
   ];
   await page.getByRole('separator',{name:cases[0].name}).waitFor();
   await page.evaluate(()=>{const set=Storage.prototype.setItem;window.__test.layoutWrites=[];Storage.prototype.setItem=function(k,v){window.__test.layoutWrites.push([k,v]);return set.call(this,k,v);};});
@@ -232,8 +226,8 @@ export async function frontendLayoutExperienceCases({check,out}){
  });
  await check('experience-round2-layout-navigation-labels-and-keyboard-height',async page=>{
   await app(page);
-  for(const [id,label] of [['navigate-home','工作区'],['navigate-tools','工具与资源'],['navigate-runs','运行记录']]){await page.getByTestId(id).focus();await page.getByRole('tooltip').filter({hasText:label}).waitFor();assert.equal(await page.getByTestId(id).getAttribute('aria-label'),label);await page.keyboard.press('Escape');assert.equal(await page.getByRole('tooltip').count(),0);}
-  const divider=page.getByRole('separator',{name:'调整终端与队列高度',exact:true});await divider.focus();assert.equal(await divider.getAttribute('aria-orientation'),'horizontal');
+  for(const [id,label] of [['navigate-home','工作区'],['navigate-runs','运行记录']]){await page.getByTestId(id).focus();await page.getByRole('tooltip').filter({hasText:label}).waitFor();assert.equal(await page.getByTestId(id).getAttribute('aria-label'),label);await page.keyboard.press('Escape');assert.equal(await page.getByRole('tooltip').count(),0);}
+  const divider=page.getByRole('separator',{name:'调整终端高度',exact:true});await divider.focus();assert.equal(await divider.getAttribute('aria-orientation'),'horizontal');
    await page.keyboard.press('ArrowUp');await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-testid="bottom-panel"]')).height==='222px');
   await page.keyboard.press('Shift+ArrowDown');assert.equal(await divider.getAttribute('aria-valuenow'),'221');await page.keyboard.press('End');assert.equal(await divider.getAttribute('aria-valuenow'),'380');await page.keyboard.press('Home');assert.equal(await divider.getAttribute('aria-valuenow'),'90');
   await page.keyboard.press('ArrowUp');assert.equal(await page.evaluate(()=>localStorage.getItem('studio.bottom')),'122');
@@ -261,7 +255,7 @@ export async function frontendLayoutExperienceCases({check,out}){
   await page.screenshot({path:path.join(out,'experience-round2-layout-light-english.png')});
  });
  await check('experience-round2-layout-pointer-resize-and-release',async page=>{
-  await app(page);const divider=page.getByRole('separator',{name:'调整终端与队列高度',exact:true}),box=await divider.boundingBox();
+  await app(page);const divider=page.getByRole('separator',{name:'调整终端高度',exact:true}),box=await divider.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2,box.y-60,{steps:10});await page.mouse.up();
   const height=Number(await divider.getAttribute('aria-valuenow'));assert(height>=248&&height<=256);await page.mouse.move(box.x+30,box.y-140);assert.equal(Number(await divider.getAttribute('aria-valuenow')),height);
   await divider.focus();await page.keyboard.press('Home');assert.equal(await divider.getAttribute('aria-valuenow'),'90');await page.screenshot({path:path.join(out,'experience-round2-layout-pointer-height.png')});

@@ -7,6 +7,7 @@ const transcriptKind=kind=>/^(?:(?:compatible|deepseek)(?:-native|-legacy|-dsh)?
 // case, then let the existing decoder recover or validate exceptional rows.
 const ownerProvider="CASE WHEN json_valid(data) THEN json_extract(data,'$.provider') END";
 const ownerThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId') END";
+const replacementThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.replacementThreadId') END";
 const rowJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
 const exceptionalOwner=`(${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'`;
 const taskOwnerIndex=['agent-task','agent_task_owner'];
@@ -75,6 +76,10 @@ function conversationOwnerQueries(db){
  const scope=`kind IN (${definitions.map(([, [kind]])=>`'${kind}'`).join(',')})`;
  const duplicates=duplicateOwnerRows(db,scope,'conversation_ambiguous_owner','conversation_binary_ambiguous_owner','kind,id');
  const queries={};
+ const retired="kind='retired-conversation-context'";
+ if(ensureOptionalIndex(db,`CREATE INDEX IF NOT EXISTS retired_conversation_replacement ON records(${ownerProvider},${replacementThread}) WHERE ${retired}`)){
+  queries.retiredContextsForReplacement=`SELECT id,data FROM records WHERE ${retired} AND (${ownerProvider})=? AND (${replacementThread})=?`;
+ }
  if(!duplicates)return queries;
  for(const [name,[kind,index]] of definitions){
   if(ensureOptionalIndex(db,createOwnerIndex(kind,index))){
@@ -300,6 +305,10 @@ export class Catalog {
   }
   computeAttemptsForConversation(provider,threadId) {
     return this.#listByOwner('computeAttemptsForConversation',attemptOwnerIndex[0],provider,threadId);
+  }
+  retiredContextsForReplacement(provider,threadId) {
+    const rows=this.statements.retiredContextsForReplacement?.all(provider,threadId);
+    return rows&&this.#decodeList('retired-conversation-context',rows).filter(row=>row.provider===provider&&row.replacementThreadId===threadId);
   }
   computeRunsForConversation(provider,threadId) {
     return this.#listByOwner('computeRunsForConversation',runOwnerIndex[0],provider,threadId);

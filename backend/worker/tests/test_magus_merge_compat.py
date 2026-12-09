@@ -57,8 +57,8 @@ class MagusMergeCompatibility(unittest.TestCase):
             work.mkdir()
             (work / '.aimatterlab-jobs').mkdir()
             workspace = {'id': 'workspace', 'resource_id': 'ssh:fixture', 'root': str(root)}
-            target = {'environment_id': 'queue-env', 'queue': 'short', 'queue_target_id': 'queue-1'}
-            active = {'id': 'activation', 'target': target, 'resource_id': 'ssh:fixture', 'workspace_id': 'workspace'}
+            target = {'cluster_id':'cluster','project_id':'project','environment_id': 'queue-env', 'queue': 'short', 'queue_target_id': 'queue-1'}
+            active = {'id': 'activation', 'engine':'private.magus-native-calculate-cpu','target': target, 'resource_id': 'ssh:fixture', 'workspace_id': 'workspace'}
             project = {'id': 'project', 'policy': {'engines': ['private.magus-native-calculate-cpu']}}
             run = {'engine': project['policy']['engines'][0], 'project_id': 'project', 'cluster_id': 'cluster', 'parameters': {},
                    'command': ['python', 'native-driver'], 'snapshots': []}
@@ -113,6 +113,26 @@ class MagusMergeCompatibility(unittest.TestCase):
                 (other / child).mkdir()
             with self.assertRaisesRegex(PermissionError, 'another physical workspace'):
                 resource_workspace._layout(service, str(other))
+
+    def test_setup_only_installation_supplies_identity_not_a_science_grant(self):
+        workspace = {'id': 'workspace', 'resource_id': 'resource'}
+        active = {'id': 'activation', 'engine': 'private.magus-demo', 'target': {'project_id': 'workflow-scope-setup',
+                  'cluster_id': 'cluster', 'environment_id': 'env', 'queue': 'short'}}
+        installation = {'conversation_scope': {'workflow': 'resource-tool', 'owner': 'chat', 'target': 'cluster',
+                        'workspaceId': 'workspace', 'targetId': 'cluster'}, 'policy': {'engines': ['installation.check']}}
+        service = SimpleNamespace(store=SimpleNamespace(get=lambda *args, **kwargs: installation))
+        project = {'id': 'science', 'policy': {'engines': [active['engine']], 'clusters': ['cluster']}}
+        self.assertTrue(jobs.permits_activation(service, workspace, active, project))
+        self.assertFalse(jobs.permits_activation(service, {'id': 'elsewhere'}, active, project))
+        self.assertFalse(jobs.permits_activation(service, workspace, active, {**project, 'conversation_scope': {'owner': 'other'}}))
+        with patch.object(jobs, 'resolve_invocation', return_value={'argv': ['fixture']}) as resolve:
+            self.assertEqual(jobs.resolve_scientific_activation(service, workspace, active, project, {}), {'argv': ['fixture']})
+            self.assertEqual(resolve.call_args.kwargs['project_id'], 'workflow-scope-setup')
+        installed = {**active, 'manifest': {'id': 'fixture'}, 'resource_id': 'resource', 'workspace_id': 'workspace'}
+        service.store.list = lambda *args: [installed]
+        with patch.object(jobs, 'target_for') as target:
+            self.assertEqual(jobs.choices(service, workspace, [installed['manifest']], [{**project, 'policy': {'engines': [], 'clusters': ['cluster']}}]), [])
+            target.assert_not_called()
 
     def test_resource_choices_do_not_offer_another_projects_activation(self):
         definition = {'id': 'fixture'}

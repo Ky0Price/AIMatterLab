@@ -5,11 +5,13 @@ import {randomUUID} from 'node:crypto';
 import * as taskWorkerBinding from '../../contracts/compute/task-worker-binding.mjs';
 import * as shell from '../../frontend/app/workspace-shell.mjs';
 import * as navigation from '../../frontend/app/workspace-navigation.mjs';
+import * as projectFollow from '../../frontend/app/project-follow.mjs';
 import * as workflowsOwner0 from "../../frontend/features/workflows/workflow-catalog.mjs";
 import * as workflowsOwner1 from "../../contracts/workflows/plan.mjs";
 const workflows={...workflowsOwner0,...workflowsOwner1};
 
 import * as diagnostics from "../../frontend/features/diagnostics/ui-diagnostics.mjs";
+import * as repairRequest from "../../frontend/features/diagnostics/repair-request.mjs";
 
 import * as computeCommand from "../../frontend/features/compute/compute-connection-command.mjs";
 import * as sshGuideQueue from "../../frontend/app/ssh-guide-queue.mjs";
@@ -19,6 +21,7 @@ import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
 import {fixtureStateHooks,compileFixtureComponent,fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
+const roadmapEvidence=frontendComponentLoader()('frontend/features/workflows/roadmap-tool-evidence.ts');
 const deletionControls=frontendComponentLoader()('frontend/features/conversations/deletion-controls.ts');
 const conversationRow=frontendComponentLoader({
  react:{memo:component=>component},'react/jsx-runtime':{jsx:fixtureStateNode,jsxs:fixtureStateNode},
@@ -30,6 +33,10 @@ const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.ur
 const compiled=compileFixtureComponent(source);
 const connectionUi={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(connectionUi,connectionUi.exports);
 const compileRenderer=file=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const desktopTaskSource={exports:{}};
+new Function('module','exports',compileRenderer('features/compute/desktop-task-source.ts'))(desktopTaskSource,desktopTaskSource.exports);
+const shortcuts={exports:{}};
+new Function('exports','Element',compileRenderer('app/workspace-shortcuts.ts'))(shortcuts.exports,class FixtureElement{});
 const preferencesCompiled=compileRenderer('ui/preference-storage.ts');
 const layoutCompiled=compileRenderer('app/useWorkspaceLayout.ts');
 const guideProgressCompiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/onboarding/cluster-guide-progress.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
@@ -38,8 +45,7 @@ const taskModuleSource=reviewSource.statements.find(node=>ts.isFunctionDeclarati
 const taskModule=new Function('t',ts.transpileModule(taskModuleSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+'; return taskModule;')(value=>value);
 const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/studio.ts','frontend/features/ui-customization/useFrontendFsm.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
 // App tests explicitly acknowledge the child guide result; no automatic completion.
-export async function completeComputeGuide(h,connected){const guide=h.find(node=>node.type==='./ComputeConnectionGuide');guide.props.onClose(connected);await h.flush();return guide.props;}
-export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[],confirm=async()=>true}={}){
+export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[],historyEnabled=false,confirm=async()=>true}={}){
  const hooks=[],pending=[],listeners=[],calls=[],settings={distribution:'Saved Ubuntu',workerRoot:'~/saved',workerPort:8767,theme:'dark',skillRoots:[]};let cursor=0,dirty=false,tree,disposed=false;
  const notifications=[],conversationActivity=[];
  const toast={show:options=>notifications.push(options),dismiss:()=>{}};
@@ -58,7 +64,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(method==='worker.status')return {status:'connected',checkedAt:1};
   if(method==='worker.restore')return {status:'connected',...data,checkedAt:1};
   if(method==='conversation.select'&&data?.new===true)return {fresh:true};
-  if(['worker.connect','compute.managed.refresh','diagnostics.frontendError'].includes(method))return {};
+  if(['compute.managed.refresh','diagnostics.frontendError'].includes(method))return {};
   if(method==='settings')return {...settings,...data};
   if(method==='worker.request')return [];
   throw Error('Unexpected App fixture call '+method+' '+JSON.stringify(data));
@@ -92,12 +98,16 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../ui/States')return fixtureStates;
   if(name==='../features/settings/appearance-defaults')return {recommendedMinimumFontSize:13};
   if(name==='../features/settings/approval-options')return approvalOptions;
+  if(name==='../features/diagnostics/repair-request.mjs')return repairRequest;
+  if(name==='../features/workflows/roadmap-tool-evidence')return roadmapEvidence;
   if(name==='../features/ui-customization/useFrontendFsm')return loadNavigation('frontend/features/ui-customization/useFrontendFsm.ts');
   if(name==='../features/ui-customization/CustomFsmSurface')return {baseFsmNode:()=>undefined,fsmActions:()=>({buttons:[],edges:[]}),CustomFsmButtons:'CustomFsmButtons',CustomFsmEdges:'CustomFsmEdges',CustomFsmSurface:'CustomFsmSurface'};
-  if(name==='./workspace-shortcuts')return {shortcutLabel:value=>value};
+  if(name==='./workspace-shortcuts')return shortcuts.exports;
   if(name==='./useWorkspaceLayout')return layout.exports;
   if(name.endsWith('/SoftwareUpdate'))return {useWorkspaceUpdate:()=>({state:{phase:'disabled'},act:action=>invoke(action,{})})};
   if(name==='../features/compute/ssh-connection-types')return connectionUi.exports;
+  if(name==='../features/compute/desktop-task-source')return desktopTaskSource.exports;
+  if(name==='./project-follow.mjs')return projectFollow;
   if(name==='../features/onboarding/cluster-guide-progress')return guideProgress.exports;
   if(name==='../../contracts/compute/task-worker-binding.mjs')return taskWorkerBinding;
   if(name==='../ui/lazy-panel')return {lazyPanel:(name)=>'./'+name};
@@ -106,9 +116,9 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../features/runs/selected-service-records.mjs')return selectedServiceRecords;
   if(name==='react')return {useState,useRef,useEffect,useLayoutEffect,useMemo};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
-  if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
+  if(name==='../api/conversation-history')return {hasConversationHistory:()=>historyEnabled,conversationHistory:{archive:data=>invoke('conversation.history.archive',data)}};
   if(name==='../features/conversations/ConversationRow')return {default:conversationRow};
-  if(name==='../features/conversations/deletion-controls')return deletionControls;
+   if(name==='../features/conversations/deletion-controls')return deletionControls;
   if(name==='react/jsx-runtime'){
    const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):type===conversationRow?conversationRow(props):fixtureStateNode(type,props);
    return {jsx,jsxs:jsx,Fragment:'fragment'};
@@ -116,6 +126,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};
   if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>conversationActivity,nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
+  if(name==='../features/diagnostics/diagnostic-repair-context')return {DiagnosticRepairContext:{Provider:'DiagnosticRepairContext.Provider'},useDiagnosticRepair:()=>null};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};
   if(name==="../features/conversations/useConversationSelection")return conversationSelection;
   if(name==="../features/workflows/useToolWorkflowNavigation")return loadNavigation('frontend/features/workflows/useToolWorkflowNavigation.ts');
@@ -131,8 +142,18 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(["../ui/i18n","../../ui/i18n"].includes(name))return {t:value=>value,tr:value=>value,getLanguage:()=>'zh-CN',setLanguage:()=>{}};
   return new Proxy({default:'./'+name.split('/').pop()},{get:(target,key)=>target[key]??String(key)});
  };
- const module={exports:{}},document={documentElement:{dataset:{},style:{setProperty(){}}},addEventListener(){},removeEventListener(){},querySelector(){return null;}};
- const window={innerWidth:width,dispatchEvent(){},addEventListener(){},removeEventListener(){},studio:{invoke,onEvent:fn=>{listeners.push(fn);return()=>listeners.splice(listeners.indexOf(fn),1);}}};
+ const keyListeners=new Set(),module={exports:{}},document={documentElement:{dataset:{},style:{setProperty(){}}},
+  addEventListener(type,fn){if(type==='keydown')keyListeners.add(fn);},removeEventListener(type,fn){if(type==='keydown')keyListeners.delete(fn);},
+  querySelector(selector){return this.querySelectorAll(selector)[0]??null;},
+  // Project dialog presence so App runs its real shortcut dispatch and guards.
+  querySelectorAll(selector){return selector.startsWith('[role="dialog"]')?all(tree).filter(node=>node.type==='Modal').map(node=>({
+   closest(){return null;},querySelector(child){
+    if(child==='.settings-layout')return all(node).find(value=>value.type==='./SettingsPage');
+    const id=/^\[data-testid="([^"]+)"\]$/.exec(child)?.[1];
+    return id&&all(node).find(value=>value.props?.['data-testid']===id);
+   },
+  })):[];}};
+ const window={innerWidth:width,dispatchEvent(){},addEventListener(){},removeEventListener(){},studio:{invoke,conversationHistory:historyEnabled,onEvent:fn=>{listeners.push(fn);return()=>listeners.splice(listeners.indexOf(fn),1);}}};
  const layout={exports:{}};new Function('require','exports','window',layoutCompiled)(require,layout.exports,window);
  let intervalId=0;
  const intervals=new Map(),addInterval=(callback,delay)=>{const id=++intervalId;intervals.set(id,{callback,delay});return id;};
@@ -149,5 +170,10 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}
  function replayStrictEffects(){while(pending.length)pending.shift()();for(const hook of hooks)if(hook?.fn)hook.cleanup?.();for(const hook of hooks)if(hook?.fn)hook.cleanup=hook.fn();}
  function tickInterval(delay){for(const interval of [...intervals.values()])if(interval.delay===delay)interval.callback();}
- render();return {calls,settings,find,text,flush,emit,connect,openSettings,unmount,storage,render,replayStrictEffects,notifications,tickInterval};
+ function pressShortcut(key){
+  const event={key,ctrlKey:true,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}};
+  for(const listener of keyListeners)listener(event);
+  return event.defaultPrevented;
+ }
+ render();return {calls,settings,find,findAll:()=>all(tree),text,flush,emit,connect,openSettings,unmount,storage,render,replayStrictEffects,notifications,tickInterval,pressShortcut};
 }

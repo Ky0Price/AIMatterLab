@@ -48,7 +48,7 @@ def authorize(service,parent):
         raise PermissionError('No confirmed running parent allocation for new MAGUS children')
     project,profile=cl.allowed(parent['project_id'],parent['cluster_id'])
     if (project.get('authoring_only') or parent['engine'] not in project['policy']['engines'] or
-            parent['max_seconds']>project['policy']['max_seconds'] or profile['version']!=parent['cluster_snapshot']['version']):
+            (project['policy'].get('max_seconds') is not None and (parent['max_seconds'] is None or parent['max_seconds'] > project['policy']['max_seconds'])) or profile['version']!=parent['cluster_snapshot']['version']):
         raise PermissionError('Original search grant or queue changed')
     cl.validate_queue_snapshot(parent,project,profile)
     if own['kind']=='magus-job':
@@ -124,6 +124,7 @@ def prepare(service,parent,sequence):
     if parent['resources'].get('qos'):resources['qos']=parent['resources']['qos']
     if parent.get('queue_target_snapshot'):resources['queue_target_id']=parent['queue_target_snapshot']['id']
     spec={k:parent[k] for k in ('project_id','cluster_id','max_seconds','engine')}
+    spec['max_seconds'] = parent.get('user_max_seconds', parent['max_seconds'])
     spec.update(name='MAGUS '+rel,resources=resources,parameters={},idempotency_key='magus-child:'+fingerprint([parent['id'],rel]))
     return service.clusters.prepare_bound(spec,argv=[parent['command'][0],'-IB',DRIVER,'generation-child'],version=child_version(parent),inputs=inputs,output_root=Path(bound['root']),owner={'kind':'magus-generation-child','parent':parent['id'],'parent_job':parent['job_id'],'chunk':rel,'sequence':sequence})
 

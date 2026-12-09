@@ -4,6 +4,7 @@ import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {settingsPageHarness} from '../helpers/settings-page-hooks.mjs';
 import {deferred} from '../helpers/frontend-component-loader.mjs';
+import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
 
 const guide=h=>h.find(node=>node.type==='./SetupAssistant');
 const shell=h=>h.find(node=>node.props?.className?.startsWith?.('shell workspace-shell'));
@@ -61,7 +62,7 @@ test('settings reset needs confirmation, preserves drafts on cancel, and retries
 test('reset replaces the active draft, restores workspace layout, and clears only the setup walkthrough',async()=>{
  const storage=memoryStorage();
  const layout={sidebarVisible:['false','true'],sidebarWidth:['400','240'],agent:['false','true'],agentWidth:['444','0'],
-  overviewAgentWidth:['515','0'],bottom:['310','190'],bottomExpanded:['true','false']};
+  overviewAgentWidth:['515','0'],bottom:['310','300'],terminalExpanded:['true','false']};
  for(const [name,[before]] of Object.entries(layout))storage.setItem('studio.'+name,before);
  const cluster={profileId:'campus',profileVersion:1,name:'Campus',step:'resource-tools'};
  storage.setItem('studio.clusterGuide',JSON.stringify({campus:cluster}));
@@ -137,7 +138,7 @@ test('a recovered storage write keeps a later sidebar resize through restart and
    blocked=false;
    divider(first).props.onChange(322);await first.flush();
    assert.equal(storage.getItem(marker),id);assert.equal(storage.getItem('studio.sidebarWidth'),'322');
-   assert.equal(storage.getItem('studio.bottom'),'190');assert.equal(storage.getItem('studio.clusterGuide'),null);
+   assert.equal(storage.getItem('studio.bottom'),'300');assert.equal(storage.getItem('studio.clusterGuide'),null);
   }finally{first.unmount();}
   const next=boot();
   try{await next.flush();assert.equal(divider(next).props.value,322);}finally{next.unmount();}
@@ -189,10 +190,30 @@ test('failed progress stays on the current page and a pre-existing profile uses 
  }finally{h.unmount();}
  const existing=fixture('complete');try{await existing.flush();assert.throws(()=>guide(existing));help(existing);}finally{existing.unmount();}
 });
-test('SSH authentication is handed to the existing terminal and its setup page remains available',async()=>{
+test('onboarding offers only SSH or Later; choosing Later changes progress without any connection dispatch',async t=>{
+ const steps=[],connections=[];
+ const h=sshUiHarness(new URL('../../frontend/features/onboarding/SetupAssistant.tsx',import.meta.url),{
+  props:{page:'compute',info:{directory:'fixture',directoryKind:'workspace'},settings:{theme:'dark',language:'zh-CN',agentProvider:'codex'},
+   onProgress:page=>steps.push(page),onConnect:()=>connections.push(true)},
+  modules:{'../../ui/i18n':{languageText:(english,zh,en)=>english?en:zh},'./guide-steps':{setupPages:['welcome','agent','compute','ready'],setupTour:['assets']}},
+  invoke:method=>assert.fail('Unexpected onboarding IPC: '+method),
+ });
+ t.after(h.unmount);await h.flush();
+ const choices=h.all().filter(n=>n.props?.['data-control']==='choice');
+ assert.equal(choices.length,2);assert.deepEqual(choices.map(n=>n.props['aria-pressed']),[false,true]);
+ const label=n=>Array.isArray(n)?n.map(label).join(''):n&&typeof n==='object'?label(n.props?.children):typeof n==='string'?n:'';
+ assert.deepEqual(choices.map(label),['远程集群SSH','暂不连接']);
+ const next=()=>h.find(n=>n.type==='button'&&n.props?.className==='setup-primary');
+ await next().props.onClick();await h.flush();
+ assert.deepEqual(steps,['ready']);assert.deepEqual(connections,[]);assert.deepEqual(h.calls,[]);
+ choices[0].props.onClick();await h.flush();next().props.onClick();await h.flush();
+ assert.deepEqual(steps,['ready']);assert.deepEqual(connections,[true]);assert.deepEqual(h.calls,[]);
+});
+
+test('SSH authentication is handed to the terminal and its setup page remains available',async()=>{
  const h=fixture('compute');try{
-  await h.flush();guide(h).props.onConnect('ssh');await h.flush();
-  const chooser=h.find(n=>n.type==='./ComputeConnectionChooser');assert.equal(chooser.props.preferredKind,'ssh');
+  await h.flush();guide(h).props.onConnect();await h.flush();
+  const chooser=h.find(n=>n.type==='./ComputeConnectionChooser');assert.equal(chooser.props.onLocal,undefined);assert.equal(typeof chooser.props.onSsh,'function');
   chooser.props.onSsh({kind:'ssh',id:'saved-example',version:3,name:'Example',mode:'interactive'});await h.flush();
   assert.equal(shell(h).props.inert,undefined);
   const terminal=h.find(n=>n.type==='./SharedTerminalPanel');
@@ -207,7 +228,7 @@ test('SSH authentication is handed to the existing terminal and its setup page r
 test('cluster walkthrough restores the chosen tool route and exact saved resource after remount',async()=>{
  const storage=memoryStorage(),first=fixture('compute',false,storage);
  try{
-  await first.flush();guide(first).props.onConnect('ssh');await first.flush();
+  await first.flush();guide(first).props.onConnect();await first.flush();
   first.find(node=>node.type==='./ComputeConnectionChooser').props.onSsh({kind:'ssh',id:'one-campus',version:2,name:'Campus',mode:'key'});await first.flush();
   first.find(node=>node.type==='./SetupLesson').props.onReturn();await first.flush();
   await guide(first).props.onProgress('ready');await first.flush();

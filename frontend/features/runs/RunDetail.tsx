@@ -56,6 +56,7 @@ import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../
 import './jobs-experience.css';
 import RunOrigin from './RunOrigin';
 import RunTrackingNotice from './RunTrackingNotice';
+import {hasLegacyAotiValidationScope} from './validation-scope';
 const terminal=(status:string)=>['succeeded','failed','cancelled'].includes(status);
 const cancellable=(status:string,bound:boolean)=>status==='queued'||status==='running'||status==='unknown'&&!bound;
 const initialResumeParameters='{}';
@@ -339,6 +340,8 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  }
  const primaryTab=resultTab?'结果':tab==='验证'?'概览':tab;
  const partialFile=fileRange&&fileRange.offset<fileRange.size?<Notice compact   data-testid="artifact-partial-preview">{tr('部分预览：仅显示文件前缀，曲线不代表完整结果。')} {fileRange.offset.toLocaleString()} / {fileRange.size.toLocaleString()} bytes</Notice>:null;
+ const legacyAotiReceipt=hasLegacyAotiValidationScope(run);
+ const validationScope=legacyAotiReceipt?tr('旧 AOTI 回执未记录独立有限差分。'):run.validation?.scope;
  return <div className="run-detail">
   <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><RunOrigin run={run}/><code>{run.engine}</code><code>{run.migration_origin?.run_id??run.id}</code></p></div><Badge status={run.status}/>{conversationLink?.(run.id)}</div>
   {workflowBound&&<Notice compact announce={false}  data-testid="tool-workflow-run-readonly"><span>{tr('此运行由工具组步骤管理；审阅与执行请返回所属步骤。')}</span>{onOpenWorkflow&&<Button  data-testid="open-tool-workflow-step" onClick={()=>onOpenWorkflow(run.id)}>{tr('返回所属工具组步骤')}</Button>}</Notice>}
@@ -381,10 +384,10 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   </TabList>
   <div className="run-tab-panel" role="tabpanel" tabIndex={0} id={tabGroupId+'-panel'} aria-labelledby={tabGroupId+'-'+primaryTab}>
   {tab==='日志'&&<>{(!connected||logObservation?.error)&&<Notice compact   data-testid="run-log-observation"><div><strong>{tr(!connected?'日志连接暂不可用':logObservation?.paused?'日志连续读取失败，已暂停自动查询。':'日志读取失败；保留最近输出。')}</strong>{logObservation?.observedAt&&<p>{tr('最近观测')} · {new Date(logObservation.observedAt).toLocaleString()}</p>}</div><Button  disabled={!connected||logObservation?.pending} onClick={()=>void logReader.current?.refresh()}>{tr('重新查询')}</Button></Notice>}<pre className="console" onMouseUp={e=>setLogEvidenceRange(evidencePreSelection(e.currentTarget))}>{logState.chunks.length===0?tr('尚无进程输出。提交后日志会持续更新。'):<>{logState.truncated&&<span>{tr('…（较早输出已省略）')}{'\n'}</span>}{logState.chunks.map((chunk,index)=><span key={index}>{chunk}</span>)}</>}</pre>{connected&&!readRun&&!logState.truncated&&logState.chunks.length>0&&<EvidenceSelection source={{kind:'log',runId:run.id,target:'run'}} hasContent={logState.chunks.length>0} getText={()=>logState.chunks.join('')} range={logEvidenceRange}/>}</>}
-  {(tab==='概览'||tab==='验证')&&<div className="validation-report run-overview"><dl><div><dt>{tr('计算环境')}</dt><dd>{run.environment_id}</dd></div><div><dt>{tr('计算项目')}</dt><dd>{run.project_id}</dd></div></dl>
+  {(tab==='概览'||tab==='验证')&&<div className="validation-report run-overview"><dl><div><dt>{tr('计算环境')}</dt><dd>{run.environment_id}</dd></div><div><dt>{tr('执行范围标识')}</dt><dd>{run.project_id}</dd></div></dl>
    {run.error&&<section className="run-error"><h4>{tr('错误')}</h4><pre>{run.error}</pre></section>}
    <section className="run-checks"><h4>{tr('验证范围')} <Badge status={run.validation.status}/></h4>
-    {run.validation.scope&&<p>{run.validation.scope}</p>}{run.validation.message&&run.validation.message!==run.validation.scope&&<p>{run.validation.message}</p>}
+    {validationScope&&<p>{validationScope}</p>}{run.validation.message&&run.validation.message!==run.validation.scope&&<p>{run.validation.message}</p>}
     {run.validation.scientific_status&&<p>{tr('科学验证')} · <Badge status={run.validation.scientific_status}/></p>}
     {run.output_validation&&<p>{tr('产物检查')} · <Badge status={run.output_validation.status}/> {run.output_validation.message||run.output_validation.scope}</p>}
     {run.output_validation?.native_operation&&<section data-testid="native-operation-result"><h4>MAGUS · {run.output_validation.native_operation.plan.plugin} · {run.output_validation.native_operation.plan.device.toUpperCase()}</h4><p>{run.output_validation.native_operation.stages.map(s=>s.stage+': '+s.plugin).join(' → ')} · {run.output_validation.frames} {tr('帧')}</p>{run.output_validation.native_operation.models.map(m=><p key={m.stage+'/'+m.destination}>{m.stage} / {m.model}<br/>SHA-256 · <code>{m.sha256}</code></p>)}</section>}
@@ -422,7 +425,10 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
     {run.engine==='magus.search'&&run.output_validation?.training&&<section data-testid="magus-trained-model"><h3>{tr('训练得到的 NEP 势')}</h3><p>{tr('训练轮数')}：{run.output_validation.training.rounds} · {tr('标注结构数')}：{run.output_validation.training.labeled_frames}</p><p>{run.output_validation.training.model} · SHA-256 · <code>{run.output_validation.training.model_sha256}</code></p></section>}
     {run.engine.startsWith('magus.')&&!!run.validation.models?.length&&<dl data-testid="magus-observed-models">{run.validation.models.map(m=><div key={m.model}><dt>{m.calculator} · {m.model}</dt><dd>SHA-256 · <code>{m.sha256}</code></dd></div>)}</dl>}
     {run.execution_check&&<p>{tr('计算节点预检')} · <Badge status={run.execution_check.status}/> {run.execution_check.message}</p>}
-    <Disclosure className="run-evidence" summary={<>{tr('验证详情')}</>}><pre>{JSON.stringify(run.validation,null,2)}</pre>{run.execution_check&&<pre>{JSON.stringify(run.execution_check,null,2)}</pre>}</Disclosure>
+    <Disclosure className="run-evidence" summary={<>{tr('验证详情')}</>}>
+     {legacyAotiReceipt&&<p>{tr('历史验证回执原文')}</p>}
+     <pre>{JSON.stringify(run.validation,null,2)}</pre>{run.execution_check&&<pre>{JSON.stringify(run.execution_check,null,2)}</pre>}
+    </Disclosure>
    </section>
    <Disclosure className="run-evidence" summary={<>{tr('工作目录')}</>}><code>{run.directory}</code></Disclosure>
    {run.exit&&<Disclosure className="run-evidence" summary={<>{tr('退出状态')} · {run.exit.exit_code}</>}><pre>{JSON.stringify(run.exit,null,2)}</pre></Disclosure>}</div>}

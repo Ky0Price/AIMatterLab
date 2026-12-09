@@ -145,24 +145,34 @@ def accelerator_devices():
             os.path.exists(device) and stat.S_ISCHR(os.stat(device).st_mode) and os.access(device, os.R_OK | os.W_OK)]
 
 
-def launch(root, cwd, marker, command, extra_roots=(), gpu=False, private_shm=None, qe_training=False):
+def launch(root, cwd, marker, command, extra_roots=(), gpu=False, mode=None, *, private_shm=None, qe_training=False):
     roots = [root, *extra_roots]
     if any(not os.path.isabs(path) or path == '/' or not os.path.isdir(path) or os.path.realpath(path) != path for path in roots) or \
             os.path.commonpath((root, cwd)) != root or os.path.realpath(cwd) != cwd:
         raise OSError('Workspace changed before command launch')
     os.chdir(cwd)
+    mode = mode or os.environ.get('STUDIO_CONFINEMENT_MODE', 'auto')
     devices = accelerator_devices() if gpu else ()
     if private_shm is not None:
         # The bound GPU/PW recipe retains only devices already visible to this allocation.
         # Never expose host shared memory, additional writable roots or a fallback backend.
         if extra_roots or gpu!=qe_training or qe_training and (not devices or not os.environ.get('CUDA_VISIBLE_DEVICES')):raise OSError('Private shared memory requires one work directory and the reviewed allocation type')
         prefix, method = bubblewrap(roots, cwd, devices, private_shm), 'bubblewrap-private-shm'
+    elif mode == 'direct':
+        prefix, method = [], 'workspace-direct'
     else:
         try:
             landlock(roots, devices)
             prefix, method = [], 'landlock'
         except OSError:
-            prefix, method = bubblewrap(roots, cwd, devices), 'bubblewrap'
+            try:
+                prefix, method = bubblewrap(roots, cwd, devices), 'bubblewrap'
+            except OSError:
+                if mode == 'strict':
+                    raise
+                # Two-tier permission model: when kernel Landlock/bwrap is absent on an HPC node,
+                # workspace-scoped execution proceeds instead of failing with exit 125.
+                prefix, method = [], 'workspace-direct'
     if marker:
         print(marker + method, flush=True)
     argv = [*prefix, *command]
@@ -187,7 +197,7 @@ if __name__ == '__main__':
                 raise OSError('Missing additional writable path')
         if not command or not os.path.isabs(command[0]):
             raise OSError('Absolute entry point required')
-        launch(root, cwd, marker, command, extra_roots, gpu, private_shm, qe_training)
+        launch(root, cwd, marker, command, extra_roots, gpu, private_shm=private_shm, qe_training=qe_training)
     except (OSError, ValueError, subprocess.SubprocessError):
         print('AIMatterLab workspace confinement is unavailable on this host.', file=sys.stderr)
         sys.exit(125)

@@ -1,3 +1,4 @@
+import Disclosure from '../../ui/Disclosure';
 import {useState} from 'react';
 import type {MagusFitness,MagusFitnessCounts,MagusSearchOperators,MagusXrdSample} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
@@ -14,11 +15,11 @@ export function FitnessConfig({pool}:{pool:boolean}){
  const allowed=choices.filter(k=>k!=='Ehull'||pool),order=selected.filter(k=>allowed.includes(k));
  const [wave,setWave]=useState('1.5406'),[tol,setTol]=useState('2'),[angles,setAngles]=useState('38.5, 44.7, 65.1'),[heights,setHeights]=useState('100, 47, 22');
  const xrd=order.includes('XRD'),a=numbers(angles),h=numbers(heights),ok=order.length>0&&(!xrd||positive(Number(wave))&&positive(Number(tol))&&peaks(a,h));
- return <details data-testid="magus-search-fitness-config"><summary>{t('原生搜索目标')}</summary><p>{t('将下方 YAML 加入项目配置。示例峰表请替换为本次目标数据。')}</p>
+ return <Disclosure data-testid="magus-search-fitness-config" summary={<> {t('原生搜索目标')}</>}><p>{t('将下方 YAML 加入项目配置。示例峰表请替换为本次目标数据。')}</p>
  {allowed.map(k=><label key={k}><input type="checkbox" checked={order.includes(k)} onChange={()=>setOrder(order.includes(k)?order.filter(n=>n!==k):[...order,k])}/>{k}</label>)}
  {xrd&&<><label>{t('波长（Å）')}<input value={wave} onChange={e=>setWave(e.target.value)}/></label><label>{t('匹配容差系数')}<input value={tol} onChange={e=>setTol(e.target.value)}/></label><label>{t('峰位 2θ（度）')}<textarea value={angles} onChange={e=>setAngles(e.target.value)}/></label><label>{t('相对峰强')}<textarea value={heights} onChange={e=>setHeights(e.target.value)}/></label></>}
  {ok?<pre>{`Fitness: [${order.join(', ')}]${xrd?`\nwaveLength: ${Number(wave)}\nmatchTol: ${Number(tol)}\ntargetXrd:\n  - [${a.join(', ')}]\n  - [${h.join(', ')}]`:''}`}</pre>:<p>{t('请选择目标；使用 XRD 时须提供波长、正的容差系数和一一对应的峰位、强度。')}</p>}
- </details>;
+ </Disclosure>;
 }
 
 export function validFitness(spec:MagusFitness|undefined,c:MagusFitnessCounts|undefined,rows:MagusSearchOperators['generations'],sample?:MagusXrdSample){
@@ -33,10 +34,10 @@ export function validFitness(spec:MagusFitness|undefined,c:MagusFitnessCounts|un
 
 export function FitnessResults({report:q}:{report:MagusSearchOperators}){
  const s=q.controls.fitness,c=q.fitness_counts;if(!s||!c)return null;
- return <details data-testid="magus-search-fitness"><summary>{t('逐代适应度')}</summary>
+ return <Disclosure data-testid="magus-search-fitness" summary={<> {t('逐代适应度')}</>}>
  <p>{t('种群评分次数')}：{c.population_calls} · {t('参与评分的结构次数（含重复）')}：{c.frame_visits}{s.xrd&&<> · {t('衍射图样匹配次数')}：{c.diffraction_matches}</>}</p>
  {s.xrd&&<p>λ = {s.xrd.wavelength_A} Å · 2θ = {s.xrd.range_deg.join('–')}° · {t('目标峰数')}：{s.xrd.angles_deg.length} · matchTol = {s.xrd.match_tol}</p>}
  {q.xrd_sample&&<p>{t('首次参与匹配的结构')}：{q.xrd_sample.identity} · {t('理论峰数')}：{q.xrd_sample.peak_count} · {t('峰匹配损失')}：{q.xrd_sample.loss.toPrecision(6)} · <code>{q.xrd_sample.member}</code></p>}
  <p>{t('下表为当代去重后保留结构的分数范围。各项目标分别比较，不计算加权总分。')}</p><table><thead><tr><th>{t('代')}</th>{s.objectives.map(k=><th key={k}>{k}{k==='XRD'?'':' (eV/atom)'}</th>)}</tr></thead><tbody>{q.generations.map(g=><tr key={g.generation}><td>{g.generation}</td>{s.objectives.map(k=><td key={k}>{g.fitness_ranges![keys[k]].map(v=>v.toPrecision(6)).join(' … ')}</td>)}</tr>)}</tbody></table>
- {s.xrd&&<small>{t('XRD 分数是峰匹配损失的负值；越接近零，目标峰表匹配得越好。')}</small>}</details>;
+ {s.xrd&&<small>{t('XRD 分数是峰匹配损失的负值；越接近零，目标峰表匹配得越好。')}</small>}</Disclosure>;
 }
