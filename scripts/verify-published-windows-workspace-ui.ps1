@@ -74,11 +74,14 @@ function Window-Root($Owner, [switch]$Foreground) {
 }
 function Elements($RootElement, $Condition) {
     if (!$RootElement) { return }
-    $ownerId = $RootElement.Current.ProcessId
-    $bounds = $RootElement.Current.BoundingRectangle
+    $rootCurrent = $RootElement.Current
+    if ($null -eq $rootCurrent -or $null -eq $rootCurrent.BoundingRectangle) { return }
+    $ownerId = $rootCurrent.ProcessId
+    $bounds = $rootCurrent.BoundingRectangle
     foreach ($el in $RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, $Condition)) {
         $value = $el.Current
-        if ($value.ProcessId -eq $ownerId -and !$value.IsOffscreen -and !$value.BoundingRectangle.IsEmpty -and
+        if ($null -ne $value -and $null -ne $value.BoundingRectangle -and
+            $value.ProcessId -eq $ownerId -and !$value.IsOffscreen -and !$value.BoundingRectangle.IsEmpty -and
             $value.BoundingRectangle.Width -gt 0 -and $value.BoundingRectangle.Height -gt 0 -and
             $bounds.Contains($value.BoundingRectangle)) { $el }
     }
@@ -97,9 +100,12 @@ function Button($RootElement, [string]$Name) {
 function Use-Button($Owner, $Window, $Button, [string]$Name, [switch]$ConfirmUpdate) {
     Assert-Desktop
     $pattern = $null
-    if (!$Window -or !$Window.Current.IsEnabled -or !$Button -or !$Button.Current.IsEnabled -or $Button.Current.IsOffscreen -or
-        $Button.Current.ProcessId -ne $Owner.Id -or $Button.Current.ControlType -ne [Windows.Automation.ControlType]::Button -or
-        $Button.Current.Name -cne $Name -or !($window.Current.BoundingRectangle.Contains($Button.Current.BoundingRectangle)) -or
+    $winCurrent = if ($Window) { $Window.Current } else { $null }
+    $btnCurrent = if ($Button) { $Button.Current } else { $null }
+    if ($null -eq $winCurrent -or !$winCurrent.IsEnabled -or $null -eq $winCurrent.BoundingRectangle -or
+        $null -eq $btnCurrent -or !$btnCurrent.IsEnabled -or $btnCurrent.IsOffscreen -or $null -eq $btnCurrent.BoundingRectangle -or
+        $btnCurrent.ProcessId -ne $Owner.Id -or $btnCurrent.ControlType -ne [Windows.Automation.ControlType]::Button -or
+        $btnCurrent.Name -cne $Name -or !($winCurrent.BoundingRectangle.Contains($btnCurrent.BoundingRectangle)) -or
         !($Button.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern))) {
         Refuse 'The exact visible button is no longer invokable in the original foreground window.'
     }
@@ -122,7 +128,11 @@ function Use-Button($Owner, $Window, $Button, [string]$Name, [switch]$ConfirmUpd
 }
 function Text-Rows($Panel) {
     $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
-    foreach ($el in (Elements $Panel $condition)) { if ($el.Current.Name.Trim()) { $el.Current.Name } }
+    foreach ($el in (Elements $Panel $condition)) {
+        $current = $el.Current
+        $name = if ($null -ne $current) { $current.Name } else { $null }
+        if ($name -and $name.Trim()) { $name }
+    }
 }
 function Row-Index([string[]]$Rows, [string]$Name) {
     $at = -1
@@ -247,24 +257,27 @@ function Read-Restart($Old, [datetime]$ExitedAt) {
     do {
         Assert-Desktop
         $new = @(Get-Process -Name AIMatterLab -ErrorAction SilentlyContinue | Where-Object {
-            $_.Id -ne $Old.Id -and $_.SessionId -eq $session -and $_.StartTime.ToUniversalTime() -ge $ExitedAt -and $_.MainWindowHandle -ne [IntPtr]::Zero
+            $st = $_.StartTime
+            $_.Id -ne $Old.Id -and $_.SessionId -eq $session -and $null -ne $st -and $st.ToUniversalTime() -ge $ExitedAt -and $_.MainWindowHandle -ne [IntPtr]::Zero
         })
         if ($new.Count -gt 1) { Refuse 'Multiple new candidate desktop processes.' }
         if ($new.Count -eq 1) {
             $owner = $new[0]
             $window = Window-Root $owner
-            if ($window) {
+            $winCurrent = if ($window) { $window.Current } else { $null }
+            if ($window -and $null -ne $winCurrent) {
                 $foreground = [ReleaseDesktop]::GetForegroundWindow()
                 $version = $null
                 $surface = 'software update panel'
-                $hwnd = [IntPtr]::new($window.Current.NativeWindowHandle)
+                $hwnd = [IntPtr]::new($winCurrent.NativeWindowHandle)
                 # GW_OWNER must be the new product window, not just a matching title.
                 if ([ReleaseDesktop]::GetWindow($foreground, 4) -eq $hwnd -and
                     [ReleaseDesktop]::OwnedWindow($foreground, $owner.Id, '#32770', $labels.announcement)) {
                     $announcement = [Windows.Automation.AutomationElement]::FromHandle($foreground)
                     $expectedMessage = $labels.installed.Replace('{version}', $spec.to)
                     $message = @(Text-Rows $announcement | Where-Object { $_ -ceq $expectedMessage })
-                    if ($message.Count -eq 1 -and $announcement.Current.ProcessId -eq $owner.Id) {
+                    $annCurrent = if ($announcement) { $announcement.Current } else { $null }
+                    if ($message.Count -eq 1 -and $null -ne $annCurrent -and $annCurrent.ProcessId -eq $owner.Id) {
                         $version = $spec.to; $surface = $message[0]
                     }
                     # Observe, never dismiss or approve a native dialog.
@@ -492,9 +505,10 @@ public static class ReleaseDesktop {
             $part = In-UpdateCache 'download.part'
             try {
                 $window = Window-Root $owner -Foreground
-                if ($window -and $window.Current.NativeWindowHandle -ne $before.baseline.window) { Refuse 'The original download window changed.' }
+                $winCurrent = if ($window) { $window.Current } else { $null }
+                if ($winCurrent -and $winCurrent.NativeWindowHandle -ne $before.baseline.window) { Refuse 'The original download window changed.' }
                 $transfer = Read-Offer (Panel $window) -Downloading
-            } catch [Windows.Automation.ElementNotAvailableException] { $transfer = $null }
+            } catch [Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException], [InvalidOperationException] { $transfer = $null }
             if ($transfer -and [ReleaseDesktop]::GetForegroundWindow() -ne [IntPtr]::new($before.baseline.window)) { $transfer = $null }
             if ($transfer) {
                 if ($transfer.mode -ceq 'app') { $layer = $transfer }
@@ -535,6 +549,7 @@ public static class ReleaseDesktop {
     $state.status = if ($state.click -or $claimed -or $state.status -ceq 'unknown') { 'unknown' } else { 'blocked' }
     $state.reason = if ($failure.Message.StartsWith('Desktop verifier: ')) { $failure.Message } else { 'The guarded native observation did not complete at this stage.' }
     $state.exceptionType = ($failure.GetType()).FullName
+    $state.scriptLine = $_.InvocationInfo.ScriptLineNumber
 }
 # Write only the selected evidence fields to an exclusive result file so surviving desktop child processes never hold stdout pipes open.
 Write-OwnJson "ui-result-$($Action.ToLowerInvariant()).json" $state

@@ -237,6 +237,8 @@ test('native desktop verifier source fences the only launch and once-only approv
   assert.doesNotMatch(ui, /SendKeys|SendInput|PostMessage|Start-Process|Stop-Process|remote-debugging|studio-install-verify|STUDIO_PROFILE_DIR/);
   const verifier = (await fs.readFile(new URL('../../scripts/verify-published-windows-workspace.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   assert.match(ui, /Write-OwnJson "ui-result-\$\(\$Action\.ToLowerInvariant\(\)\)\.json" \$state/);
+  assert.match(ui, /function Text-Rows[\s\S]*if \(\$name -and \$name\.Trim\(\)\)/);
+  assert.match(ui, /\$state\.scriptLine = \$_\.InvocationInfo\.ScriptLineNumber/);
   assert.match(verifier, /stdio:\s*\['ignore', 'ignore', stderrFd\]/);
 });
 
