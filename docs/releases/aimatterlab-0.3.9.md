@@ -22,5 +22,16 @@
 | --- | --- | --- |
 | 安装器、热更新与发布守卫测试 | `passed`（`173` 通过、`0` 失败、`1` 跳过） | 直接运行 `workspace-installer.test.mjs`、`published-windows-workspace.test.mjs`、`layered-update.test.mjs`、`workspace-updater.test.mjs`、`nsis-update-impact-handoff.test.mjs`、`repository-policy.test.mjs`、`doc-links.test.mjs`、`user-interface-guide.test.mjs` 与 6 项随包技能/合约测试：共 174 项（173 通过、1 项条件跳过 `AIMLAB_TEST_MAKENSIS` 原生弹窗编译）。新增用例覆盖 `app-integrity.json` 在 `Install`、`PrepareUpgrade` 与 `Remove` 全链路保留个人数据。 |
 | 随包指导、FSM 与源码静态门检 | `passed` | `fsm/build-canvas.mjs --portable --check` 通过（修订 `0.3.9+763cbe57ffc0`，221 节点、535 变体、2,066 边、146 诊断操作）；`sync-tool-contracts.mjs --check`、`package-developer-kit.py --check`（17 文件）、`check-doc-links.mjs`（316 文件）、`check-frontend-style.mjs`、`check-skill-contracts.mjs` 与 `check-bundled-guidance.mjs --source`（13 项技能、59 份文档、42 条读取路由 / 9 混合、`skillInventorySha256: 97bfe24b40b03fece35ee681fd29bfce54510988e20a347d50925d4eb816ffe4`）均退出 0。 |
-| 正式 Windows x64 成品与发布后隔离验收 | `pending` | （于打包、推送 `v0.3.9` 并完成 `check-source.yml` 与 `verify-windows-release.yml` `0.3.7 -> 0.3.9` 后如实补记。） |
+| 正式 Windows x64 成品（构建提交 `feec2af6`） | `passed` | 签发证书 `CN=AIMatterLab Update Signing`（指纹 `6FC78F9584D5B92C48E99398672282597AEBBCC8`，Windows `UnknownError`）；`runtimeAbiVersion: 528a5751343b0c7b57d1373ff377431166b37a61aa975dfbb75496622852da27`。NSIS 与便携 ZIP 独立解包核对 **6,061 文件 / 1,136 目录**、**6,004 块索引**、Git 原始字节、`app.asar` (`7bdfd18e...`) 与包内 **59 份指导文档**全通过；提取便携版 `AIMatterLab.exe` (`6d00395c...`) 隔离窗口 `5/5` 通过（回执 `window-portable-038-CCJrO8`）。 |
+| 发布后公开下载与隔离 Windows CI | `pending` | （于推送 `v0.3.9`、创建 GitHub Release 并运行 `check-source.yml` 与 `verify-windows-release.yml` `0.3.7 -> 0.3.9` 后如实补记。） |
 | 真实 SSH、外部调度与科学计算 | `not_run` | 本次仅修复 Windows 安装/升级与 CI 验收路径，不运行真实 SSH 或科学作业。 |
+
+## 正式 Windows x64 附件清单（`v0.3.9`）
+
+- `AIMatterLab-0.3.9-win-x64-setup.exe`：**125,730,672 字节**，SHA-256 `2b99c4f3e201258e1ff6497cfe84ede4a44703eb84333669800b7910859ea09e`
+- `AIMatterLab-0.3.9-win-x64-setup.exe.blockmap`：**131,775 字节**，SHA-256 `f255a806f5f0d9fcee431d1f7e11cdb3c5691de60b947cb50558f3945159fdb7`（6,004 块）
+- `AIMatterLab-0.3.9-win-x64-app.gz`：**5,795,289 字节**，SHA-256 `f2bd87f5660156296b3f39fac36799cfc1016b4d038bd9dd1b8f212f37e0a79c`（249 文件 / 43 目录）
+- `AIMatterLab-0.3.9-win-x64.zip`：**169,456,203 字节**，SHA-256 `fb8aa840cc97e5d47aa871672242d59fcc589aa3be9adaded64d82615c70d65c`
+- `AIMatterLab-0.3.9-developer-kit.zip`：**147,195 字节**，SHA-256 `b706c2af8ca183b712ba45239b68e39dda4387f6fbaa86b82eebec893ed14a74`
+- `latest.yml`：**4,222 字节**，SHA-256 `5ca40256b26aae87c63593bc2cc80632d355a1c2750f13fd8399882ecfc18633`
+- `SHA256SUMS.txt`：**780 字节**，SHA-256 `9ec5315529f8742e82db42be0da54bac7629fa6b684af3e8f200fe8a7cb78b44`
