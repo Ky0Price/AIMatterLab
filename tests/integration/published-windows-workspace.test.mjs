@@ -70,7 +70,7 @@ test('checksum ledger rejects missing or ambiguous asset hashes without treating
 });
 
 test('a complete download needs HTTP 200, the exact signed byte count, and both digests', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'published-windows-download-'));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'published-windows-download-')));
   t.after(() => fs.rm(root, {recursive: true, force: true}));
   const bytes = 'installer fixture';
   const size = Buffer.byteLength(bytes);
@@ -88,7 +88,7 @@ test('a complete download needs HTTP 200, the exact signed byte count, and both 
 });
 
 test('installed program requires the full ZIP tree and bytes, not just the ASAR or a zero installer exit', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'published-windows-fixture-'));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'published-windows-fixture-')));
   t.after(() => fs.rm(root, {recursive: true, force: true}));
   const zip = path.join(root, 'portable'), install = path.join(root, 'installed');
   await fs.mkdir(path.join(zip, 'resources', 'empty'), {recursive: true});
@@ -122,7 +122,7 @@ test('installed program requires the full ZIP tree and bytes, not just the ASAR 
 });
 
 test('application-layer comparison proves all target app bytes and the retained baseline runtime, but not a full target ZIP install', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'published-windows-layer-'));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'published-windows-layer-')));
   t.after(() => fs.rm(root, {recursive: true, force: true}));
   const old = path.join(root, 'old'), next = path.join(root, 'new'), installed = path.join(root, 'workspace');
   for (const [directory, version] of [[old, 'old'], [next, 'new']]) {

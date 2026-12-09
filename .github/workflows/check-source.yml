@@ -260,7 +260,7 @@ jobs:
               node scripts/test-node.mjs --strict-name-pattern --test-name-pattern='^run-results-recovery$' \
                 --file=tests/integration/worker-and-ssh-misc-suite.test.mjs
               for case_name in \
-                'ClusterRunPage stages one verified operator, accepts only actual child readback and never submits' \
+                'ClusterRunPage stages one verified operand, reads back the immutable child and never submits' \
                 'ClusterRunPage reconciles an uncertain submission on the original source before another confirmation'; do
                 node scripts/test-node.mjs --strict-name-pattern --file=tests/integration/ssh-connection.test.mjs \
                   "--test-name-pattern=^${case_name}$"
