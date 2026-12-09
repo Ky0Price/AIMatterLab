@@ -71,7 +71,7 @@ export function requireHostedRun(env, platform, arch) {
 export function requireAssetUrl(address, versions) {
   const url = new URL(address);
   if (!url.username && !url.password && !url.hash) {
-    if (url.origin === 'https://release-assets.githubusercontent.com' && url.pathname.startsWith('/github-production-release-asset-')) return;
+    if (url.origin === 'https://release-assets.githubusercontent.com' && ['/github-production-release-asset/', '/github-production-release-asset-'].some(prefix => url.pathname.startsWith(prefix))) return;
     if (url.origin === 'https://github.com' && !url.search && (url.pathname === `${releasePath}latest/download/latest.yml` ||
         versions.some(version => {
           const prefix = `${releasePath}download/v${version}/`;

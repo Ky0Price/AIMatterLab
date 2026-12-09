@@ -49,6 +49,7 @@ test('only fixed official release assets and their GitHub CDN redirects are allo
   check(prefix + 'download/v0.3.7/AIMatterLab-0.3.7-win-x64-setup.exe');
   check(prefix + 'download/v0.3.8/SHA256SUMS.txt');
   check('https://release-assets.githubusercontent.com/github-production-release-asset-123/test?sp=r');
+  check('https://release-assets.githubusercontent.com/github-production-release-asset/1456420091/asset-id?sp=r');
   for (const url of [prefix + 'download/v0.3.9/latest.yml', prefix + 'download/v0.3.8/AIMatterLab-0.3.7-win-x64-setup.exe',
     prefix + 'latest/download/latest.yml?x=1', prefix + 'latest/download/latest.yml#anchor',
     prefix.replace('https:', 'http:') + 'latest/download/latest.yml', prefix.replace(repo, 'other/AIMatterLab') + 'latest/download/latest.yml',
