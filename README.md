@@ -2,7 +2,7 @@
 
 AIMatterLab 是基于 GPU Sampling Studio 的科学计算桌面工作台。用户与 Agent 共同编写可检查的输入，在明确选择的计算环境中执行，并从作业记录回看结果。除了已有的 PyDyn、GPUMD、pyGAS、NEP 和 HotPP 工作流，第三方开发者也可以通过版本化工具包扩展工作台。
 
-[更新日志](CHANGELOG.md) · [0.3.7 变更与验证记录](docs/releases/aimatterlab-0.3.7.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [项目开发规范](docs/development/README.md) · [第三方开发者接入](developer/README.md)
+[更新日志](CHANGELOG.md) · [0.3.9 变更与验证记录](docs/releases/aimatterlab-0.3.9.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [项目开发规范](docs/development/README.md) · [第三方开发者接入](developer/README.md)
 
 要安装 GPU-Sampling、pyGAS、PyDyn、TorchNEP、HotPP 或 HotHam，可以在「工作区 → 算力与管理 → 第三方工具包 → 随版本收录的源码仓库」复制克隆命令，再按工具仓库提供的说明安装。源码和桌面版都随附这份[工具仓库清单](installation/tool-sources.json)。
 
@@ -12,7 +12,7 @@ HotHam 的交付入口为 `aimlab-tools/SKILL.md`。安装与文档测试已有�
 
 ## 启动
 
-- **0.3.8 源码候选：**使用用户指定的本地仓库和已核对的完整提交，仅在 GitHub `v0.3.8` 标签实际发布并经核对后才按标签在线安装。可让本机 Agent 按[单 prompt 安装说明](docs/one-prompt-install.md)核对提交、依赖锁和选定的 SSH 环境。
+- **0.3.9 源码发布：**使用用户指定的本地仓库和已核对的完整提交，仅在 GitHub `v0.3.9` 标签实际发布并经核对后才按标签在线安装。可让本机 Agent 按[单 prompt 安装说明](docs/one-prompt-install.md)核对提交、依赖锁和选定的 SSH 环境。
 - **Windows 安装包：**在 [0.3.7 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.7) 选择 x64 安装器或便携 ZIP，并核对发布页上的摘要。请勿把本地源码构建当作已签发的安装包。
 
 使用 Windows 安装包时，首次安装选择一个可写目录，升级选择原工作区。完成后可从桌面快捷方式或工作区根目录的 `AIMatterLab.exe` 启动。源码放在 `sources/`，用户缓存和技能默认放在 `user-cache/`。[项目提示词和用户技能](docs/project-skill-workspace.md)

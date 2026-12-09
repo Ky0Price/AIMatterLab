@@ -1,5 +1,11 @@
 # 版本更新与验证
 
+## 0.3.9
+
+2026-12-09 · [开发与验证记录](docs/releases/aimatterlab-0.3.9.md)
+
+- 修复 Windows 同目录安装器升级及应用内更新兼容性：`workspace-files.ps1` 将 `resources\app-integrity.json` 纳入允许的应用文件并支持卸载前清理旧清单条目，解决从已发布的 `0.3.7` 或 `0.3.8` 同目录升级时因旧卸载器不识别该路径而失败的问题；同时修复隔离 Windows 发布验收脚本在 PowerShell 5.1 下的模块依赖与重定向校验。
+
 ## 0.3.8
 
 2026-12-09 · [开发与验证记录](docs/releases/aimatterlab-0.3.8.md) · [检查点与更新提示](docs/releases/unreleased-checkpoints-update-notices.md) · [原流程历史](docs/releases/unreleased-original-workflow-history.md)

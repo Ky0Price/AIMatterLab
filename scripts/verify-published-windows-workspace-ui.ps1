@@ -45,7 +45,10 @@ function Get-ExecutableHash {
     for ($dir = $file.Directory; $dir; $dir = $dir.Parent) {
         if (!$dir.Exists -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Refuse 'The isolated program path changed.' }
     }
-    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($exe)
+    try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+    finally { $stream.Dispose(); $sha.Dispose() }
 }
 function Identify($Owner, [string]$Hash) {
     $Owner.Refresh()

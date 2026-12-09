@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "product": "AIMatterLab",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "repository_url": "https://github.com/tensor4627/AIMatterLab.git",
-  "release_revision": "v0.3.8",
-  "source_ref": "refs/tags/v0.3.8",
+  "release_revision": "v0.3.9",
+  "source_ref": "refs/tags/v0.3.9",
   "tool_sources": "installation/tool-sources.json",
   "desktop_platform": "Windows desktop; use SSH for compute. WSL is optional only as an explicitly selected OpenSSH client, not a local desktop compute target.",
   "entry": "INSTALL_AGENT.md",
@@ -23,5 +23,5 @@
     "neb": "fixture_required"
   },
   "distribution_status": "verify_github_release",
-  "distribution_scope": "v0.3.8 is the intended release reference, not evidence that a tag or signed distribution exists. After publication, verify the tag, Windows x64 artifacts and checksums at https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.8 before using them. See docs/releases/aimatterlab-0.3.8.md for validation scope; this manifest does not attest to a successful installation."
+  "distribution_scope": "v0.3.9 is the intended release reference, not evidence that a tag or signed distribution exists. After publication, verify the tag, Windows x64 artifacts and checksums at https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.9 before using them. See docs/releases/aimatterlab-0.3.9.md for validation scope; this manifest does not attest to a successful installation."
 }

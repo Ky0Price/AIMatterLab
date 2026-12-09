@@ -12,7 +12,7 @@ on:
         description: Published latest stable version (no v prefix)
         required: true
         type: string
-        default: '0.3.8'
+        default: '0.3.9'
 
 permissions:
   contents: read

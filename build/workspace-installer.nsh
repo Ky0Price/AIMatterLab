@@ -97,6 +97,9 @@ LangString WorkspaceImpactUnknown 1033 "Could not identify the desktop version i
     Abort
   System::Call 'kernel32::CloseHandle(p r0)'
   !ifndef BUILD_UNINSTALLER
+    ${If} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
+      !insertmacro workspaceFiles PrepareUpgrade
+    ${EndIf}
     DetailPrint "$(WorkspaceFiles)"
   !endif
 !macroend

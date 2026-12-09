@@ -2,10 +2,10 @@
 
 仅在 `tensor4627/AIMatterLab` 的默认分支已合入 [验收工作流](../.github/workflows/verify-windows-release.yml)、且正式 Release 已公开后运行。**不要在维护者电脑、自托管 runner 或已有 AIMatterLab 的环境执行验收脚本。**
 
-1. 打开官方仓库 **Actions → Verify published Windows release → Run workflow**，选择 `main`，填 `from_version=0.3.7`、`to_version=0.3.8`（不带 `v`），再手动确认。也可由获准的维护者在已登录的 GitHub CLI 操作：
+1. 打开官方仓库 **Actions → Verify published Windows release → Run workflow**，选择 `main`，填 `from_version=0.3.7`、`to_version=0.3.9`（不带 `v`），再手动确认。也可由获准的维护者在已登录的 GitHub CLI 操作：
 
    ```powershell
-   gh workflow run verify-windows-release.yml --repo tensor4627/AIMatterLab --ref main -f from_version=0.3.7 -f to_version=0.3.8
+   gh workflow run verify-windows-release.yml --repo tensor4627/AIMatterLab --ref main -f from_version=0.3.7 -f to_version=0.3.9
    ```
 
    工作流本身无发布权限，不使用私有 Release token。目标 tag 的公开 `latest.yml` 必须与官方最新入口一致；两个 tag 均需提供同一构建的签名清单、setup、blockmap、ZIP、`SHA256SUMS.txt`，以及清单中登记的应用载荷。附件缺失、签名或摘要不符、发现现有产品登记/安装时拒绝。将附件回执中的 SHA-256 与签发构建保存的原始 `SHA256SUMS.txt` 独立比对；不要以 `continue-on-error` 跳过。

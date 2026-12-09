@@ -455,9 +455,10 @@ async function verify(options) {
     const expectation = {from, to, executable, oldSha256, targetSha256, hasAppPayload: !!target.info.appPayload, notices};
     const spec = path.join(root, 'ui-expectation.json');
     await fs.writeFile(spec, JSON.stringify({from, to, oldSha256, targetSha256, notices, languages: uiLabels}), {flag: 'wx'});
+    const ps5Env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
     const observe = (action, timeout) => {
       const output = execFileSync(host, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
-        '-File', uiScript, '-Action', action, '-Root', root], {cwd: root, timeout, encoding: 'utf8', windowsHide: true});
+        '-File', uiScript, '-Action', action, '-Root', root], {cwd: root, env: ps5Env, timeout, encoding: 'utf8', windowsHide: true});
       const result = JSON.parse(Buffer.from(output.trim(), 'base64').toString('utf8'));
       const expectedStatus = action === 'Inspect' ? 'offered' : 'observed';
       if (![expectedStatus, 'blocked', 'unknown'].includes(result?.status)) throw Error('Unexpected native desktop observation status.');
