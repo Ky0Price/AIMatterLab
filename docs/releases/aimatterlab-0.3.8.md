@@ -30,4 +30,14 @@
 
 ## 正式 Windows x64 成品与发布核验
 
-（将在 Clean Commit 并完成签名打包、包内指导解包核对、独立便携窗启动验证、GitHub Release 上传与隔离 Windows 新装/升级 CI 后按实际观察补充。）
+- **passed：签名与发行清单（基线构建提交 `c9d59574`）**。从干净工作树打包生成 Windows x64 正式附件（项目签名证书 `CN=AIMatterLab Update Signing`，指纹 `6FC78F9584D5B92C48E99398672282597AEBBCC8`；分层应用更新 `runtimeAbiVersion`：`e1f25898178739bc3333aaf207ce3d62aec141d6af51792ef313d8001cbf18c3`）。`latest.yml` 更新清单、应用载荷扩展签名及全部 `SHA256SUMS.txt`（8 条目）核验通过；Windows `Get-AuthenticodeSignature` 识别安装器签发者为项目证书且本机不信任该自签根证书（`UnknownError`），`windows-release-signature.ps1 -Mode Verify` 通过：
+  - `AIMatterLab-0.3.8-win-x64-setup.exe`：**125,729,952 字节**，SHA-256 `589431055521301d25625a0229c6e5f6ec27ae504a072c199511b88b8017497b`
+  - `AIMatterLab-0.3.8-win-x64-setup.exe.blockmap`：**131,738 字节**，SHA-256 `a5e930da151742ec986c1d8599f4672c4149071fe22ea35f63720da739a290c0`（6,002 块）
+  - `AIMatterLab-0.3.8-win-x64-app.gz`：**5,795,344 字节**，SHA-256 `9631a019763fcc4f383e88ea8aaf09b3a37db318a5e787275b8ed11cf99abfde`（249 文件 / 43 目录）
+  - `AIMatterLab-0.3.8-win-x64.zip`：**169,455,339 字节**，SHA-256 `db4d54a23a42c6dd50581fafb1840dde567334aaf964faddf6bba42025a0d9e5`
+  - `AIMatterLab-0.3.8-developer-kit.zip`：**147,195 字节**，SHA-256 `b706c2af8ca183b712ba45239b68e39dda4387f6fbaa86b82eebec893ed14a74`
+  - `latest.yml`：**4,222 字节**，SHA-256 `b31f98613c1eb419767b1edff30f4a152a252b485ce064ab584499397d34c458`
+  - `SHA256SUMS.txt`：**780 字节**，SHA-256 `8fdb5c4e2698e99bd87c6e27ca0e5109f145e907aa1878df36de418899db12ab`
+- **passed：NSIS 与便携 ZIP 独立解包、完整性与包内指导读回**。使用 `7z.exe` 与安装包内嵌 `workspace-7za.exe` 分别完整解包两份成品，**6,061 个程序文件**、**1,136 个目录**、内嵌清单、增量载荷与 Git 原始字节逐一吻合（`app.asar` SHA-256 `90bb22c0500e88a3f0d3a6d1f240eb784f832b8d1fa54dc9ecf5991fd5f00ff5`；`AIMatterLab.exe` SHA-256 `1699902cb7174dd096e4640b45e2b920bd35920a93b7874f871b8220364001a6`）。两份成品均从 ASAR 加载指导读取器并读回全部 **59 份文档**、**13 项技能**、**42 条路由**与指引修订 `0.3.8+aeb4db557040`，与源码检查结果一致。
+- **passed：隔离提取便携版 Windows EXE 实窗启动（5/5）**。在新建隔离用户配置中启动解压出的 `AIMatterLab.exe`（校验程序 SHA-256 与签名清单一致，未触及既有安装或用户凭据）：验证 `sandbox=true` / `contextIsolation=true` / `nodeIntegration=false` 与 ASAR 路径、跳过首次引导（0 登录/SSH/算力）、主工作台入口、会话搜索开关与 SSH 连接器开关全部通过（回执 `window-portable-038-CHZ3wX`）。
+- **published / download / isolated install & upgrade**：待标签发布后于本节补记 GitHub Release 公开下载、HTTP `Range` 与 `verify-windows-release.yml` 实测结论（当前记 `not_run`）。
