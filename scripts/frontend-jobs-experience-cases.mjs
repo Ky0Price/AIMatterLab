@@ -3,6 +3,7 @@ import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
+import {expectPaneLocation,outerScrollRoom,panePosition} from './fixtures/pane-navigation.mjs';
 export async function frontendJobsExperienceCases({check,out}){
  async function show(page,{narrow=false,missing=false}={}){await page.evaluate(async({narrow,missing})=>{
   const {default:JobsPage}=await import('/frontend/features/runs/JobsPage.tsx'),now=Date.now()/1000,planning=Array.from({length:7},(_,i)=>({id:'planning-'+i,name:'Planning flow '+(i+1),parameters:{engine:'pydyn.md'}}));
@@ -45,11 +46,40 @@ export async function frontendJobsExperienceCases({check,out}){
   assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'not-found');await noActions(page);
  });
  await check('experience-round2-jobs-seven-plans-expand-and-focus',async page=>{
-  await show(page);assert.equal(await page.locator('#planning-overview').evaluate(node=>node.open),false);await captureTransition(page,{from:'app.runs',to:'app.runs.planning',button:'正在规划',action:async()=>{
-    await page.getByTestId('jobs-overview-planning').click();assert.equal(await page.locator('#planning-overview').evaluate(node=>node.open),true);
-  }});assert.equal(await page.locator('.planning-cards>button').count(),7);assert.equal(await page.locator('#planning-overview>summary').evaluate(node=>node===document.activeElement),true);const bounds=await page.locator('#planning-overview>summary').boundingBox();const viewportHeight=await page.evaluate(()=>window.innerHeight);assert(bounds.y>=0&&bounds.y+bounds.height<=viewportHeight,JSON.stringify({bounds,viewportHeight}));assert(await page.evaluate(()=>{const root=document.getElementById('root');return root.scrollTop>0||root.scrollHeight<=root.clientHeight;}));await page.screenshot({path:path.join(out,'round2-jobs-planning-expanded.png'),fullPage:true});await captureTransition(page,{from:'app.runs.planning',to:'app.runs',button:'规划中的计算流程',action:async()=>{
-    await page.locator('#planning-overview>summary').press('Enter');await page.waitForFunction(()=>!document.getElementById('planning-overview').open);
-  }});await page.getByTestId('jobs-overview-planning').click();await page.getByRole('button',{name:'Planning flow 7 pydyn.md · 待完善',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.__jobsFixture.actions),[['conversation','conversation-planning-6']]);
+  await show(page);
+  const overview=page.getByTestId('jobs-overview-planning'),details=page.locator('#planning-overview'),summary='#planning-overview>summary';
+  const pane='.workspace-content';
+  await page.locator('#root').evaluate(node=>{
+   node.classList.add('workspace-content');node.style.maxHeight='380px';node.style.marginTop='120px';
+   // A clipping wrapper between the summary and the actual scroll pane.
+   node.querySelector('.jobs-planning').style.overflowX='auto';
+  });
+  assert.equal(await details.evaluate(node=>node.open),false);
+  await captureTransition(page,{from:'app.runs',to:'app.runs.planning',button:'正在规划',action:async()=>{
+   await outerScrollRoom(page,80);
+   await overview.evaluate(node=>node.focus({preventScroll:true}));
+   const before=await panePosition(page,pane);
+   await page.keyboard.press('Enter');
+   assert.equal(await details.evaluate(node=>node.open),true);
+   await expectPaneLocation(page,pane,before,summary);
+   assert(await page.locator(summary).evaluate(node=>{
+    const pane=node.closest('.workspace-content');
+    return Math.abs(node.getBoundingClientRect().top-pane.getBoundingClientRect().top-pane.clientTop-12)<=2
+     ||pane.scrollHeight-pane.clientHeight-pane.scrollTop<=1;
+   }),'planning summary keeps start alignment and its CSS scroll margin');
+   await outerScrollRoom(page,null);
+  }});
+  assert.equal(await page.locator('.planning-cards>button').count(),7);
+  assert.equal(await page.locator(summary).evaluate(node=>node===document.activeElement),true);
+  const bounds=await page.locator(summary).boundingBox(),viewportHeight=await page.evaluate(()=>window.innerHeight);
+  assert(bounds.y>=0&&bounds.y+bounds.height<=viewportHeight,JSON.stringify({bounds,viewportHeight}));
+  assert(await page.evaluate(()=>{const root=document.getElementById('root');return root.scrollTop>0||root.scrollHeight<=root.clientHeight;}));
+  await page.screenshot({path:path.join(out,'round2-jobs-planning-expanded.png'),fullPage:true});
+  await captureTransition(page,{from:'app.runs.planning',to:'app.runs',button:'规划中的计算流程',action:async()=>{
+   await page.keyboard.press('Enter');await page.waitForFunction(()=>!document.getElementById('planning-overview').open);
+  }});
+  await overview.click();await page.getByRole('button',{name:'Planning flow 7 pydyn.md · 待完善',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.__jobsFixture.actions),[['conversation','conversation-planning-6']]);
  });
  await check('experience-round2-jobs-narrow-large-text-reset-and-source-status',async page=>{
   await show(page,{narrow:true});await page.getByLabel('搜索任务',{exact:true}).fill('long-search-without-a-match-'.repeat(5));await page.getByTestId('jobs-empty').waitFor();await page.getByRole('button',{name:'清除筛选，查看全部记录',exact:true}).click();assert.equal(await page.locator('.job-record').count(),4);assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'');await page.getByTestId('jobs-overview-unknown').click();assert.equal(await page.locator('.job-record').count(),1);await page.getByText('上次记录 · 请核对原作业',{exact:true}).waitFor();const overflow=await page.evaluate(()=>{const root=document.getElementById('root');return {width:root.clientWidth,content:root.scrollWidth,page:document.querySelector('.jobs-page').getBoundingClientRect().width};});assert(overflow.content<=overflow.width+1,JSON.stringify(overflow));await page.getByTestId('jobs-filter-summary').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'round2-jobs-narrow-filters.png'),fullPage:true});await noActions(page);

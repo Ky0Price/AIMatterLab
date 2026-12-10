@@ -4,6 +4,7 @@ import Notice from '../../ui/Notice';
 import Button from '../../ui/Button';
 import {useRef} from 'react';
 import Tooltip from '../../ui/Tooltip';
+import {scrollInWorkspace} from '../../ui/scrollInPane';
 import StructuredValue from './PygasStructuredValue';
 import type {AssetOption,CanonicalGraph,CatalogResponse,DataValue,ParameterEditor,SettingsField} from './pygas-composer-types';
 const safeKey=(key:string)=>typeof key==='string'&&key.length<=128&&key.split('.').every(part=>/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part)&&!['__proto__','constructor','prototype'].includes(part));
@@ -16,7 +17,15 @@ export default function PygasSettings({catalog,graph,assets,disabled,language,on
  const root=useRef<HTMLElement>(null),locale={language},schema=catalog.settings_schema,actual=fields(catalog,graph),missing=actual.filter(field=>!valid(valueAt(graph,field),field));
  const groupNames:Record<string,string>={'details.precision':t("精度", locale),'details.capacity':t("容量与邻居", locale),'details.artifacts':t("产物与部署格式", locale),'details.opes':t("OPES 细节", locale),'details.runtime':t("实际运行环境（只读）", locale),'details.identity':t("生成标识（只读）", locale),'details.provenance':t("来源记录（只读）", locale),'managed.outputs':t("托管输出（只读）", locale),'managed.readonly':t("工作区记录（只读）", locale),'legacy.readonly':t("历史设置（只读）", locale)};
  function change(field:SettingsField,next:unknown,unset=false){if(disabled||field.read_only||!sourceMatches(catalog,field)||field.location!=='settings')return;const settings=structuredClone(graph.settings),parts=field.key.split('.');let target=settings;for(const part of parts.slice(0,-1)){const old=target[part];target[part]=old&&typeof old==='object'&&!Array.isArray(old)?{...old as Record<string,unknown>}:{};target=target[part] as Record<string,unknown>;}if(unset)delete target[parts.at(-1)!];else target[parts.at(-1)!]=next;onChange({...graph,settings});}
- function focusMissing(){const field=missing[0];if(!field)return;const target=root.current?.querySelector<HTMLElement>('[data-setting="'+CSS.escape(field.key)+'"]');for(let parent=target?.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;target?.scrollIntoView({block:'center'});(target?.querySelector<HTMLElement>('input,select,output')||target)?.focus();}
+ function focusMissing(){
+  const field=missing[0];if(!field)return;
+  const target=root.current?.querySelector<HTMLElement>('[data-setting="'+CSS.escape(field.key)+'"]');
+  if(!target)return;
+  for(let parent=target.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
+  const control=target.querySelector<HTMLElement>('input,select,output')||target;
+  scrollInWorkspace(control,{block:'center'});
+  control.focus({preventScroll:true});
+ }
  function input(field:SettingsField,value:unknown){const hint=field.editor_hint,kind=hint.editor,options=hint.options||[],label='settings.'+field.key,locked=disabled||field.read_only||!sourceMatches(catalog,field)||field.location!=='settings'||!!field.applicable&&!['mode=opes','graph.mode=opes'].includes(field.applicable),base:ParameterEditor={source_sha256:field.origin.sha256,basis:'Source-bound settings schema',type:'number'};
  if(locked)return <output tabIndex={0}>{value===undefined?t("未设置", locale):JSON.stringify(value)}</output>;
  if(kind==='project_file')return <div><select aria-label={label} value={typeof value==='string'?value:''} onChange={event=>change(field,event.target.value||null)}><option value="">{t("选择当前工作区的资产", locale)}</option>{typeof value==='string'&&!assets.some(asset=>asset.path===value)&&<option value={value} disabled>{t("已保存引用", locale)} · {value}</option>}{assets.map(asset=><option key={asset.id} value={asset.path}>{asset.name} · {asset.kind}</option>)}</select><small>{t("只列出实际授权资产。已有快照引用由后端重新核对；此处不会扩大文件权限。", locale)}</small><Disclosure className="pg-asset-origin" summary={<>{t("文件来源与保存指纹", locale)}</>}>{assets.filter(asset=>asset.path===value).map(asset=><small key={asset.id}>{asset.path} · {t("登记 SHA256（保存时重核）", locale)} {asset.sha256||'—'}</small>)}</Disclosure></div>;

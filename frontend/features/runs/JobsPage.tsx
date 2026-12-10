@@ -1,6 +1,7 @@
 import Button from '../../ui/Button';
 import Notice from '../../ui/Notice';
 import Disclosure from '../../ui/Disclosure';
+import {scrollInWorkspace} from '../../ui/scrollInPane';
 import {EmptyState,ErrorState,LoadingState} from '../../ui/States';
 import ManagedScheduleRecords from './ManagedScheduleRecords';
 import type {ManagedSnapshot} from '../../../contracts/dto/managed-compute';
@@ -60,7 +61,14 @@ export default function JobsPage({managed,managedPending=false,managedScheduleRe
  const readFailed=servicePhase==='unavailable'||sources.some(source=>!observations[source].loaded&&observations[source].stale);
  const emptySlot={'data-testid':'jobs-empty','data-guide-target':'run-empty',tabIndex:-1};
  function clearFilters(){setLocation('all');setStatus('all');setPeriod('all');setQuery('');}
- function showPlanning(button:HTMLButtonElement){setPlanningExpanded(true);const panel=button.closest('.jobs-page')?.querySelector<HTMLDetailsElement>('#planning-overview');if(panel){panel.hidden=false;panel.open=true;const summary=panel.querySelector('summary');summary?.scrollIntoView({block:'start'});summary?.focus({preventScroll:true});}}
+ function showPlanning(button:HTMLButtonElement){
+  setPlanningExpanded(true);
+  const panel=button.closest('.jobs-page')?.querySelector<HTMLDetailsElement>('#planning-overview');
+  if(!panel)return;
+  panel.hidden=false;panel.open=true;
+  const summary=panel.querySelector('summary');
+  if(summary){scrollInWorkspace(summary,{block:'start'});summary.focus({preventScroll:true});}
+ }
  const clear=<Button onClick={clearFilters}>{t('清除筛选，查看全部记录')}</Button>;
  const sync=<Button onClick={onRefresh}>{t('重试读取记录')}</Button>;
  return <div className="page jobs-page" data-testid="jobs-page"><div className="page-heading"><h1>{t('运行记录')}</h1><div className="jobs-service-actions">

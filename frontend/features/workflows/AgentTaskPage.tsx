@@ -3,6 +3,7 @@ import {scientificRunPresentation} from '../../../contracts/compute/run-operatio
 import {EmptyState, ErrorState, LoadingState} from '../../ui/States';
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
+import {scrollInWorkspace} from '../../ui/scrollInPane';
 import {taskDraftStorage} from './task-draft-storage';
 import {parameterDisplayLabel} from "../../ui/parameter-label.mjs";
 import type {TaskRecord} from '../../../contracts/dto/deployment';
@@ -407,7 +408,7 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
   const page=pageRef.current;
   setGraphSelection(undefined);setListGroup(undefined);setOnlyMissing(false);setQuery('');setOpen(old=>({...old,[stepId]:true}));
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
-   if(!page||page!==pageRef.current||!page.getClientRects().length)return;
+   if(!page||page!==pageRef.current||ownerEpoch.current!==owner||serviceEpoch.current!==service||!activeView.current||!page.getClientRects().length)return;
    const body=page.querySelector<HTMLElement>('[data-task-step="'+CSS.escape(stepId)+'"] .visual-step-body');
    const element=body?.querySelector<HTMLElement>('[data-field="'+CSS.escape(key)+'"]');
    if(!element)return;
@@ -415,16 +416,16 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
    const control=element.querySelector<HTMLElement>('.aml-field-control '+focusable)||element.querySelector<HTMLElement>(focusable);
    // Closed secondary menus do not make a missing field ineligible for focus.
    reveal(control||element);
-   element.scrollIntoView({block:'center',behavior:'smooth'});
+   scrollInWorkspace(control||element,{block:'center',behavior:'smooth'});
    if(!control)element.tabIndex=-1;
    (control||element).focus({preventScroll:true});
   }));
  }
  function locateRequirements(){
-  const section=pageRef.current?.querySelector<HTMLElement>('[data-testid="workflow-requirements"]');
-  if(!section)return;
-  reveal(section);
-  section.scrollIntoView({block:'center',behavior:'smooth'});section.focus({preventScroll:true});
+  const summary=pageRef.current?.querySelector<HTMLElement>('[data-testid="workflow-requirements"]');
+  if(!summary)return;
+  reveal(summary);
+  scrollInWorkspace(summary,{block:'center',behavior:'smooth'});summary.focus({preventScroll:true});
  }
  function locateMissing(stepId?:string){
   const target=missingTargets.find(({step})=>!stepId||step.id===stepId);

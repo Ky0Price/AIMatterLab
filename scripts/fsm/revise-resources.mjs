@@ -24,8 +24,11 @@ export function reviseResources(graph) {
     if (!edge) state.edges.push(edge = {kind, button, to, cases: []});
     edge.cases.push({fromVariant, toVariant, when, gain, src, ...(otherSources?.length?{otherSources}:{})});
   }
-  const graphSupplied=source('features/pygas/PygasComposer.tsx','if(param.graph_supplied)');
-  const clearOverride=source('features/pygas/PygasComposer.tsx','<output>{JSON.stringify(value)}</output><Button');
+  const pygasComposer=marker=>source('features/pygas/PygasComposer.tsx',marker);
+  const pygasSettings=marker=>source('features/pygas/PygasSettings.tsx',marker);
+  const nodeTitle=pygasComposer('className="pg-node-toggle"');
+  const graphSupplied=pygasComposer('if(param.graph_supplied)');
+  const clearOverride=pygasComposer('<output>{JSON.stringify(value)}</output><Button');
   const parameterView=variant('work.pygas_node');
   const parameterDetails={
     see:parameterView.see+'。继承工作流结构的参数会显示来源，历史覆盖值显示在该参数旁。',
@@ -34,9 +37,26 @@ export function reviseResources(graph) {
   };
   Object.assign(parameterView,parameterDetails);
   Object.assign(owner.get('work.pygas_node'),parameterDetails);
+  const nodeLocation=owner.get('work.pygas').edges.find(e=>e.kind==='nav'&&e.button==='点击节点 / 定位缺项'&&e.to===owner.get('work.pygas_node').id);
+  const openNode=nodeLocation.cases.find(c=>c.fromVariant==='work.pygas'&&c.toVariant==='work.pygas_node'&&c.when==='已有节点或缺参提示');
+  Object.assign(openNode,{when:'点击现有节点标题打开详情。',gain:'展开该节点的参数与连接，不自动定位缺项。',src:nodeTitle});
+  add('work.pygas','work.pygas_node','点击节点 / 定位缺项','nav',
+    '激活节点的「定位缺项」按钮，原节点和缺项字段仍可定位。',
+    '展开节点及首个缺项所在分区，仅在工作区内滚动；有可操作控件时聚焦该控件，否则定位字段（不保证焦点转移）。不改图、不保存、不执行。',
+    pygasComposer('onClick={()=>focusMissing(node)}'),[pygasComposer('function focusMissing(')]);
+  add('work.pygas','work.pygas_node','点击节点 / 定位缺项','nav',
+    '激活节点的「定位缺项」按钮，原节点仍可定位，但首个缺项没有对应字段（如 GroupVector 不支持组合图的提示）。',
+    '选中并展开节点以查看提示，不触发缺项定位滚动，也不另行转移焦点。不改图、不保存或执行。',
+    pygasComposer('onClick={()=>focusMissing(node)}'),[pygasComposer('if(!target'),source('features/pygas/pygas-composer-state.ts',"missing.push('graph_support')")]);
   add('work.pygas','work.pygas_node','点击节点 / 定位缺项','nav',
     '已核对的 pyGAS 目录声明 EnvSim 的 atoms_path 由图提供，用户打开该节点。',
-    '节点显示结构来自工作流设置。已有的参数覆盖会显示原值，没有覆盖时隐藏清除按钮。',graphSupplied);
+    '节点只读显示结构来自工作流设置。已有的参数覆盖会显示原值，没有覆盖时隐藏清除按钮。',graphSupplied,[nodeTitle]);
+  const settingsOwner=owner.get('work.pygas_settings');
+  const globalLocation=settingsOwner.edges.find(e=>e.kind==='action'&&e.button==='定位全局缺项'&&e.to===settingsOwner.id);
+  for(const entry of globalLocation.cases.filter(c=>c.fromVariant==='work.pygas_settings'&&c.toVariant==='work.pygas_settings'))Object.assign(entry,{
+    gain:'按需展开分区，仅在工作区内容内定位首个全局缺项。焦点到控件、只读输出或字段本身；不保存或执行。',
+    src:pygasSettings('onClick={focusMissing}'),otherSources:[pygasSettings('function focusMissing(')],
+  });
   add('work.pygas_node','work.pygas_node','显式使用该数据默认值 / 清除覆盖值','action',
     '节点继承工作流结构，旧草稿仍含 atoms_path 覆盖值，且当前没有保存操作。',
     '点击「清除覆盖值」后移除这个节点的旧值，继续使用工作流选定的结构。其余草稿保留，等待用户保存。',clearOverride,

@@ -1,5 +1,6 @@
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
+import {scrollInPane} from '../../ui/scrollInPane';
 import {ChatFilePreview} from './ChatFiles';
 import {readChatFile} from './read-chat-file';
 import type {ChatAttachmentPreview,ChatAttachmentRef} from '../../../contracts/dto/chat-attachments';
@@ -535,7 +536,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
    if(historyOperation.current?.kind==='latest'){historyOperation.current=null;setPaging(null);}
    const group=row.closest<HTMLDetailsElement>('details:not([open])');if(group)group.open=true;
    node.querySelector('[data-located]')?.removeAttribute('data-located');row.setAttribute('data-located','true');
-   followScroll.current=false;setFollowing(false);row.scrollIntoView({block:historyJump.align??'center',behavior:'instant'});
+   followScroll.current=false;setFollowing(false);scrollInPane(row,node,{block:historyJump.align??'center',behavior:'instant'});
    readingOwner.current=readingKey(provider,thread);readingReady.current=true;saveReadingPosition();setHistoryJump(undefined);
    return;
   }

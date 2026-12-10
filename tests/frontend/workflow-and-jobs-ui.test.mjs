@@ -1,4 +1,4 @@
-import {fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes,frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes,frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
 import {deploymentFixture, deploymentHarness} from "../helpers/deployment-diagnostic-hooks.mjs";
@@ -50,10 +50,18 @@ test('Required scientific lists reject nested empty values and non-finite number
 });
 });
 
+// Give the real scroll helper a local viewport; the hook fixture has no browser globals.
+const paneHelperCode=compileFixtureComponent(fs.readFileSync(new URL('../../frontend/ui/scrollInPane.ts',import.meta.url),'utf8'),'scrollInPane.ts');
+function jobsScrollModule(viewport={innerHeight:800},computedStyle=()=>assert.fail('Unexpected layout read')){
+ const module={exports:{}};
+ new Function('module','exports','window','getComputedStyle',paneHelperCode)(module,module.exports,viewport,computedStyle);
+ return module.exports;
+}
+
 await __describe("jobs-experience", async () => {
 const test = __node_test;
 const code=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/runs/JobsPage.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-function harness(initial={}){
+function harness(initial={},scrollModule=jobsScrollModule()){
  const now=Date.now()/1000,states=[],actions=[];let cursor=0,tree;let props={local:[{id:'local-running',name:'Older local run',project_id:'other',status:'running',engine:'pydyn.md',created_at:now-60*86400},{id:'local-done',name:'Finished local run',project_id:'current',status:'succeeded',engine:'pydyn.md',created_at:now}],cluster:[{id:'cluster-queued',name:'Cluster waiting',project_id:'current',status:'queued',engine:'gpumd.md',created_at:now},{id:'cluster-unknown',name:'Unconfirmed cluster run',project_id:'current',status:'unknown',engine:'gpumd.md',created_at:now}],observations:{local:{at:now,loaded:true,stale:false},cluster:{at:now,loaded:true,stale:true}},projects:[{id:'current',name:'Current project'},{id:'other',name:'Other project'}],projectId:'current',tasks:[],conversations:[],worker:true,busy:false,onRefresh:()=>actions.push('refresh'),onOpen:job=>actions.push(['open',job.key]),onConversation:conversation=>actions.push(['conversation',conversation.id]),...initial};
  const hooks={
   useState(initial){const i=cursor++;states[i]??={value:typeof initial==='function'?initial():initial};return [states[i].value,value=>{states[i].value=typeof value==='function'?value(states[i].value):value;}];},
@@ -63,7 +71,7 @@ function harness(initial={}){
    return states[i].value;
   },
  };
- const jsx=fixtureStateNode,module={exports:{}},require=name=>name==='../../ui/States'?fixtureStates:fixtureControlModule(name)??(name==='react'?hooks:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../app/workspace-shell.mjs'?shell:name==='../../ui/i18n'?{t:value=>value}:name==='../../ui/Dialogs'?{Badge:'Badge',statusNames:{running:'运行中',queued:'排队中',unknown:'待核对',succeeded:'已完成'}}:new Proxy({default:name},{get:(object,key)=>object[key]??key}));
+ const jsx=fixtureStateNode,module={exports:{}},require=name=>name==='../../ui/scrollInPane'?scrollModule:name==='../../ui/States'?fixtureStates:fixtureControlModule(name)??(name==='react'?hooks:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../app/workspace-shell.mjs'?shell:name==='../../ui/i18n'?{t:value=>value}:name==='../../ui/Dialogs'?{Badge:'Badge',statusNames:{running:'运行中',queued:'排队中',unknown:'待核对',succeeded:'已完成'}}:new Proxy({default:name},{get:(object,key)=>object[key]??key}));
  new Function('require','module','exports',code)(require,module,module.exports);
  const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[];
  const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
@@ -84,8 +92,45 @@ test('empty-result reset restores all read records and unknown remains an observ
 test('unread selected source is distinguished from an empty filtered result and counts stay unknown',()=>{
  const h=harness({cluster:[],observations:{local:{at:123,loaded:true,stale:false},cluster:{at:null,loaded:false,stale:false}}});h.change('计算位置筛选','cluster');assert.match(h.nodeText(h.byId('jobs-empty')),/记录尚未读取完整/);assert.match(h.nodeText(h.byId('jobs-empty')),/所选来源尚未读取成功/);assert.match(h.nodeText(h.byId('jobs-overview-running')),/—/);assert.deepEqual(h.actions,[]);
 });
-test('planning overview expands seven collapsed flows, scrolls and focuses their summary',()=>{
- const tasks=Array.from({length:7},(_,i)=>({id:'task-'+i,name:'Planning '+i})),conversations=tasks.map(task=>({id:'conversation-'+task.id,taskId:task.id})),h=harness({tasks,conversations});const details=()=>h.find(node=>node.type==='details'&&node.props.id==='planning-overview');assert.equal(details().props.open,false);const events=[],panel={open:false,querySelector:()=>({scrollIntoView:options=>events.push(['scroll',options]),focus:options=>events.push(['focus',options])})};h.click('jobs-overview-planning',{currentTarget:{closest:()=>({querySelector:()=>panel})}});assert.equal(details().props.open,true);assert.equal(panel.open,true);assert.deepEqual(events,[['scroll',{block:'start'}],['focus',{preventScroll:true}]]);details().props.onToggle({currentTarget:{open:false}});h.render();assert.equal(details().props.open,false);h.change('搜索任务','other');assert.equal(details().props.open,false,'manual collapse survives unrelated filtering');assert.deepEqual(h.actions,[]);
+test('planning overview expands seven collapsed flows and brings their summary into the workspace pane before focusing it',()=>{
+ const events=[],viewport={innerHeight:800,scrollTo:()=>assert.fail('Planning must not scroll the window')};
+ const pane={clientTop:0,clientHeight:300,scrollHeight:1200,scrollTop:100,
+  contains:node=>node===summary,getBoundingClientRect:()=>({top:50,bottom:350}),
+  scrollTo({top}){this.scrollTop=top;events.push('pane scroll');}};
+ const summary={
+  closest:selector=>selector==='.workspace-content'?pane:null,
+  getClientRects(){return panel.hidden?[]:[this.getBoundingClientRect()];},
+  getBoundingClientRect(){const top=50+650-pane.scrollTop;return {top,bottom:top+32};},
+  scrollIntoView:()=>assert.fail('Planning must not scroll ancestor viewports'),
+  focus:options=>events.push(['summary focus',options]),
+ };
+ const scrollModule=jobsScrollModule(viewport,node=>{
+  assert.equal(node,summary);return {scrollMarginTop:'12px',scrollMarginBottom:'0px'};
+ });
+ const tasks=Array.from({length:7},(_,i)=>({id:'task-'+i,name:'Planning '+i}));
+ const conversations=tasks.map(task=>({id:'conversation-'+task.id,taskId:task.id}));
+ const h=harness({tasks,conversations},scrollModule);
+ const details=()=>h.find(node=>node.type==='details'&&node.props.id==='planning-overview');
+ const trigger=h.byId('jobs-overview-planning');
+ assert.equal(trigger.props['aria-controls'],details().props.id);
+ assert.equal(details().props.open,false);
+ const panel={open:false,hidden:details().props.hidden,querySelector(selector){
+  assert.equal(selector,'summary');assert.equal(this.open,true,'open the disclosure before locating its summary');return summary;
+ }};
+ const page={querySelector:selector=>selector==='#'+details().props.id?panel:null};
+ const button={closest:selector=>selector==='.jobs-page'?page:null};
+ assert(summary.getBoundingClientRect().top>pane.getBoundingClientRect().bottom);
+ h.click('jobs-overview-planning',{currentTarget:button});
+ assert.equal(details().props.open,true);
+ assert.equal(panel.open,true);
+ assert.equal(summary.getBoundingClientRect().top,pane.getBoundingClientRect().top+12);
+ assert.deepEqual(events,['pane scroll',['summary focus',{preventScroll:true}]]);
+ panel.open=false;details().props.onToggle({currentTarget:panel});h.render();
+ assert.equal(details().props.open,false);
+ h.change('搜索任务','other');
+ assert.equal(details().props.open,false,'manual collapse survives unrelated filtering');
+ assert.equal(events.length,2,'unrelated filtering does not scroll or move focus');
+ assert.deepEqual(h.actions,[]);
 });
 test('planning navigation remains disabled while busy or when no conversation is bound',()=>{
  const h=harness({tasks:[{id:'task-a',name:'Plan A'},{id:'task-b',name:'Plan B'}],conversations:[{id:'conversation-a',taskId:'task-a'}],busy:true});const buttons=()=>['Plan A','Plan B'].map(label=>h.find(node=>node.type==='button'&&h.nodeText(node).startsWith(label)));assert(buttons().every(button=>button.props.disabled));h.render({busy:false});assert.equal(buttons()[0].props.disabled,false);assert.equal(buttons()[1].props.disabled,true);buttons()[0].props.onClick();assert.deepEqual(h.actions,[['conversation','conversation-a']]);

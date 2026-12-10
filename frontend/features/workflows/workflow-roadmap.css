@@ -632,7 +632,13 @@
     margin: var(--space-2) 0;
   }
 
-  .agent-task-page:has(>.workflow-pinned-heading:not([data-roadmap-scroll=natural])) :is([data-field],.workflow-requirements,.visual-step-heading,.workflow-native-stage>summary,.consumer-stage-entry>summary,[id^="tool-flow-step-"]) {
+  .agent-task-page:has(>.workflow-pinned-heading:not([data-roadmap-scroll=natural])) :is(
+    [data-field],:where(.visual-step-body) [data-field] :is(input,textarea,select,button),
+    [data-param],[data-param] :is(input,select,button),
+    [data-setting],[data-setting] :is(input,select,output),
+    .workflow-requirements,.workflow-requirements>summary,
+    .visual-step-heading,.workflow-native-stage>summary,.consumer-stage-entry>summary,[id^="tool-flow-step-"]
+  ) {
     scroll-margin-top: var(--workflow-header-height,0px);
   }
 

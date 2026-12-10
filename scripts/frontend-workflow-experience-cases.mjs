@@ -3,6 +3,7 @@ import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {checkGenerated} from '../tests/helpers/historical-properties.mjs';
+import {expectPaneLocation,outerScrollRoom,panePosition} from './fixtures/pane-navigation.mjs';
 
 export async function frontendWorkflowExperienceCases({check,out}){
  const snapshot=(page,name)=>page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
@@ -165,7 +166,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'只看缺项 / 搜索流程参数',action:async()=>{
     await page.getByLabel('只看缺项').check();await page.getByLabel('搜索流程参数').fill('hidden by query');assert.equal(await page.locator('.visual-flow-step').count(),0);
   }});
-  const blocker=modules.getByRole('button',{name:/^定位缺项/});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点推荐参数',action:async()=>{
+  const blocker=modules.getByRole('button',{name:/^定位缺项/});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_secondary',button:'定位缺项',action:async()=>{
     await blocker.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='native.options');
   }});
@@ -182,6 +183,70 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='workflow-requirements');
   assert.match(await modules.locator('.workflow-requirements[open]').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
+ });
+ await check('workflow-experience-hotpp-pane-navigation',async page=>{
+  await page.setViewportSize({width:1366,height:768});
+  await page.evaluate(()=>{
+   const field=(key,label,type,advanced=false)=>({key:'training.'+key,label,type,required:true,display:{priority:50,advanced}});
+   const id='pane-hotpp',task={id,name:'HotPP · 训练参数定位夹具',workflowVersion:1,parameterRevision:1,updatedAt:1,
+    parameters:{engine:'hotpp.train',files:['/fixture/train/input.yaml'],training:{epochs:8,config:'/fixture/train/input.yaml'}},
+    artifacts:[],review:{status:'not_run'},missingFields:['核对拟用的计算队列。'],steps:[{id:'hotpp',title:'HotPP 训练',tool:'hotpp.train',fields:[
+     field('epochs','训练轮数','number'),field('config','训练配置','file'),field('batch_size','批量大小','integer',true),
+    ]}]};
+   const prior=window.studio.invoke;
+   window.studio.invoke=(method,data)=>method==='task.list'?Promise.resolve([task]):prior(method,data);
+   window.replacePaneTask=()=>window.__test.events.forEach(listener=>listener({method:'studio/taskUpdated',params:{task:{...task,updatedAt:2,parameters:{...task.parameters,training:{...task.parameters.training,batch_size:2}}}}}));
+   window.__test.settings.agentLayout='center';
+   localStorage.setItem('studio.section','agent-task:'+id);
+   localStorage.setItem('studio.terminalExpanded','false');
+   return window.renderTest('App');
+  });
+  await page.locator('.workspace-shell.agent-center').waitFor();
+  const terminal=page.getByTestId('toggle-bottom-panel');
+  assert.equal(await terminal.getAttribute('aria-expanded'),'false');
+  const pane='.workspace-content',card=page.locator('[data-task-step="hotpp"]'),summary=page.getByTestId('workflow-requirements');
+  const preview=card.getByTestId('module-field-preview');
+  // Lengthen the actual form, not the shell, so centering is not clamped to its initial position.
+  await card.evaluate(node=>{node.querySelector('.visual-step-body').style.minHeight='720px';});
+  async function locate(trigger,target,outer=null){
+   // Reveal and focus the trigger inside the fixture pane before sampling.
+   await outerScrollRoom(page,outer);
+   await trigger.evaluate(node=>{
+    const pane=node.closest('.workspace-content'),view=pane.getBoundingClientRect();
+    const sticky=pane.querySelector('.workflow-pinned-heading:not([data-roadmap-scroll="natural"])');
+    const top=Math.max(0,view.top+(sticky?.offsetHeight??0));
+    const bottom=Math.min(innerHeight,view.bottom),rect=node.getBoundingClientRect();
+    if(rect.top<top+4)pane.scrollTop+=rect.top-top-4;
+    else if(rect.bottom>bottom-4)pane.scrollTop+=rect.bottom-bottom+4;
+    node.focus({preventScroll:true});
+   });
+   const before=await panePosition(page,pane);
+   await page.keyboard.press('Enter');
+   await page.locator(target+':focus').waitFor();
+   await expectPaneLocation(page,pane,before,target);
+  }
+  await locate(preview.getByRole('button',{name:/训练轮数/}),'[data-field="training.epochs"] input');
+  const heading=card.locator('.visual-step-heading');
+  async function collapse(){
+   await heading.evaluate(node=>node.focus({preventScroll:true}));
+   await page.keyboard.press('Enter');
+   await preview.waitFor();
+  }
+  await collapse();
+  await locate(preview.getByRole('button',{name:/训练配置.*input\.yaml/}),'[data-field="training.config"] .aml-field-control button',80);
+  await collapse();
+  const missing=page.getByRole('button',{name:/^定位缺项/});
+  await locate(missing,'[data-field="training.batch_size"] input',80);
+  assert.equal(await card.locator('.advanced-field-group').evaluate(node=>node.open),true);
+  await page.evaluate(()=>window.replacePaneTask());
+  await page.waitForFunction(()=>document.querySelector('[data-field="training.batch_size"] input')?.value==='2');
+  assert.equal(await summary.evaluate(node=>node.parentElement.open),false);
+  await locate(missing,'[data-testid="workflow-requirements"]',80);
+  assert.match(await summary.locator('..').innerText(),/核对拟用的计算队列/);
+  assert.equal(await summary.evaluate(node=>node.parentElement.open),true);
+  assert.equal(await terminal.getAttribute('aria-expanded'),'false');
+  assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>['task.edit','task.execute'].includes(call.method))),false);
+  await outerScrollRoom(page,null);
  });
  await check('workflow-experience-training-draft-file-roles-and-stable-labels',async page=>{
   await page.evaluate(async()=>{

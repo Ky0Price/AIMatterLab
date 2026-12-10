@@ -13,6 +13,7 @@ import PygasSettings,{settingsMissing} from './PygasSettings';
 import PygasFrameworkControls from './PygasFrameworkControls';
 import PygasPortConnections from './PygasPortConnections';
 import Tooltip from '../../ui/Tooltip';
+import {scrollInWorkspace} from '../../ui/scrollInPane';
 const derivedParameters=['n_atoms','numbers','atomic_types'];
 export default function PygasComposer({onOrderingReview,ownerKey,catalog,sourceReceipt,graph,currentSHA,onChange,onSave,saving=false,saveDisabled=false,error,derived,editorMetadata,assets=[],onChooseAsset,normalizationDisabled=false,onNormalizeRequest,onAddNode,onReplaceClass,onCustomCVDiscussion,customCVEntry='discussion_only',language='zh-CN'}:ComposerProps){
  const [query,setQuery]=useState(''),[kind,setKind]=useState<(typeof kinds)[number]>('cv'),[selected,setSelected]=useState(graph.nodes[0]?.id||''),[open,setOpen]=useState<Record<string,boolean>>({}),[saveError,setSaveError]=useState(''),[ordering,setOrdering]=useState<OrderingReview|null>(null);
@@ -25,7 +26,20 @@ export default function PygasComposer({onOrderingReview,ownerKey,catalog,sourceR
  const active=graph.nodes.find(node=>node.id===selected),allMissing=graph.nodes.flatMap(node=>nodeMissing(node,entryFor(catalog,node),graph,derived,graphContract,catalog,editorMetadata).map(name=>({node:node.id,name})));
  const visible=catalog.catalog[kind].filter(entry=>[entry.name,entry.documentation,...entry.params.map(param=>param.name)].join(' ').toLowerCase().includes(query.toLowerCase()));
  function change(next:CanonicalGraph){setSaveError('');onChange(next);}
- function focusMissing(node:GraphNode){const missing=nodeMissing(node,entryFor(catalog,node),graph,derived,graphContract,catalog,editorMetadata);setSelected(node.id);setOpen(old=>({...old,[node.id]:true}));requestAnimationFrame(()=>{const target=root.current?.querySelector<HTMLElement>('[data-param="'+CSS.escape(node.id+'.'+missing[0])+'"]');for(let parent=target?.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;target?.scrollIntoView({block:'center'});(Array.from(target?.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')||[]).find(input=>input.value==='')||target?.querySelector<HTMLElement>('input,select,button')||target)?.focus();});}
+ function focusMissing(node:GraphNode){
+  const [missing]=nodeMissing(node,entryFor(catalog,node),graph,derived,graphContract,catalog,editorMetadata);
+  if(!missing)return;
+  setSelected(node.id);setOpen(old=>({...old,[node.id]:true}));
+  requestAnimationFrame(()=>{
+   if(scope.current!==owner)return;
+   const target=root.current?.querySelector<HTMLElement>('[data-param="'+CSS.escape(node.id+'.'+missing)+'"]');
+   if(!target||!root.current?.getClientRects().length)return;
+   for(let parent=target.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
+   const control=Array.from(target.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input:enabled,select:enabled')).find(input=>input.value==='')||target.querySelector<HTMLElement>(':is(input,select,button):enabled');
+   scrollInWorkspace(control||target,{block:'center'});
+   (control||target).focus({preventScroll:true});
+  });
+ }
  function unset(node:GraphNode,name:string){const params={...node.params};delete params[name];change({...graph,nodes:graph.nodes.map(item=>item.id===node.id?{...node,params}:item)});}
  async function save(){if(saving||saveDisabled)return;const seq=++saveSequence.current,owner=scope.current;setSaveError('');try{await onSave(structuredClone(graph),{expected_sha256:currentSHA,catalog_files:{...catalog.source.files},missing_fields:[...allMissing.map(item=>item.node+'.'+item.name),...settingsMissing(catalog,graph)],stage:'draft',...ordering?{orderingReview:ordering}:{}});}catch(error){if(seq===saveSequence.current&&owner===scope.current)setSaveError(error instanceof Error?error.message:String(error));}}
  function basic(entry:CatalogEntry,node:GraphNode,param:ParamDefinition){return !!param.graph_supplied||!derivedParameters.includes(param.name)&&(param.required||editorFor(entry,param,effectiveValue(node,param,derived),editorMetadata)?.scientific);}

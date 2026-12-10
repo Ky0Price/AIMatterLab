@@ -1,5 +1,9 @@
 # 版本更新与验证
 
+## 未发布
+
+- 定位草稿参数、会话消息、规划记录或 pyGAS 缺项时，只滚动对应面板，保留目标焦点，不把工作台标题栏和侧栏带出窗口。[修复与验证范围](docs/releases/unreleased-pane-navigation.md)
+
 ## 0.3.9
 
 2026-12-09 · [开发与验证记录](docs/releases/aimatterlab-0.3.9.md)
