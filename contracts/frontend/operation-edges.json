@@ -224,19 +224,19 @@
   "run.cancel": {"from":"work.run","kind":"action","button":"取消 / 取消作业","to":"work.run"},
   "run.cluster-cancel": [
     {"from":"ops.clusterRun.cancelConfirm","kind":"action","button":"取消作业","to":"ops.clusterRun.pending"},
-    {"from":"app.resourceTool","kind":"action","button":"取消队列作业","to":"app.resourceTool"}
+    {"from":"app.resourceTool","kind":"action","button":"magus-text:copy.28637e9435fc","to":"app.resourceTool"}
   ],
   "run.cluster-revise": {"from":"ops.clusterRun.editor","kind":"action","button":"保存修订并预览脚本","to":"ops.clusterRun.pending"},
   "run.cluster-submit": [
     {"from":"ops.clusterRun.submitConfirm","kind":"action","button":"提交作业","to":"ops.clusterRun.pending"},
     {"from":"ops.clusterRun.pending","kind":"auto","button":"提交回执不确定","to":"ops.clusterRun"},
     {"from":"ops.clusterRun.pending","kind":"auto","button":"确认本次提交未发出","to":"ops.clusterRun"},
-    {"from":"app.resourceTool","kind":"action","button":"审阅完成，提交到集群","to":"app.resourceTool"}
+    {"from":"app.resourceTool","kind":"action","button":"magus-text:copy.396c7b49de41","to":"app.resourceTool"}
   ],
-  "magus.prepare-job": {"from":"app.resourceTool","kind":"action","button":"准备科学作业草稿","to":"app.resourceTool"},
-  "magus.open-job": {"from":"app.resourceTool","kind":"nav","button":"最近的 MAGUS 作业","to":"app.resourceTool"},
-  "magus.status-job": {"from":"app.resourceTool","kind":"action","button":"核对原作业状态","to":"app.resourceTool"},
-  "magus.restart-job": {"from":"app.resourceTool","kind":"action","button":"创建续算草稿","to":"app.resourceTool"},
+  "magus.prepare-job": {"from":"app.resourceTool","kind":"action","button":"magus-text:ssh.review","to":"app.resourceTool"},
+  "magus.open-job": {"from":"app.resourceTool","kind":"nav","button":"magus-text:ssh.recent","to":"app.resourceTool"},
+  "magus.status-job": {"from":"app.resourceTool","kind":"action","button":"magus-text:copy.9d6059e4e2a4","to":"app.resourceTool"},
+  "magus.restart-job": {"from":"app.resourceTool","kind":"action","button":"magus-text:restart.prepare","to":"app.resourceTool"},
   "run.command-cluster-record": {"from":"app.commands","kind":"nav","button":"匹配的集群运行","to":"ops.clusterRun"},
   "run.command-local-record": [
     {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.run"},

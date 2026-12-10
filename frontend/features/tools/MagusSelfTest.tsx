@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
 import {t} from '../../ui/i18n';
 import type {MagusSelfTest} from '../../../contracts/dto/runs';
@@ -5,11 +6,11 @@ import type {MagusSelfTest} from '../../../contracts/dto/runs';
 // Names come from the pinned MAGUS test directory. Editable input also supports native unittest globs.
 const suites='calculator_interfaces calculator_lazy_import calculator_runtime crossover diagnostics formula_pool generator_config host_guest host_guest_history host_guest_operations molecule_safety mutation phasediagram preprocessing search_formula_pool slurm_export spg_generator validate'.split(' ');
 export function SuiteSelector({value,change,disabled=false}:{value:string;change:(v:string)=>void;disabled?:boolean}){
- return <label>{t('自测套件或匹配模式')}<input required list="magus-native-test-suites" value={value} onChange={e=>change(e.currentTarget.value)} disabled={disabled}/><datalist id="magus-native-test-suites"><option value="*">{t('全部原生套件')}</option>{suites.map(s=><option key={s} value={s}/>)}</datalist></label>;
+ return <label>{magusText('copy.6aea28c18fcb')}<input required list="magus-native-test-suites" value={value} onChange={e=>change(e.currentTarget.value)} disabled={disabled}/><datalist id="magus-native-test-suites"><option value="*">{magusText('copy.1c938ad484c0')}</option>{suites.map(s=><option key={s} value={s}/>)}</datalist></label>;
 }
 const labels:Record<string,string>={passed:'通过',passed_with_skips:'通过（含跳过）',failed:'失败',error:'错误',skipped:'跳过',empty:'没有匹配的测试',inconsistent:'用例计数不一致',unknown:'未知'};
 export function SelfTestResults({report:r}:{report:MagusSelfTest}){
- return <section data-testid="magus-selftest-result"><h4>{t('原生自测')} · {r.selection}</h4><p>{t(labels[r.verdict])}{r.verdict==='inconsistent'?` · ${t('汇总通过数')} ${r.native_counts.testPass}/${r.total} · ${t('标记成功的用例行')} ${r.passed}/${r.total}`:` · ${t('通过')} ${r.passed}/${r.total} · ${t('失败')} ${r.failed} · ${t('错误')} ${r.errors} · ${t('跳过')} ${r.skipped}`}</p><Disclosure summary={<> {t('测试方法')} ({r.total})</>}><ul>{r.cases.map((c,i)=><li key={i}><code>{c.class_name}.{c.method}</code> · {t(labels[c.status])}</li>)}</ul></Disclosure></section>;
+ return <section data-testid="magus-selftest-result"><h4>{magusText('copy.0671f8a74d85')} · {r.selection}</h4><p>{t(labels[r.verdict])}{r.verdict==='inconsistent'?` · ${magusText('copy.cc84e46f8634')} ${r.native_counts.testPass}/${r.total} · ${magusText('copy.3ad2d99c4121')} ${r.passed}/${r.total}`:` · ${magusText('copy.1e9f2561b7cf')} ${r.passed}/${r.total} · ${magusText('copy.28384d7afd2e')} ${r.failed} · ${magusText('copy.0bc1fb72ae1b')} ${r.errors} · ${magusText('copy.fc50a99caae0')} ${r.skipped}`}</p><Disclosure summary={<> {magusText('copy.2d58b3364b00')} ({r.total})</>}><ul>{r.cases.map((c,i)=><li key={i}><code>{c.class_name}.{c.method}</code> · {t(labels[c.status])}</li>)}</ul></Disclosure></section>;
 }
 export function collectedSelfTest(text:unknown,sha:string|undefined,selection:unknown):MagusSelfTest|null{
  if(typeof text!=='string'||text.length>1024*1024||!sha)return null;try{const r=JSON.parse(text) as MagusSelfTest;

@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import type {MagusLayerGeometry} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 
@@ -20,7 +21,7 @@ export function collectedLayer(run:any,assets:Asset[],text:string):MagusLayerGeo
 
 export default function LayerGeometry({report:q}:{report:MagusLayerGeometry}){
  if(q.mode!=='atomic-layer-generate'||!['plane','layer'].includes(q.group_family)||!q.frames?.length||!q.frames.every(f=>[f.area_A2,f.height_A,f.thickness_A,f.gap_A].every(Number.isFinite)))return null;
- return <section data-testid="magus-layer-geometry"><h4>{t('二维原子层几何')}</h4><p>{t(q.group_family==='plane'?'生成用平面群':'生成用层群')} · {q.group_numbers.join(', ')}　{t('法向晶胞高度')} · {q.cell_height_setting_A} Å</p>
- <p>{t('真空间隙为晶胞高度减去最外侧原子中心的法向间距。仅面内周期。')} spglib {q.spglib} · {t('容差')} {q.symprec_A} Å</p>
- <div style={{overflow:'auto',maxHeight:'24rem'}}><table style={{borderSpacing:'12px 4px',textAlign:'left'}}><thead><tr>{['帧','化学式','面内面积 (Å²)','层厚 (Å)','真空间隙 (Å)','检测到的层群'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.formula}</td><td>{f.area_A2.toFixed(4)}</td><td>{f.thickness_A.toFixed(4)}</td><td>{f.gap_A.toFixed(4)}</td><td>{f.detected_layer_group?`${f.detected_layer_group} · ${f.symbol}`:t('未识别')}</td></tr>)}</tbody></table></div></section>;
+ return <section data-testid="magus-layer-geometry"><h4>{magusText('copy.73aee27d575c')}</h4><p>{t(q.group_family==='plane'?magusText('copy.7364ddf8d14a'):magusText('copy.e2284edf8c2e'))} · {q.group_numbers.join(', ')}　{magusText('copy.a13de9d14b05')} · {q.cell_height_setting_A} Å</p>
+ <p>{magusText('copy.5877a55ced48')} spglib {q.spglib} · {magusText('copy.4249c8e935d2')} {q.symprec_A} Å</p>
+ <div style={{overflow:'auto',maxHeight:'24rem'}}><table style={{borderSpacing:'12px 4px',textAlign:'left'}}><thead><tr>{[magusText('copy.b9d33622822b'),magusText('copy.543f71de8497'),magusText('copy.2cb152326505'),magusText('copy.c10181ba3c19'),magusText('copy.b7feb8997c9c'),magusText('copy.d77c0200ebdb')].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.formula}</td><td>{f.area_A2.toFixed(4)}</td><td>{f.thickness_A.toFixed(4)}</td><td>{f.gap_A.toFixed(4)}</td><td>{f.detected_layer_group?`${f.detected_layer_group} · ${f.symbol}`:magusText('copy.52e83fa75e7e')}</td></tr>)}</tbody></table></div></section>;
 }

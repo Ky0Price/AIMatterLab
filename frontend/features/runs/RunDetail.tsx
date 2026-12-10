@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import LoadingFeedback from '../../ui/LoadingFeedback';
 import {UpdateCandidate} from '../tools/MagusUpdate';
 import MatterSimResults,{magusCpu} from '../tools/MagusMatterSim';
@@ -390,7 +391,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
     {validationScope&&<p>{validationScope}</p>}{run.validation.message&&run.validation.message!==run.validation.scope&&<p>{run.validation.message}</p>}
     {run.validation.scientific_status&&<p>{tr('科学验证')} · <Badge status={run.validation.scientific_status}/></p>}
     {run.output_validation&&<p>{tr('产物检查')} · <Badge status={run.output_validation.status}/> {run.output_validation.message||run.output_validation.scope}</p>}
-    {run.output_validation?.native_operation&&<section data-testid="native-operation-result"><h4>MAGUS · {run.output_validation.native_operation.plan.plugin} · {run.output_validation.native_operation.plan.device.toUpperCase()}</h4><p>{run.output_validation.native_operation.stages.map(s=>s.stage+': '+s.plugin).join(' → ')} · {run.output_validation.frames} {tr('帧')}</p>{run.output_validation.native_operation.models.map(m=><p key={m.stage+'/'+m.destination}>{m.stage} / {m.model}<br/>SHA-256 · <code>{m.sha256}</code></p>)}</section>}
+    {run.output_validation?.native_operation&&<section data-testid="native-operation-result"><h4>MAGUS · {run.output_validation.native_operation.plan.plugin} · {run.output_validation.native_operation.plan.device.toUpperCase()}</h4><p>{run.output_validation.native_operation.stages.map(s=>s.stage+': '+s.plugin).join(' → ')} · {run.output_validation.frames} {magusText('copy.b9d33622822b')}</p>{run.output_validation.native_operation.models.map(m=><p key={m.stage+'/'+m.destination}>{m.stage} / {m.model}<br/>SHA-256 · <code>{m.sha256}</code></p>)}</section>}
      {run.output_validation?.status==='passed'&&run.output_validation.stage_potentials&&<StagePotentials rows={run.output_validation.stage_potentials}/>}
      {run.engine==='magus.calculate'&&run.output_validation?.status==='passed'&&run.output_validation.external_calculator&&<ExternalResults report={run.output_validation.external_calculator}/>}
     {run.engine==='magus.calculate'&&run.output_validation?.status==='passed'&&run.output_validation.dataset_update&&<DatasetResults report={run.output_validation.dataset_update}/>}
@@ -417,12 +418,12 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
       {run.engine==='magus.search'&&run.output_validation?.qe_search&&<QeSearchResults report={run.output_validation.qe_search}/>}
       {run.engine==='magus.search'&&run.output_validation?.smfr&&<SmfrResults report={run.output_validation.smfr}/>}
      {run.engine==='magus.search'&&run.output_validation?.parallel_search&&<ParallelSearchResults report={run.output_validation.parallel_search}/>}
-     {run.magus_restart&&<section data-testid="magus-restart-evidence"><h4>{tr('搜索续算')}</h4><p>{tr('父作业')} · <code>{run.magus_restart.parent_run}</code></p><p>{tr('重做代数')}：{run.magus_restart.generation} · {tr('检查点文件数')}：{Object.keys(run.magus_restart.files).length}</p>{run.output_validation?.restart&&<p>{tr('已完成至第几代')}：{run.output_validation.restart.last_generation}</p>}</section>}
+     {run.magus_restart&&<section data-testid="magus-restart-evidence"><h4>{magusText('copy.e1d2a067abc3')}</h4><p>{magusText('restart.parent')} · <code>{run.magus_restart.parent_run}</code></p><p>{magusText('restart.generation')}：{run.magus_restart.generation} · {magusText('copy.0e855a562779')}：{Object.keys(run.magus_restart.files).length}</p>{run.output_validation?.restart&&<p>{magusText('copy.26d0c7232aa1')}：{run.output_validation.restart.last_generation}</p>}</section>}
     {run.engine==='magus.update'&&run.output_validation?.candidate&&<UpdateCandidate report={run.output_validation.candidate}/>}
     {run.engine==='magus.test'&&run.output_validation?.selftest&&<SelfTestResults report={run.output_validation.selftest}/>}
     {run.engine==='magus.tool'&&run.output_validation?.generation_statistics&&<GenerationStatistics key={run.id} report={run.output_validation.generation_statistics} readPlot={connected?()=>readLocalPlot(offset=>api('POST','/api/run/file',{run_id:run.id,name:'generation-statistics.svg',offset})):undefined}/>}
     {run.engine==='magus.tool'&&run.output_validation?.substrate_symmetry&&<MagusSymmetry report={run.output_validation.substrate_symmetry}/>}
-    {run.engine==='magus.search'&&run.output_validation?.training&&<section data-testid="magus-trained-model"><h3>{tr('训练得到的 NEP 势')}</h3><p>{tr('训练轮数')}：{run.output_validation.training.rounds} · {tr('标注结构数')}：{run.output_validation.training.labeled_frames}</p><p>{run.output_validation.training.model} · SHA-256 · <code>{run.output_validation.training.model_sha256}</code></p></section>}
+    {run.engine==='magus.search'&&run.output_validation?.training&&<section data-testid="magus-trained-model"><h3>{magusText('copy.3f447e12ec0a')}</h3><p>{magusText('copy.6bcdd2343a5b')}：{run.output_validation.training.rounds} · {magusText('copy.2c277e7d52a0')}：{run.output_validation.training.labeled_frames}</p><p>{run.output_validation.training.model} · SHA-256 · <code>{run.output_validation.training.model_sha256}</code></p></section>}
     {run.engine.startsWith('magus.')&&!!run.validation.models?.length&&<dl data-testid="magus-observed-models">{run.validation.models.map(m=><div key={m.model}><dt>{m.calculator} · {m.model}</dt><dd>SHA-256 · <code>{m.sha256}</code></dd></div>)}</dl>}
     {run.execution_check&&<p>{tr('计算节点预检')} · <Badge status={run.execution_check.status}/> {run.execution_check.message}</p>}
     <Disclosure className="run-evidence" summary={<>{tr('验证详情')}</>}>

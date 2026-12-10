@@ -30,18 +30,19 @@ function harness(config){
   await until('workspace home',async()=>!(await visible(guide))&&await visible(byId('open-tool-magus')));
   await click(byId('open-tool-magus'));
   await until('MAGUS summary',()=>visible(byId('magus-select-resource')));
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tool-page .tool-capabilities .tag'),n=>n.textContent)`),['结构生成','结构计算','结构搜索']);
-  assert.equal(await visible(byId('magus-draft-actions')),false);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-testid="magus-draft-actions"] button strong'),n=>n.textContent)`),['结构生成','结构计算','结构搜索']);
+  assert.equal(await visible(byId('magus-template-editor')),false);
   assert.equal(await visible(byId('aimlab-sources-panel')),false);
-  assert.equal(await visible('.tool-task-links button'),true);
+  assert.equal(await visible('.tool-page > .tool-task-links button'),true);
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
-  fs.writeFileSync(output('magus-overview.png'),(await window.webContents.capturePage()).toPNG());
-  record('Default summary matches the other tool pages; templates are collapsed',{renderer:renderer(window)});
-
-  await toggle('magus-template-disclosure');
+   fs.writeFileSync(output('magus-overview.png'),(await window.webContents.capturePage()).toPNG());
+   record('Three standalone operations are visible and callable; the combined workflow is separate',{renderer:renderer(window)});
   assert.equal(await evaluate(`document.querySelectorAll('[data-testid="magus-draft-actions"] button').length`),3);
   assert.equal(await visible(byId('magus-calculator')),false);
   await operation('generate');assert.equal(JSON.parse(await json()).engine,'magus.generate');
+   const fill=(selector,value)=>evaluate(`(()=>{const field=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(field.constructor.prototype,'value').set.call(field,${JSON.stringify(value)});field.dispatchEvent(new InputEvent('input',{bubbles:true,data:${JSON.stringify(value)}}));})()`);
+   const configInput=editor+' input[aria-label="config.yaml"]';
+  await fill(configInput,'/fixture/generate.yaml');assert.equal(JSON.parse(await json()).inputs['config.yaml'],'/fixture/generate.yaml');
   assert.equal(await visible(byId('magus-calculator')),false);
   await toggle('magus-extra-templates');
   const extra=await options('magus-extra-operation');assert.equal(extra.length,12);assert.equal(new Set(extra).size,12);
@@ -54,6 +55,8 @@ function harness(config){
   await operation('search');const search=await options('magus-calculator');assert.equal(search.length,11);assert(search.includes('qe-search')&&!search.includes('dftb'));
   await pick('magus-calculator','qe-search');await click(byId('magus-load-preset'));
   assert('inputFold/QE/pw.relax' in JSON.parse(await json()).inputs);
+  await operation('generate');assert.equal(JSON.parse(await json()).inputs['config.yaml'],'/fixture/generate.yaml');
+  await operation('search');assert('inputFold/QE/pw.relax' in JSON.parse(await json()).inputs);
   await operation('calculate');const calculate=await options('magus-calculator');assert.equal(calculate.length,19);assert(calculate.includes('dftb')&&!calculate.includes('qe-search'));
   await pick('magus-calculator','dftb');await click(byId('magus-load-preset'));
   assert('inputFold/TB/C-H.skf' in JSON.parse(await json()).inputs);
@@ -62,7 +65,7 @@ function harness(config){
 
   await pick('magus-calculator','emt');await click(byId('magus-load-preset'));
   await toggle('magus-template-parameters');
-  await evaluate(`(()=>{const box=[...document.querySelectorAll('${editor} label')].find(l=>l.textContent.includes('使用原生配置入口')).querySelector('input');box.click();})()`);
+  await evaluate(`(()=>{const box=[...document.querySelectorAll('${editor} label')].find(l=>l.textContent.includes('使用配置文件中的计算方法')).querySelector('input');box.click();})()`);
   const plugins=await until('plugin selector',()=>evaluate(`(()=>{const s=[...document.querySelectorAll('${editor} select')].find(s=>s.options.length===41);return s&&Array.from(s.options,o=>o.value)})()`));assert(plugins.includes('share-trainset')&&plugins.includes('emt'));
   await toggle('magus-template-json');await until('visible JSON editor',()=>visible(`${editor} textarea.json-input`));
   const text=await json();assert.equal(JSON.parse(text).parameters.native_plugin,'emt');
@@ -72,7 +75,7 @@ function harness(config){
   assert.equal(await visible('[data-testid="magus-environment-verify"],[data-testid="magus-science-submit"]'),false);
   await click(byId('magus-select-resource'));await until('resource management',()=>visible(byId('compute-resource-console')));
   await click(byId('navigate-home'));await click(byId('open-tool-magus'));
-  assert.equal(await visible(byId('magus-draft-actions')),false);await toggle('magus-template-disclosure');assert.equal(await json(),text);
+  assert.equal(await visible(byId('magus-draft-actions')),true);assert.equal(await json(),text);
   assert.equal(actionCount,0);record('SSH resource button opens management; returning retains the draft without connecting or submitting');
  });save();return import(config.mainUrl).catch(finish);
 }

@@ -1,14 +1,14 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
 import {useState} from 'react';
 import type {MagusSimilarity,MagusSimilarityCounts} from '../../../contracts/dto/runs';
-import {t} from '../../ui/i18n';
 
 const names=['naive','zurek','PMG-SM','soap'];
 export function SimilarityConfig(){
  const [order,setOrder]=useState(['naive','zurek']),[gate,setGate]=useState('or'),[fp,setFp]=useState('nepdes');
  const toggle=(n:string)=>setOrder(order.includes(n)?order.filter(k=>k!==n):[...order,n]);
  const examples:Record<string,string>={naive:'{dE: 0.01, dV: 0.05}',zurek:'{angle_tol: 3.0, stol: 0.05, to_primitive: true}','PMG-SM':'{scale: true, stol: 0.3}',soap:'{periodic: true, rcut: 6.0, nmax: 8, lmax: 6, threshold: 0.95}'};
- return <Disclosure data-testid="magus-similarity-config" summary={<> {t('结构去重与聚类指纹')}</>}><p>{t('按所需顺序勾选比较器，再将下方配置加入项目输入。')}</p>{names.map(n=><label key={n}><input type="checkbox" checked={order.includes(n)} onChange={()=>toggle(n)}/>{n}</label>)}<label>{t('比较器组合')}<select value={gate} onChange={e=>setGate(e.target.value)}><option value="or">OR · {t('任一匹配')}</option><option value="and">AND · {t('全部匹配')}</option></select></label><label>{t('聚类指纹')}<select value={fp} onChange={e=>setFp(e.target.value)}><option>nepdes</option><option>soap</option></select></label>{order.length?<pre>{`Comparator:\n  connect: ${gate}\n  comparator_list: [${order.join(', ')}]\n${order.map(n=>`  ${n}: ${examples[n]}`).join('\n')}\nFingerprint: ${fp==='soap'?'{name: soap, periodic: true, r_cut: 5.0, nmax: 6, lmax: 4}':'{name: nepdes}'}`}</pre>:<p>{t('请至少选择一个比较器。')}</p>}</Disclosure>;
+ return <Disclosure data-testid="magus-similarity-config" summary={<> {magusText('copy.ff09f877cb22')}</>}><p>{magusText('copy.e01c2d3c47d2')}</p>{names.map(n=><label key={n}><input type="checkbox" checked={order.includes(n)} onChange={()=>toggle(n)}/>{n}</label>)}<label>{magusText('copy.6315df4ccce6')}<select value={gate} onChange={e=>setGate(e.target.value)}><option value="or">OR · {magusText('copy.fe9447b955fa')}</option><option value="and">AND · {magusText('copy.cbacd6daf102')}</option></select></label><label>{magusText('copy.2a24835bdc00')}<select value={fp} onChange={e=>setFp(e.target.value)}><option>nepdes</option><option>soap</option></select></label>{order.length?<pre>{`Comparator:\n  connect: ${gate}\n  comparator_list: [${order.join(', ')}]\n${order.map(n=>`  ${n}: ${examples[n]}`).join('\n')}\nFingerprint: ${fp==='soap'?'{name: soap, periodic: true, r_cut: 5.0, nmax: 6, lmax: 4}':'{name: nepdes}'}`}</pre>:<p>{magusText('copy.dff3fac16d04')}</p>}</Disclosure>;
 }
 
 const sha=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -23,5 +23,5 @@ export function validSimilarity(s?:MagusSimilarity,c?:MagusSimilarityCounts){
 }
 export function SimilarityResults({spec:s,counts:c}:{spec?:MagusSimilarity;counts?:MagusSimilarityCounts}){
  if(!s||!c||!validSimilarity(s,c))return null;
- return <section data-testid="magus-search-similarity"><h5>{t('结构去重与聚类指纹')}</h5><p>{s.components.map(v=>v.name).join(' '+s.gate.toUpperCase()+' ')} · {t('判为相似 / 比较次数')}：{c.matches} / {c.pairs}</p><table><thead><tr><th>{t('比较器')}</th><th>{t('实际调用次数')}</th></tr></thead><tbody>{s.components.map((p,i)=><tr key={p.name}><td>{p.name}</td><td>{c.component_calls[i]}</td></tr>)}</tbody></table><p>{t('聚类指纹')}：{s.fingerprint.name} · {t('实际调用次数')}：{c.fingerprint_calls} · {t('向量维数')}：{c.dimension??'—'}</p><small>{t('匹配次数不是去重结构数；读取已缓存的指纹不计入计算次数。')}</small><Disclosure summary={<> {t('插件参数与环境版本')}</>}><pre>{JSON.stringify(s,null,2)}</pre></Disclosure></section>;
+ return <section data-testid="magus-search-similarity"><h5>{magusText('copy.ff09f877cb22')}</h5><p>{s.components.map(v=>v.name).join(' '+s.gate.toUpperCase()+' ')} · {magusText('copy.a4fe5db65cea')}：{c.matches} / {c.pairs}</p><table><thead><tr><th>{magusText('copy.506001ffaa29')}</th><th>{magusText('copy.a7616cf75a49')}</th></tr></thead><tbody>{s.components.map((p,i)=><tr key={p.name}><td>{p.name}</td><td>{c.component_calls[i]}</td></tr>)}</tbody></table><p>{magusText('copy.2a24835bdc00')}：{s.fingerprint.name} · {magusText('copy.a7616cf75a49')}：{c.fingerprint_calls} · {magusText('copy.895cc19fc769')}：{c.dimension??'—'}</p><small>{magusText('copy.7168a8d64973')}</small><Disclosure summary={<> {magusText('copy.54f639cc6f7c')}</>}><pre>{JSON.stringify(s,null,2)}</pre></Disclosure></section>;
 }

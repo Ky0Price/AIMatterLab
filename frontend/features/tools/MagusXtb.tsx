@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import type {MagusXtb} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 
@@ -19,7 +20,7 @@ export default function XtbResults({report:r}:{report:MagusXtb}){
  const ionic=r.mode==='relax';
  if(r.calculator!=='xtb'||(!ionic&&r.mode!=='scf')||!r.frames?.length||!r.frames.every((f,i)=>f.frame===i&&Number.isFinite(f.energy_eV)&&Number.isFinite(f.max_force_eV_A)&&Number.isInteger(f.charge_e)&&Number.isInteger(f.unpaired_electrons)&&(!ionic||typeof f.force_converged==='boolean'&&Number.isInteger(f.steps)&&Number.isFinite(f.force_threshold_eV_A))))return null;
  return <section data-testid="xtb-results"><h4>xtb-python {r.runtime_version} · {r.method} · {r.mode}</h4>
-  <p>{t('溶剂')} · {r.options.solvent}　{t('非周期分子：应力不适用。')}</p>
-  <table><thead><tr>{['帧','总电荷 (e)','未配对电子数','总能量 (eV)','最大原子力 (eV/Å)',...(ionic?['离子步 / 力判据']:[])].map(s=><th key={s}>{t(s)}</th>)}</tr></thead>
-  <tbody>{r.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.charge_e}</td><td>{f.unpaired_electrons}</td><td>{f.energy_eV.toFixed(8)}</td><td>{f.max_force_eV_A.toFixed(6)}</td>{ionic&&<td>{f.steps} · {t(f.force_converged?'满足力判据':'未满足力判据')} ({f.force_threshold_eV_A} eV/Å)</td>}</tr>)}</tbody></table></section>;
+  <p>{magusText('copy.ec5505d72708')} · {r.options.solvent}　{magusText('copy.91ca28910db8')}</p>
+  <table><thead><tr>{[magusText('copy.b9d33622822b'),magusText('copy.85448c71e3e9'),magusText('copy.4abec595f5f3'),magusText('copy.687f54767e14'),magusText('copy.a2c3ff3df6c3'),...(ionic?[magusText('copy.14093026f21b')]:[])].map(s=><th key={s}>{t(s)}</th>)}</tr></thead>
+  <tbody>{r.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.charge_e}</td><td>{f.unpaired_electrons}</td><td>{f.energy_eV.toFixed(8)}</td><td>{f.max_force_eV_A.toFixed(6)}</td>{ionic&&<td>{f.steps} · {t(f.force_converged?magusText('copy.385242a10c4e'):magusText('copy.c71b72d10ea1'))} ({f.force_threshold_eV_A} eV/Å)</td>}</tr>)}</tbody></table></section>;
 }

@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
 import Notice from '../../ui/Notice';
@@ -26,7 +27,7 @@ export default function ResumeParametersEditor({engine,value,onChange,disabled}:
  const update=(key:string,next:string|string[])=>{if(inspection)onChange(replaceResumeParameter(inspection.document,key,next));};
  const editAsJson=<small>{tr('请在高级 JSON 中编辑此字段。')}</small>;
 
- if(engine==='magus.search')return <div className="resume-parameters" data-testid="magus-restart-options"><p>{tr('续算沿用原项目、环境、输入和计算器，从中断的那一代重新开始。工作台将检查日志、种群轨迹和选择记录，复制到新作业，不改原作业。')}</p></div>;
+ if(engine==='magus.search')return <div className="resume-parameters" data-testid="magus-restart-options"><p>{magusText('copy.03e9db10f1ee')}</p></div>;
  return <div className="resume-parameters">
   {parameters&&<>
    <fieldset className="resume-checkpoints">

@@ -1,0 +1,3295 @@
+{
+  "schemaVersion": 1,
+  "review": "只修改 zh / en 值；保留消息 ID、变量占位符、命令、软件名和文件名。context 为使用位置。",
+  "messages": {
+    "editor.additional": {
+      "zh": "其他操作：结构分析、输入检查与维护",
+      "en": "Other operations: structure analysis, input checks and maintenance",
+      "context": "editor"
+    },
+    "editor.advanced": {
+      "zh": "更多参数",
+      "en": "More options",
+      "context": "MAGUS input templates"
+    },
+    "editor.calculateMode": {
+      "zh": "计算类型",
+      "en": "Calculation type",
+      "context": "MAGUS input templates"
+    },
+    "editor.calculationNote": {
+      "zh": "单点计算不改变结构；结构弛豫按配置优化原子位置，是否优化晶胞由配置决定。",
+      "en": "Single-point calculations keep the geometry fixed. Relaxation optimizes the atomic positions; the configuration controls whether the cell is relaxed.",
+      "context": "MAGUS input templates"
+    },
+    "editor.chooseOperation": {
+      "zh": "请选择操作",
+      "en": "Select an operation",
+      "context": "editor"
+    },
+    "editor.fileSection": {
+      "zh": "输入文件",
+      "en": "Input files",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "editor.export": {
+      "zh": "导出模板 JSON",
+      "en": "Export template JSON",
+      "context": "editor"
+    },
+    "editor.extraAnalysis": {
+      "zh": "结构处理与结果分析",
+      "en": "Structure processing and results analysis",
+      "context": "editor"
+    },
+    "editor.extraChecks": {
+      "zh": "输入检查与故障排查",
+      "en": "Input checks and troubleshooting",
+      "context": "editor"
+    },
+    "editor.extraMaintenance": {
+      "zh": "程序维护",
+      "en": "Maintenance",
+      "context": "editor"
+    },
+    "editor.invalidJson": {
+      "zh": "无法应用：请检查 JSON 格式，并保留当前操作、输入文件路径和参数。",
+      "en": "Could not apply changes. Check the JSON syntax and keep the current operation, input paths and parameters.",
+      "context": "editor"
+    },
+    "editor.json": {
+      "zh": "查看或编辑模板 JSON",
+      "en": "View or edit template JSON",
+      "context": "editor"
+    },
+    "editor.offline": {
+      "zh": "这里只填写文件路径和参数，不会提交作业。导出的 JSON 用来记录这些设置，不是 MAGUS 读取的 YAML 配置。",
+      "en": "This form records file paths and parameters without submitting a job. The exported JSON stores these settings; it is not the YAML configuration that MAGUS reads.",
+      "context": "editor"
+    },
+    "editor.operation": {
+      "zh": "操作",
+      "en": "Operation",
+      "context": "editor"
+    },
+    "editor.prepare": {
+      "zh": "打开输入模板",
+      "en": "Open input template",
+      "context": "editor"
+    },
+    "editor.structureCount": {
+      "zh": "结构数量",
+      "en": "Number of structures",
+      "context": "MagusValidateOptions.tsx"
+    },
+    "input.config": {
+      "zh": "MAGUS 配置文件",
+      "en": "MAGUS configuration file",
+      "context": "input"
+    },
+    "input.offlinePath": {
+      "zh": "填写文件路径（可稍后再填）",
+      "en": "Enter a file path (optional for now)",
+      "context": "input"
+    },
+    "input.remotePath": {
+      "zh": "填写计算项目可读取的集群文件路径",
+      "en": "Enter a cluster file path readable by the compute project",
+      "context": "input"
+    },
+    "input.structure": {
+      "zh": "待计算的结构轨迹",
+      "en": "Structure trajectory to calculate",
+      "context": "input"
+    },
+    "input.traj": {
+      "zh": "结构轨迹文件",
+      "en": "Structure trajectory file",
+      "context": "MAGUS 输入、作业和结果"
+    },
+    "manifest.help": {
+      "zh": "清单中的相对路径以清单所在目录为准。预览作业时，系统会保存项目有权读取的输入文件副本。",
+      "en": "Resolve relative paths from the manifest directory. The job preview stores copies of project-readable input files.",
+      "context": "MagusProjectManifest.tsx"
+    },
+    "manifest.path": {
+      "zh": "清单在集群上的绝对路径",
+      "en": "Absolute path to the manifest on the cluster",
+      "context": "MagusProjectManifest.tsx"
+    },
+    "manifest.title": {
+      "zh": "输入文件清单",
+      "en": "Input file manifest",
+      "context": "MagusProjectManifest.tsx, MagusResourceJobs.tsx"
+    },
+    "manifest.use": {
+      "zh": "用清单指定所有输入文件",
+      "en": "Specify all input files with a manifest",
+      "context": "MagusProjectManifest.tsx"
+    },
+    "method.asConfigured": {
+      "zh": "沿用配置文件中的计算器",
+      "en": "Use the calculator from the configuration file",
+      "context": "MagusExternalOptions.tsx"
+    },
+    "method.external": {
+      "zh": "外部程序与模型",
+      "en": "External programs and models",
+      "context": "MagusExternalOptions.tsx"
+    },
+    "method.fixedRelax": {
+      "zh": "用已有势函数弛豫",
+      "en": "Relaxation with an existing potential",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "method.fixedSinglePoint": {
+      "zh": "用已有势函数做单点计算",
+      "en": "Single-point calculation with an existing potential",
+      "context": "ClusterResults.tsx, MagusChgnet.tsx, MagusDraftTemplates.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusResourceJobs.tsx"
+    },
+    "method.ionicRelax": {
+      "zh": "固定晶胞，弛豫原子位置",
+      "en": "Relax atomic positions at fixed cell",
+      "context": "MagusDraftTemplates.tsx, MagusExternalOptions.tsx, MagusKim.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "method.train": {
+      "zh": "用已有参考数据训练势函数",
+      "en": "Train a potential on existing reference data",
+      "context": "MagusExternalOptions.tsx"
+    },
+    "native.enable": {
+      "zh": "使用配置文件中的计算方法",
+      "en": "Use the method specified in the MAGUS configuration",
+      "context": "MagusNativeOptions.tsx"
+    },
+    "native.help": {
+      "zh": "在 MAGUS 配置文件中设置计算器或连接器。所需的模板、模型和数据文件可在输入文件清单中列出。",
+      "en": "Set the calculator or connector in the MAGUS configuration. List any required templates, models and data in the input manifest.",
+      "context": "MagusNativeOptions.tsx, MagusResourceInputs.tsx"
+    },
+    "native.ml": {
+      "zh": "用 MLCalculator 计算，由 MainCalculator 提供参考数据",
+      "en": "Calculate with MLCalculator and use MainCalculator for reference data",
+      "context": "MagusNativeOptions.tsx"
+    },
+    "native.models": {
+      "zh": "从所选计算资源已登记的模型中选择；不会自动下载。",
+      "en": "Choose among models already registered on the selected resource. Nothing is downloaded automatically.",
+      "context": "MagusNativeOptions.tsx"
+    },
+    "native.title": {
+      "zh": "按 MAGUS 配置选择计算方法",
+      "en": "Select a method from the MAGUS configuration",
+      "context": "MagusNativeOptions.tsx"
+    },
+    "operation.all": {
+      "zh": "全部操作",
+      "en": "All operations",
+      "context": "MAGUS 输入、作业和结果"
+    },
+    "operation.calculate": {
+      "zh": "结构计算",
+      "en": "Structure calculation",
+      "context": "Tool overview and input templates"
+    },
+    "operation.checkpack": {
+      "zh": "检查可用插件",
+      "en": "Check available plugins",
+      "context": "Tool overview and input templates"
+    },
+    "operation.clean": {
+      "zh": "清理作业副本",
+      "en": "Clean the job copy",
+      "context": "Tool overview and input templates"
+    },
+    "operation.doctor": {
+      "zh": "检查运行环境",
+      "en": "Check the runtime environment",
+      "context": "Tool overview and input templates"
+    },
+    "operation.explain-error": {
+      "zh": "分析报错日志",
+      "en": "Analyze error logs",
+      "context": "Tool overview and input templates"
+    },
+    "operation.generate": {
+      "zh": "结构生成",
+      "en": "Structure generation",
+      "context": "Tool overview and input templates"
+    },
+    "operation.mutate": {
+      "zh": "对已有结构做变异",
+      "en": "Mutate existing structures",
+      "context": "Tool overview and input templates"
+    },
+    "operation.other": {
+      "zh": "其他操作",
+      "en": "Other operations",
+      "context": "MAGUS 输入、作业和结果"
+    },
+    "operation.prepare": {
+      "zh": "准备输入文件",
+      "en": "Prepare input files",
+      "context": "Tool overview and input templates"
+    },
+    "operation.search": {
+      "zh": "结构搜索",
+      "en": "Structure search",
+      "context": "Tool overview and input templates"
+    },
+    "operation.summary": {
+      "zh": "汇总结构",
+      "en": "Summarize structures",
+      "context": "Tool overview and input templates"
+    },
+    "operation.test": {
+      "zh": "运行 MAGUS 自测",
+      "en": "Run MAGUS self-tests",
+      "context": "Tool overview and input templates"
+    },
+    "operation.tool": {
+      "zh": "表面建模与逐代统计",
+      "en": "Surface modeling and generation statistics",
+      "context": "Tool overview and input templates"
+    },
+    "operation.update": {
+      "zh": "在独立环境中更新 MAGUS",
+      "en": "Update MAGUS in an isolated environment",
+      "context": "Tool overview and input templates"
+    },
+    "operation.validate": {
+      "zh": "检查输入文件",
+      "en": "Check input files",
+      "context": "Tool overview and input templates"
+    },
+    "overview.action": {
+      "zh": "准备{operation}输入",
+      "en": "Prepare inputs for {operation}",
+      "context": "MAGUS input templates"
+    },
+    "overview.calculate": {
+      "zh": "对已有结构做单点计算或结构弛豫。",
+      "en": "Run single-point calculations or relaxations on existing structures.",
+      "context": "overview"
+    },
+    "overview.description": {
+      "zh": "用 MAGUS 生成候选结构，对已有结构做单点计算或弛豫，或搜索低能、低焓结构。",
+      "en": "Generate candidate structures, run single-point calculations or relaxations on existing structures, or search for low-energy or low-enthalpy structures with MAGUS.",
+      "context": "overview"
+    },
+    "overview.generate": {
+      "zh": "按给定的元素组成、原子数范围和对称性要求生成候选结构，不计算能量。",
+      "en": "Generate candidate structures from the specified composition, atom count range and symmetry constraints, without evaluating energies.",
+      "context": "overview"
+    },
+    "overview.hint": {
+      "zh": "选择一项操作准备输入。运行作业时，请在 SSH 计算资源中选择项目、环境和队列。",
+      "en": "Choose an operation to prepare its inputs. To run a job, select a project, environment and queue on an SSH compute resource.",
+      "context": "overview"
+    },
+    "overview.independent": {
+      "zh": "独立操作",
+      "en": "Individual operations",
+      "context": "MAGUS input templates"
+    },
+    "overview.search": {
+      "zh": "逐代生成、弛豫并筛选候选结构，寻找低能量或低焓构型。",
+      "en": "Generate, relax and select candidates across generations to search for low-energy or low-enthalpy structures.",
+      "context": "overview"
+    },
+    "overview.title": {
+      "zh": "MAGUS 结构生成与搜索",
+      "en": "MAGUS structure generation and search",
+      "context": "Tools and workflows"
+    },
+    "overview.workflow": {
+      "zh": "组合工作流",
+      "en": "Combined workflow",
+      "context": "overview"
+    },
+    "preset.apply": {
+      "zh": "使用此示例",
+      "en": "Use this example",
+      "context": "preset"
+    },
+    "preset.emt": {
+      "zh": "EMT 势",
+      "en": "EMT potential",
+      "context": "preset"
+    },
+    "preset.field": {
+      "zh": "计算方法示例",
+      "en": "Example calculation setup",
+      "context": "preset"
+    },
+    "preset.mlSearch": {
+      "zh": "用已有机器学习势搜索（-m）",
+      "en": "Search with an existing ML potential (-m)",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "preset.more": {
+      "zh": "其他计算方法",
+      "en": "Other calculation methods",
+      "context": "preset"
+    },
+    "preset.nep": {
+      "zh": "已有 NEP 势",
+      "en": "Existing NEP potential",
+      "context": "preset"
+    },
+    "preset.nepHelp": {
+      "zh": "请使用覆盖体系中全部元素的 NEP 势文件。配置示例：calculator: nep-noselect，jobPrefix: NEP，mode: serial。",
+      "en": "Use a NEP potential that covers all elements in your system. Example settings: calculator: nep-noselect, jobPrefix: NEP, mode: serial.",
+      "context": "preset"
+    },
+    "preset.nepTrain": {
+      "zh": "结构搜索中训练 NEP 势（GPU）",
+      "en": "Train a NEP potential during structure search (GPU)",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "preset.qeRelaxTrain": {
+      "zh": "搜索中用 Quantum ESPRESSO 弛豫，并用弛豫后的结构训练 NEP（GPU）",
+      "en": "Search with Quantum ESPRESSO relaxation and train NEP on relaxed structures (GPU)",
+      "context": "MagusDraftTemplates.tsx, MagusQeTraining.tsx"
+    },
+    "preset.qeTrain": {
+      "zh": "搜索中用 Quantum ESPRESSO 计算参考数据并训练 NEP（GPU）",
+      "en": "Search with Quantum ESPRESSO reference calculations and NEP training (GPU)",
+      "context": "MagusDraftTemplates.tsx, MagusQeTraining.tsx"
+    },
+    "preset.replacement": {
+      "zh": "使用示例会替换当前模板中的文件路径和参数。",
+      "en": "Applying an example replaces the current template’s file paths and parameters.",
+      "context": "preset"
+    },
+    "preset.select": {
+      "zh": "选择示例（可选）",
+      "en": "Choose an example (optional)",
+      "context": "preset"
+    },
+    "preset.vasp": {
+      "zh": "VASP（DFT）",
+      "en": "VASP (DFT)",
+      "context": "preset"
+    },
+    "preset.vaspHelp": {
+      "zh": "请提供本次计算的 INCAR。VASP 和 PAW 赝势需在所选计算资源上配置。",
+      "en": "Provide the INCAR for this calculation. Configure VASP and its PAW datasets on the selected compute resource.",
+      "context": "preset"
+    },
+    "pressure.option": {
+      "zh": "外压（可选，整数 GPa）",
+      "en": "External pressure (optional, integer GPa)",
+      "context": "MagusPressure.tsx"
+    },
+    "restart.generation": {
+      "zh": "从第几代重新计算",
+      "en": "Generation to restart",
+      "context": "ClusterResults.tsx, MagusResourceJobs.tsx, RunDetail.tsx"
+    },
+    "restart.parent": {
+      "zh": "原搜索作业",
+      "en": "Original search job",
+      "context": "ClusterResults.tsx, MagusResourceJobs.tsx, RunDetail.tsx"
+    },
+    "restart.prepare": {
+      "zh": "准备续算作业",
+      "en": "Prepare a restart job",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "result.fixedCell": {
+      "zh": "晶胞保持不变；收敛不以应力残差为判据。",
+      "en": "The cell is fixed; residual stress is not used for convergence.",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "result.maxForce": {
+      "zh": "收敛判据所用的最大力（eV/Å）",
+      "en": "Maximum force used for convergence (eV/Å)",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "result.trainingError": {
+      "zh": "未能核实训练输出文件",
+      "en": "Could not verify the training outputs",
+      "context": "ClusterResults.tsx"
+    },
+    "result.variableCell": {
+      "zh": "收敛判据同时考虑原子和晶胞的广义力。",
+      "en": "The convergence criterion includes atomic and cell forces.",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "source.sshHint": {
+      "zh": "在所选 SSH 资源上测试 MAGUS 环境与队列。",
+      "en": "Test the MAGUS environment and queue on the selected SSH resource.",
+      "context": "MAGUS 输入、作业和结果"
+    },
+    "ssh.jobId": {
+      "zh": "调度器作业号",
+      "en": "Scheduler job ID",
+      "context": "ssh"
+    },
+    "ssh.jobsHint": {
+      "zh": "选择已在此资源上测试过的方法，再指定本次作业的输入文件。",
+      "en": "Choose a method tested on this resource, then specify the input files for this job.",
+      "context": "ssh"
+    },
+    "ssh.method": {
+      "zh": "计算项目、方法、环境和队列",
+      "en": "Compute project, method, environment and queue",
+      "context": "ssh"
+    },
+    "ssh.noChoices": {
+      "zh": "没有可用的作业配置。请先在目标队列测试所需方法，再确认计算项目有权使用该方法。",
+      "en": "No job configurations are available. Test the required method on the target queue and make sure the compute project can use it.",
+      "context": "ssh"
+    },
+    "ssh.noChoicesForOperation": {
+      "zh": "此资源上没有可用的「{operation}」配置。请检查所需方法是否已在目标队列通过测试，以及项目是否有权使用。",
+      "en": "No {operation} configuration is available on this resource. Check whether the method has passed a test on the target queue and whether the project has access.",
+      "context": "ssh"
+    },
+    "ssh.recent": {
+      "zh": "最近的 MAGUS 作业",
+      "en": "Recent MAGUS jobs",
+      "context": "ssh"
+    },
+    "ssh.review": {
+      "zh": "预览作业",
+      "en": "Preview job",
+      "context": "ssh"
+    },
+    "ssh.reviewTest": {
+      "zh": "预览测试作业",
+      "en": "Preview test job",
+      "context": "ssh"
+    },
+    "ssh.select": {
+      "zh": "选择 SSH 计算资源",
+      "en": "Select SSH compute resource",
+      "context": "ssh"
+    },
+    "ssh.selected": {
+      "zh": "在此资源准备 MAGUS 作业",
+      "en": "Prepare a MAGUS job on this resource",
+      "context": "ssh"
+    },
+    "ssh.technical": {
+      "zh": "作业标识与输入文件记录",
+      "en": "Job identifiers and input file records",
+      "context": "MAGUS input templates"
+    },
+    "ssh.testHint": {
+      "zh": "填写测试用的输入。预览只显示将提交的测试作业，不会立即运行。",
+      "en": "Fill in the test inputs. Previewing shows the test job without running it.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "ssh.testMethod": {
+      "zh": "选择要测试的方法",
+      "en": "Choose a method to test",
+      "context": "ssh"
+    },
+    "ssh.testPanel": {
+      "zh": "测试 MAGUS 环境与队列",
+      "en": "Test MAGUS on an environment and queue",
+      "context": "ssh"
+    },
+    "ssh.title": {
+      "zh": "MAGUS 集群作业",
+      "en": "MAGUS cluster jobs",
+      "context": "ssh"
+    },
+    "ssh.unsupported": {
+      "zh": "当前作业服务不支持 MAGUS。请核对所选资源的作业服务版本。",
+      "en": "The current job service does not support MAGUS. Check the job service version on the selected resource.",
+      "context": "ssh"
+    },
+    "stages.order": {
+      "zh": "请让阶段名与计算器的顺序分别对应 MAGUS 配置中的 jobPrefix 和 calculator。",
+      "en": "Match the order of stage names and methods to jobPrefix and calculator in the MAGUS configuration.",
+      "context": "MagusStageChain.tsx"
+    },
+    "stages.title": {
+      "zh": "分阶段弛豫",
+      "en": "Staged relaxation",
+      "context": "MagusDraftTemplates.tsx, MagusStageChain.tsx"
+    },
+    "status.cancelled": {
+      "zh": "已取消",
+      "en": "Cancelled",
+      "context": "status"
+    },
+    "status.draft": {
+      "zh": "草稿",
+      "en": "Draft",
+      "context": "status"
+    },
+    "status.failed": {
+      "zh": "失败",
+      "en": "Failed",
+      "context": "status"
+    },
+    "status.interrupted": {
+      "zh": "已中断",
+      "en": "Interrupted",
+      "context": "status"
+    },
+    "status.queued": {
+      "zh": "排队中",
+      "en": "Queued",
+      "context": "status"
+    },
+    "status.ready": {
+      "zh": "待提交",
+      "en": "Ready to submit",
+      "context": "status"
+    },
+    "status.running": {
+      "zh": "运行中",
+      "en": "Running",
+      "context": "status"
+    },
+    "status.submitting": {
+      "zh": "正在提交",
+      "en": "Submitting",
+      "context": "status"
+    },
+    "status.succeeded": {
+      "zh": "已完成",
+      "en": "Completed",
+      "context": "status"
+    },
+    "status.unknown": {
+      "zh": "状态待核对",
+      "en": "Status unconfirmed",
+      "context": "status"
+    },
+    "title.engine": {
+      "zh": "MAGUS · {operation}",
+      "en": "MAGUS · {operation}",
+      "context": "MAGUS 输入、作业和结果"
+    },
+    "validate.chunks": {
+      "zh": "每批生成的结构数",
+      "en": "Structures generated per batch",
+      "context": "validate"
+    },
+    "validate.formulaPool": {
+      "zh": "使用组成池文件",
+      "en": "Use a composition pool file",
+      "context": "validate"
+    },
+    "validate.ml": {
+      "zh": "使用机器学习势（-m）",
+      "en": "Use a machine-learned potential (-m)",
+      "context": "validate"
+    },
+    "validate.output": {
+      "zh": "预期输出文件名",
+      "en": "Expected output filename",
+      "context": "validate"
+    },
+    "validate.parallel": {
+      "zh": "并行生成与弛豫（PaMagus）",
+      "en": "Parallel generation and relaxation (PaMagus)",
+      "context": "validate"
+    },
+    "validate.pressure": {
+      "zh": "外压（GPa）",
+      "en": "External pressure (GPa)",
+      "context": "MAGUS input templates"
+    },
+    "validate.restart": {
+      "zh": "从已有搜索记录续算",
+      "en": "Resume a previous search",
+      "context": "validate"
+    },
+    "validate.scf": {
+      "zh": "单点计算（SCF）",
+      "en": "Single-point calculation (SCF)",
+      "context": "validate"
+    },
+    "validate.smfr": {
+      "zh": "使用空间群挖掘与片段重组（SMFR）",
+      "en": "Use space-group mining and fragment recombination (SMFR)",
+      "context": "validate"
+    },
+    "validate.target": {
+      "zh": "检查哪类输入",
+      "en": "Inputs to check",
+      "context": "validate"
+    },
+    "validate.title": {
+      "zh": "检查 MAGUS 输入",
+      "en": "Check MAGUS input files",
+      "context": "MagusValidateOptions.tsx"
+    },
+    "validate.useConfig": {
+      "zh": "使用 MAGUS 默认模式",
+      "en": "Use the MAGUS default mode",
+      "context": "MAGUS input templates"
+    },
+    "validate.workers": {
+      "zh": "结构生成进程数",
+      "en": "Structure generation processes",
+      "context": "validate"
+    },
+    "workflow.calculate": {
+      "zh": "计算生成的结构",
+      "en": "Calculate the generated structures",
+      "context": "Tools and workflows"
+    },
+    "workflow.calculate.help": {
+      "zh": "用上一步生成的结构轨迹作为输入，选择单点计算或结构弛豫所需的配置和势函数文件。",
+      "en": "Use the trajectory from the previous step and select the configuration and potential files needed for single-point calculations or relaxations.",
+      "context": "workflow"
+    },
+    "workflow.description": {
+      "zh": "先生成候选晶体结构，再用 EMT 或 Lennard–Jones 势逐帧计算 ASE 轨迹。",
+      "en": "Generate candidate crystals, then evaluate each frame of the ASE trajectory with EMT or a Lennard–Jones potential.",
+      "context": "workflow"
+    },
+    "workflow.generate": {
+      "zh": "生成候选晶体结构",
+      "en": "Generate candidate crystal structures",
+      "context": "Tools and workflows"
+    },
+    "workflow.generate.help": {
+      "zh": "指定元素组成、原子数范围和生成条件。若从主客结构出发，提供种子结构及所需周期比。",
+      "en": "Specify the composition, atom count range and generation settings. For host–guest structures, supply a seed and the desired period ratios.",
+      "context": "workflow"
+    },
+    "workflow.title": {
+      "zh": "用 MAGUS 生成并计算晶体结构",
+      "en": "Generate and calculate crystal structures with MAGUS",
+      "context": "Tools and workflows"
+    },
+    "copy.007f7f4e8e21": {
+      "zh": "查看 ANI 分子计算",
+      "en": "View ANI molecular calculation",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.00f404bbc707": {
+      "zh": "应力以拉伸为正，单位为 GPa。原子编号从 1 开始，按输出顺序列出对应的输入原子。",
+      "en": "Tensile stress is positive (GPa). Input atom indices are one-based and listed in output order.",
+      "context": "MagusLammps.tsx"
+    },
+    "copy.01328fa90d41": {
+      "zh": "两个进程池依次运行，不另投子作业。配置中的进程数须与此处相同。",
+      "en": "Both process pools run in sequence in one allocation. Enter the same process counts in the search configuration.",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.01afa5363e74": {
+      "zh": "评估帧数",
+      "en": "Evaluated frames",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.02268391eff1": {
+      "zh": "计算名称",
+      "en": "Run Name",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.02a00a90e51b": {
+      "zh": "查看并行生成记录",
+      "en": "View generation worker record",
+      "context": "ClusterResults.tsx, MagusGenerationRecord.tsx"
+    },
+    "copy.03510da9ab6f": {
+      "zh": "弛豫结构数",
+      "en": "Relaxed structures",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.03dd4a070c7a": {
+      "zh": "初始训练池",
+      "en": "Initial training pool",
+      "context": "MagusQeTraining.tsx"
+    },
+    "copy.03e9db10f1ee": {
+      "zh": "续算沿用原项目、环境、输入和计算器，从中断的那一代重新开始。工作台将检查日志、种群轨迹和选择记录，复制到新作业，不改原作业。",
+      "en": "Restart the interrupted generation using the original project, environment, inputs and calculator. The workbench checks and copies the log, populations and selection records into a new run, leaving the parent unchanged.",
+      "context": "ResumeParametersEditor.tsx"
+    },
+    "copy.03ffd7978c22": {
+      "zh": "将下方 YAML 加入项目配置。示例峰表请替换为本次目标数据。",
+      "en": "Add this YAML to the project configuration. Replace the example peaks with your target data.",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.045517fb8dd9": {
+      "zh": "单点只调用最后一个阶段。",
+      "en": "Single-point calculations call only the last stage.",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.05dd37a4327d": {
+      "zh": "参与评分的结构次数（含重复）",
+      "en": "Structure evaluations (including repeats)",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.05e058574974": {
+      "zh": "逐代种子记录",
+      "en": "Seed use by generation",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.0671f8a74d85": {
+      "zh": "MAGUS 自测",
+      "en": "MAGUS self-test",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.0770020afbb3": {
+      "zh": "将执行的提交脚本",
+      "en": "Batch Script to Execute",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.08a39eff56fe": {
+      "zh": "表面切层",
+      "en": "Slice a slab",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.08d27f3d2c1a": {
+      "zh": "本轮训练输出",
+      "en": "Model trained in this round",
+      "context": "MagusQeTraining.tsx"
+    },
+    "copy.0951f86529c6": {
+      "zh": "种群评分次数",
+      "en": "Population evaluations",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.09762f3e6e5e": {
+      "zh": "各帧日志列出的 SKF",
+      "en": "SKF files listed in each frame log",
+      "context": "MagusCollectedDftb.tsx"
+    },
+    "copy.09b33b7eb09e": {
+      "zh": "时长上限 · s",
+      "en": "Time Limit · s",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.0b6979fa5ddc": {
+      "zh": "输入文件",
+      "en": "Input file",
+      "context": "MagusDraftInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.0b92fc23e954": {
+      "zh": "输入原子编号",
+      "en": "Input atom indices",
+      "context": "MagusLammps.tsx, MagusQuip.tsx"
+    },
+    "copy.0bc1fb72ae1b": {
+      "zh": "错误",
+      "en": "Error",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.0c48c38294c2": {
+      "zh": "使用已登记的固定提交，在独立目录安装候选版本。不联网、不替换现有环境。",
+      "en": "Install the registered revision into a separate candidate directory, offline. The current environment will not change.",
+      "context": "MagusUpdate.tsx"
+    },
+    "copy.0cba4274b017": {
+      "zh": "空间群挖掘与片段重组",
+      "en": "Space-group mining and fragment reorganization",
+      "context": "MagusSmfr.tsx"
+    },
+    "copy.0d23d78b1e14": {
+      "zh": "波长（Å）",
+      "en": "Wavelength (Å)",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.0d43af9cf99a": {
+      "zh": "优选种群的组成数",
+      "en": "Distinct selected compositions",
+      "context": "MagusStageComposition.tsx"
+    },
+    "copy.0d5c926cb833": {
+      "zh": "二元变组成搜索",
+      "en": "Variable-composition binary search",
+      "context": "MagusBinaryHull.tsx, MagusDraftTemplates.tsx, MagusResourceInputs.tsx"
+    },
+    "copy.0d6e3151062e": {
+      "zh": "模型与驱动",
+      "en": "Model and driver",
+      "context": "MagusKim.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.0d87b7f8b682": {
+      "zh": "强制重新安装，不重装依赖",
+      "en": "Force reinstall without reinstalling dependencies",
+      "context": "MagusUpdate.tsx"
+    },
+    "copy.0dbfb879e97a": {
+      "zh": "不同分子最近原子距 (Å)",
+      "en": "Nearest contact between distinct molecules (Å)",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.0de61f9469e6": {
+      "zh": "导出所示结构的 POSCAR",
+      "en": "Export shown structures as POSCAR",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.0e855a562779": {
+      "zh": "检查点文件数",
+      "en": "Checkpoint files",
+      "context": "MagusResourceJobs.tsx, RunDetail.tsx"
+    },
+    "copy.0eda571dff15": {
+      "zh": "代",
+      "en": "Generation",
+      "context": "MagusSearchFitness.tsx, MagusSearchOperators.tsx, MagusSearchSeeds.tsx, MagusStageComposition.tsx"
+    },
+    "copy.10450b197ef0": {
+      "zh": "算子权重与子代来源",
+      "en": "Operator weights and offspring origins",
+      "context": "ClusterResults.tsx, MagusSearchOperators.tsx"
+    },
+    "copy.10ce5f233815": {
+      "zh": "连续代数",
+      "en": "Consecutive generations",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.1134b29b83de": {
+      "zh": "代数",
+      "en": "Generation",
+      "context": "MagusAnalysis.tsx, MagusBinaryHull.tsx, MagusKim.tsx, MagusParallelSearch.tsx, MagusQeSearch.tsx, MagusQeTraining.tsx, MagusSmfr.tsx, MagusTblite.tsx"
+    },
+    "copy.11ae50144739": {
+      "zh": "SCC 残差",
+      "en": "SCC residual",
+      "context": "MagusDftb.tsx"
+    },
+    "copy.1283ddbf6956": {
+      "zh": "计算器",
+      "en": "Calculator",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.138dd68a660f": {
+      "zh": "空间群超群",
+      "en": "Space-group supergroups",
+      "context": "MagusSymmetry.tsx"
+    },
+    "copy.14013c9374c8": {
+      "zh": "势表元素顺序",
+      "en": "Element order in the potential table",
+      "context": "MagusLammps.tsx"
+    },
+    "copy.14093026f21b": {
+      "zh": "离子步 / 力判据",
+      "en": "Ionic steps / force criterion",
+      "context": "MagusTblite.tsx, MagusXtb.tsx"
+    },
+    "copy.16f25e80a966": {
+      "zh": "不同元素配比与原子数的组合",
+      "en": "Distinct element-count vectors",
+      "context": "MagusStageComposition.tsx"
+    },
+    "copy.1720a265b02e": {
+      "zh": "MLIP 原始指标与单位",
+      "en": "MLIP quantity and units as reported",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.172f80468af7": {
+      "zh": "绑定元素组成池，在配置中填写 spg_miner 或 frag_gen。需要支持 pymatgen 的计算环境。",
+      "en": "Bind an elemental composition pool and set spg_miner or frag_gen in the configuration. The selected environment needs pymatgen.",
+      "context": "MagusResourceInputs.tsx, MagusSmfr.tsx"
+    },
+    "copy.1788ac538721": {
+      "zh": "追加到已有标注轨迹",
+      "en": "Append to an existing labeled trajectory",
+      "context": "MagusExternalOptions.tsx"
+    },
+    "copy.179756cfd133": {
+      "zh": "全部回收文件",
+      "en": "All collected files",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.193510e85272": {
+      "zh": "s(E) 为八个网络总能量的样本标准差，不是相对于参考计算的误差。",
+      "en": "s(E) is the sample standard deviation of the eight total energies, not an error against a reference calculation.",
+      "context": "MagusAni.tsx"
+    },
+    "copy.1972e8fd8388": {
+      "zh": "保留结构数",
+      "en": "Selected structures",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.1c938ad484c0": {
+      "zh": "全部原生套件",
+      "en": "All native suites",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.1cef5c2b3976": {
+      "zh": "末代优选种群",
+      "en": "Final selected population",
+      "context": "MagusStageComposition.tsx"
+    },
+    "copy.1e9f2561b7cf": {
+      "zh": "通过",
+      "en": "Passed",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.204d4f8436a1": {
+      "zh": "能量 / 力 / 应力权重",
+      "en": "Energy / force / stress weights",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.21906fd4db82": {
+      "zh": "模型预测局域磁矩的绝对值，不给出自旋方向或净磁化。",
+      "en": "The model predicts local moment magnitudes, not spin directions or net magnetization.",
+      "context": "MagusChgnet.tsx"
+    },
+    "copy.22355a62fe8c": {
+      "zh": "到合并凸包的焓差",
+      "en": "Combined hull distance",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.2264b2aecedb": {
+      "zh": "查看二维原子层",
+      "en": "View generated layers",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.2297fa68f284": {
+      "zh": "端元化学式",
+      "en": "Endmember formula",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.23928e2ac531": {
+      "zh": "安装到候选环境的用户目录",
+      "en": "Install into the candidate user directory",
+      "context": "MagusUpdate.tsx"
+    },
+    "copy.23f5f9523c53": {
+      "zh": "当代去重后",
+      "en": "After filtering and deduplication",
+      "context": "MagusSearchOperators.tsx, MagusSearchSeeds.tsx"
+    },
+    "copy.2422ca0bed88": {
+      "zh": "来源 / 帧",
+      "en": "Source / frame",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.248962a3fd84": {
+      "zh": "理论峰数",
+      "en": "Calculated peaks",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.256b8579c47d": {
+      "zh": "将示例加入绑定的项目配置。formula 的每一行定义一种公式单元；组成池各列给出对应单元的数量。",
+      "en": "Use these fields in your project configuration. Each formula row defines a unit; each pool column counts that unit.",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.26afa6e7ea80": {
+      "zh": "下表为当代去重后保留结构的分数范围。各项目标分别比较，不计算加权总分。",
+      "en": "Score ranges are for surviving structures in each generation. Objectives are compared separately without a weighted sum.",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.26d0c7232aa1": {
+      "zh": "已完成至第几代",
+      "en": "Last completed generation",
+      "context": "ClusterResults.tsx, RunDetail.tsx"
+    },
+    "copy.2720a9486153": {
+      "zh": "MAGUS 输入模板",
+      "en": "MAGUS input templates",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "copy.275e4765deb2": {
+      "zh": "含参考能量和原子力的初始训练集",
+      "en": "Initial training set with reference energies and atomic forces",
+      "context": "MagusDraftInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.27afd3781f1d": {
+      "zh": "QE 应力以压缩为正，顺序为 xx、yy、zz、yz、xz、xy。",
+      "en": "QE stress is compression-positive, ordered xx, yy, zz, yz, xz, xy.",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.27bb40c8e81f": {
+      "zh": "请选择已有总能量、力和应力标签的周期轨迹。原有 CFG 不会被覆盖，重复帧仍会追加。",
+      "en": "Select a periodic trajectory with stored total energies, forces and stresses. The original CFG is not overwritten; duplicate frames are appended.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.28384d7afd2e": {
+      "zh": "失败",
+      "en": "Failed",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.284343cb9eb2": {
+      "zh": "在 MainCalculator.model 中填写相同的完整 ID。使用当前环境已安装的 Portable Model。",
+      "en": "Set MainCalculator.model to the same full ID. The Portable Model must be installed in the selected environment.",
+      "context": "MagusKim.tsx"
+    },
+    "copy.28517da756a4": {
+      "zh": "使用计算节点系统集合中已安装的 Portable Model。配置测试将绑定该势及其驱动；项目不能替换为同名文件。",
+      "en": "Use a Portable Model installed in the compute node’s system collection. The configuration test binds the model and driver; project files cannot replace them.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.28637e9435fc": {
+      "zh": "取消队列作业",
+      "en": "Cancel scheduler job",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.2988bbe2695c": {
+      "zh": "最大应力分量差",
+      "en": "Largest stress-component difference",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.29f49a0e0854": {
+      "zh": "此配置测试会实际训练新势。请使用小型已标注数据，先核对设备和训练步数。",
+      "en": "This configuration test trains a new potential. Use a small labeled dataset and review the device and training length first.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.2a0d5ec9ced2": {
+      "zh": "绑定共享训练 CFG 和两份初始势，不需要预测轨迹。",
+      "en": "Bind the shared training CFG and both starting potentials; no prediction trajectory is required.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.2a24835bdc00": {
+      "zh": "聚类指纹",
+      "en": "Clustering fingerprint",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.2a6d35094b58": {
+      "zh": "将示例另存为 YAML，并用作结构生成的配置。plane 对应平面群 1–17，layer 对应层群 1–80。",
+      "en": "Save the example as YAML and use it as the configuration for structure generation. plane denotes plane groups 1–17; layer denotes layer groups 1–80.",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.2b23a6a567d8": {
+      "zh": "结构预览",
+      "en": "Structure Preview",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.2ba569c9b4c8": {
+      "zh": "计算设备",
+      "en": "Compute device",
+      "context": "MagusDraftTemplates.tsx, MagusExternalOptions.tsx, MagusNativeOptions.tsx"
+    },
+    "copy.2bbe2c3669c0": {
+      "zh": "此测试会提交父搜索和生成子作业。请登记 bwrap，在配置中选择相同队列、numCore: 1 和 numParallel: 2。默认最多 4 个子作业。",
+      "en": "This test submits a parent search and generation jobs. Register bwrap and configure the same queue, numCore: 1 and numParallel: 2. The default total is at most four child jobs.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.2c277e7d52a0": {
+      "zh": "标注结构数",
+      "en": "Labeled structures",
+      "context": "ClusterResults.tsx, RunDetail.tsx"
+    },
+    "copy.2c75a9ea057b": {
+      "zh": "已安装的势模型",
+      "en": "Installed potential",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "copy.2cb152326505": {
+      "zh": "面内面积 (Å²)",
+      "en": "In-plane area (Å²)",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.2cbaefefda8b": {
+      "zh": "力判据",
+      "en": "Force criterion",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.2d58b3364b00": {
+      "zh": "测试方法",
+      "en": "Test method",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.2eda97ba4808": {
+      "zh": "生成进程 PID",
+      "en": "Generator PIDs",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.322f17fa82d4": {
+      "zh": "计算模式",
+      "en": "Calculation mode",
+      "context": "MagusExternalOptions.tsx, MagusKim.tsx, MagusNativeOptions.tsx, MagusResourceJobs.tsx, MagusStageChain.tsx"
+    },
+    "copy.33dcdfef8da9": {
+      "zh": "变胞弛豫",
+      "en": "Variable-cell relaxation",
+      "context": "MagusChgnet.tsx, MagusDraftTemplates.tsx, MagusExternalOptions.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.3472ebf576ba": {
+      "zh": "最大内部间距差 (Å)",
+      "en": "Largest internal distance error (Å)",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.34b1a333aca5": {
+      "zh": "焓 (eV/atom)",
+      "en": "Enthalpy (eV/atom)",
+      "context": "MagusChgnet.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusQeSearch.tsx, MagusTblite.tsx"
+    },
+    "copy.34f80aa0d6a7": {
+      "zh": "搜索组成与优选种群",
+      "en": "Search compositions and selected populations",
+      "context": "ClusterResults.tsx, MagusStageComposition.tsx"
+    },
+    "copy.350d403a1f62": {
+      "zh": "回收的模型文件",
+      "en": "Collected model file",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.351d127ff320": {
+      "zh": "末态来源",
+      "en": "Final geometry source",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.35a2a76c2781": {
+      "zh": "应用 JSON",
+      "en": "Apply JSON",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "copy.3610af426387": {
+      "zh": "请选择目标；使用 XRD 时须提供波长、正的容差系数和一一对应的峰位、强度。",
+      "en": "Select an objective. For XRD, provide a wavelength, a positive tolerance factor and one intensity per peak position.",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.3691b282e6c1": {
+      "zh": "在此 MAGUS 版本中，vacuum_thickness 指输出晶胞沿垂直方向的高度，不是实际真空层的厚度。",
+      "en": "In this MAGUS version, vacuum_thickness is the out-of-plane cell height, not the vacuum gap.",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.36f3ca615d3a": {
+      "zh": "未采到两个纯元素端元，仅报告采样范围内的凸包距离。",
+      "en": "Both pure endpoints were not sampled; hull distances are limited to the sampled range.",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.3783174431c7": {
+      "zh": "离子与电子均已收敛",
+      "en": "Ionic and electronic convergence",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.37af306796e7": {
+      "zh": "逐原子势能分解",
+      "en": "Per-atom energy decomposition",
+      "context": "MagusQuip.tsx"
+    },
+    "copy.3829af96c6fc": {
+      "zh": "优选结构数",
+      "en": "Selected structures",
+      "context": "MagusStageComposition.tsx"
+    },
+    "copy.383750d91b39": {
+      "zh": "添加轨迹",
+      "en": "Add trajectory",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.385242a10c4e": {
+      "zh": "满足力判据",
+      "en": "Force criterion met",
+      "context": "MagusBinaryHull.tsx, MagusKim.tsx, MagusTblite.tsx, MagusXtb.tsx"
+    },
+    "copy.38561dbca111": {
+      "zh": "并行生成和弛豫",
+      "en": "Parallel generation and relaxation",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.38f80d3a5a77": {
+      "zh": "已识别的分子数与帧数",
+      "en": "Molecule counts × number of frames",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.3903b29b7699": {
+      "zh": "凸包顶点",
+      "en": "Hull vertices",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.3928e5548517": {
+      "zh": "划分 / 原有 / 新增 / 累计 / 本次使用 / 重复行",
+      "en": "Split / previous / added / cumulative / effective / repeated rows",
+      "context": "MagusDatasetUpdate.tsx"
+    },
+    "copy.393a31ef02fb": {
+      "zh": "八个网络的总能量",
+      "en": "Total energies of the eight networks",
+      "context": "MagusAni.tsx"
+    },
+    "copy.394b10dd9903": {
+      "zh": "输入结构",
+      "en": "Input structures",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.396c7b49de41": {
+      "zh": "提交作业到集群",
+      "en": "Submit job to the cluster",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.3a2d679809c5": {
+      "zh": "输入文件",
+      "en": "Input files",
+      "context": "MagusDraftInputs.tsx"
+    },
+    "copy.3ad2d99c4121": {
+      "zh": "标记成功的用例行",
+      "en": "Case rows marked successful",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.3aef0ba6a10a": {
+      "zh": "最大原子力",
+      "en": "Maximum atomic force",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.3b5cbd03c4e7": {
+      "zh": "末步 SCF 迭代数",
+      "en": "Final SCF iterations",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.3bdfa1a47993": {
+      "zh": "拉应力与原子顺序",
+      "en": "Tensile stress and atom order",
+      "context": "MagusLammps.tsx"
+    },
+    "copy.3c281e9e34b4": {
+      "zh": "目标随机比例",
+      "en": "Target random fraction",
+      "context": "MagusSearchOperators.tsx"
+    },
+    "copy.3d52258f83d0": {
+      "zh": "查看分子晶体",
+      "en": "View molecular crystals",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.3e189f37ca92": {
+      "zh": "受限结构与采样能隙",
+      "en": "Confinement and sampled band gaps",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.3e42303211de": {
+      "zh": "已有 NEP 势文件",
+      "en": "Existing NEP potential file",
+      "context": "MagusDraftInputs.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.3f447e12ec0a": {
+      "zh": "训练得到的 NEP 势",
+      "en": "Trained NEP potential",
+      "context": "ClusterResults.tsx, RunDetail.tsx"
+    },
+    "copy.3f9c8e1772d7": {
+      "zh": "逐原子净电荷与参数文件",
+      "en": "Atomic net charges and parameter files",
+      "context": "MagusDftb.tsx"
+    },
+    "copy.3fa9d9fe5e5c": {
+      "zh": "查看逐代统计图",
+      "en": "View native statistics plot",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.403ddf6d85ea": {
+      "zh": "添加阶段",
+      "en": "Add stage",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.40540ae83e73": {
+      "zh": "对照参考标签的平均绝对误差",
+      "en": "Mean absolute errors against reference labels",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.4084590d8717": {
+      "zh": "阶段名",
+      "en": "Stage name",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.40afded7e865": {
+      "zh": "生成进程数",
+      "en": "Generator processes",
+      "context": "MagusGenerateOptions.tsx, MagusParallelSearch.tsx"
+    },
+    "copy.40b8945b1db7": {
+      "zh": "分子计算",
+      "en": "Molecular calculation",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "copy.4248c70d2652": {
+      "zh": "能隙取所用 k 点的最低空态与最高占据态之差；部分占据时不列。",
+      "en": "The gap is the lowest empty minus the highest occupied level on this k grid; not reported for partial occupations.",
+      "context": "MagusDftb.tsx"
+    },
+    "copy.4249c8e935d2": {
+      "zh": "容差",
+      "en": "Tolerance",
+      "context": "MagusLayerGeometry.tsx, MagusMolecularGeometry.tsx"
+    },
+    "copy.42ce2a10129c": {
+      "zh": "三元焓凸包",
+      "en": "Ternary enthalpy hull",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.4501e0d6d4fc": {
+      "zh": "离子步记录",
+      "en": "Ionic evaluations",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.4563c57b5143": {
+      "zh": "常用",
+      "en": "Common",
+      "context": "MagusDraftTemplates.tsx"
+    },
+    "copy.457f608a8c7e": {
+      "zh": "逆序显示",
+      "en": "Reverse order",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.4653aaed788b": {
+      "zh": "第一代是初始种群。后续各代的基础权重不等于抽取次数，主客算子还要求亲本符合条件。",
+      "en": "Generation one is the initial population. Base weights are not numbers of draws; host–guest operators also need eligible parents.",
+      "context": "MagusSearchOperators.tsx"
+    },
+    "copy.466d50fe76f0": {
+      "zh": "组成池行数",
+      "en": "Pool rows",
+      "context": "MagusMolecularGeometry.tsx, MagusStageComposition.tsx"
+    },
+    "copy.469cb82ef9c8": {
+      "zh": "代际统计",
+      "en": "Generation statistics",
+      "context": "MagusAnalysis.tsx, MagusStructureOptions.tsx"
+    },
+    "copy.46bd33ceac0c": {
+      "zh": "XRD 分数是峰匹配损失的负值；越接近零，目标峰表匹配得越好。",
+      "en": "XRD fitness is negative peak-matching loss; scores closer to zero indicate a closer match to the target peaks.",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.471d431769ba": {
+      "zh": "导出 SVG 图",
+      "en": "Export SVG plot",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.47dadac51241": {
+      "zh": "输入须含每个端元的参考结构；各帧的每原子焓应使用相同计算方法、能量参照和压力。",
+      "en": "Include a reference structure for every endmember. Use the same method, energy reference and pressure for all per-atom enthalpies.",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.4888692d7820": {
+      "zh": "四端元焓凸包",
+      "en": "Four-endmember enthalpy hull",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.498db91b18a8": {
+      "zh": "形成焓以本次采样的两个纯元素最低焓为参照。",
+      "en": "Formation enthalpies use the lowest sampled pure-element enthalpies.",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.4a05a2d27869": {
+      "zh": "原有 / 新增 / 合计帧数",
+      "en": "Original / added / total frames",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.4abec595f5f3": {
+      "zh": "未配对电子数",
+      "en": "Unpaired electrons",
+      "context": "MagusXtb.tsx"
+    },
+    "copy.4ac5df0f5eba": {
+      "zh": "输入须含每个纯元素端元；各帧的每原子焓应使用相同计算方法、能量参照和压力。",
+      "en": "Include each pure element and per-atom enthalpies obtained with the same method, energy reference and pressure.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.4b4891eaeaf6": {
+      "zh": "使用片段的候选 / 随机候选",
+      "en": "Fragment-built / random candidates",
+      "context": "MagusSmfr.tsx"
+    },
+    "copy.4c848ed2c3b1": {
+      "zh": "计算器阶段",
+      "en": "Calculator stage",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.4d66297b8618": {
+      "zh": "正在读取结果预览…",
+      "en": "Loading result preview…",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.4e4fdeab5e7a": {
+      "zh": "参数集元素",
+      "en": "Parameter-set elements",
+      "context": "MagusDftb.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.4e546dedfc51": {
+      "zh": "已写入结构数",
+      "en": "Structures written",
+      "context": "MagusGenerationRecord.tsx"
+    },
+    "copy.4e95d0ccfda4": {
+      "zh": "阶段调用批次",
+      "en": "Batches evaluated by stage",
+      "context": "MagusStagePotentials.tsx"
+    },
+    "copy.4f87cb393152": {
+      "zh": "公式单元计数由产物和组成池匹配得到，不是抽样日志。",
+      "en": "Unit counts are inferred from the product and pool, not a record of which row was drawn.",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.506001ffaa29": {
+      "zh": "比较器",
+      "en": "Comparator",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.516da6d05644": {
+      "zh": "候选安装已核验",
+      "en": "Candidate installation verified",
+      "context": "MagusUpdate.tsx"
+    },
+    "copy.51b75ac7c9ac": {
+      "zh": "所有生成进程使用同一次 CPU 分配，不提交子作业。",
+      "en": "All processes share one CPU allocation; no child jobs are submitted.",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.52e83fa75e7e": {
+      "zh": "未识别",
+      "en": "Undetermined",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.533a2ec7a3b9": {
+      "zh": "变组成分子晶体",
+      "en": "Variable-composition molecular crystal",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.543f71de8497": {
+      "zh": "化学式",
+      "en": "Formula",
+      "context": "MagusSharedMtp.tsx, MagusAni.tsx, MagusBinaryHull.tsx, MagusChgnet.tsx, MagusDftb.tsx, MagusExternalResults.tsx, MagusKim.tsx, MagusLammps.tsx, MagusLayerGeometry.tsx, MagusMatterSim.tsx, MagusMolecularGeometry.tsx, MagusPressure.tsx, MagusQuip.tsx, MagusTernary.tsx"
+    },
+    "copy.54f639cc6f7c": {
+      "zh": "插件参数与环境版本",
+      "en": "Plugin settings and environment versions",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.553cb4b419bd": {
+      "zh": "结构帧与所选作业或轨迹不符。",
+      "en": "This frame does not match the selected run or trajectory.",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.55f98f45f7f4": {
+      "zh": "上一帧",
+      "en": "Previous frame",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.560513d35872": {
+      "zh": "最多并行子作业",
+      "en": "Maximum simultaneous child jobs",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.56436464e6dd": {
+      "zh": "图文件与该作业的输出记录不一致。",
+      "en": "The figure does not match the output recorded for this job.",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.57abdb8a2012": {
+      "zh": "组成系统 / 原子数 / 帧数",
+      "en": "Composition system / atoms / frames",
+      "context": "MagusDatasetUpdate.tsx"
+    },
+    "copy.57f1c9a33ebf": {
+      "zh": "候选层群",
+      "en": "Candidate layer groups",
+      "context": "MagusSymmetry.tsx"
+    },
+    "copy.57f90667d2d3": {
+      "zh": "结构搜索",
+      "en": "Search structures",
+      "context": "MagusDraftTemplates.tsx, MagusKim.tsx, MagusQeSearch.tsx, MagusResourceInputs.tsx, MagusTblite.tsx"
+    },
+    "copy.583b3343fabe": {
+      "zh": "图文件不完整或超过预览上限。",
+      "en": "The plot is incomplete or exceeds the preview limit.",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.5877a55ced48": {
+      "zh": "真空间隙为晶胞高度减去最外侧原子中心的法向间距。仅面内周期。",
+      "en": "The vacuum gap is the cell height minus the normal span of the outermost atomic centers. Only in-plane directions are periodic.",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.591b7247a2ca": {
+      "zh": "已有周期结构的能量、力与应力标签",
+      "en": "Stored energies, forces and stresses for periodic structures",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.5a006cdde19a": {
+      "zh": "提供的结构帧数",
+      "en": "Bound frames",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.5a140bcfb8ea": {
+      "zh": "训练集兼作测试集，无独立精度评估。",
+      "en": "The training set doubles as the test set; independent accuracy was not evaluated.",
+      "context": "MagusQeTraining.tsx"
+    },
+    "copy.5a7bf671e64a": {
+      "zh": "不唯一",
+      "en": "Not unique",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.5b10613176a0": {
+      "zh": "标签来自项目轨迹，本次未做参考计算。",
+      "en": "Labels come from the project trajectory. No reference calculation was run.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.5b58d11fe0ad": {
+      "zh": "几何轨迹帧数",
+      "en": "Geometry trajectory frames",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.5e1e10b4492d": {
+      "zh": "使用主客结构种子",
+      "en": "Use a host–guest seed",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.5f74b3c9c1d9": {
+      "zh": "训练程序与分配的 GPU",
+      "en": "Trainer and assigned GPU",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.5f9dd61f8e15": {
+      "zh": "逐代种群",
+      "en": "Populations by generation",
+      "context": "MagusStageComposition.tsx"
+    },
+    "copy.6135d4159e89": {
+      "zh": "移除",
+      "en": "Remove",
+      "context": "MagusSearchSeeds.tsx, MagusStageChain.tsx"
+    },
+    "copy.6146177acd16": {
+      "zh": "步数 / 上限",
+      "en": "Steps / limit",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.629d7a6361e1": {
+      "zh": "查看代际统计",
+      "en": "View generation statistics",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.6315df4ccce6": {
+      "zh": "比较器组合",
+      "en": "Comparator gate",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.644d5915a589": {
+      "zh": "查看 QE 搜索候选",
+      "en": "View QE search candidates",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.6570a98f2850": {
+      "zh": "排名",
+      "en": "Rank",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.65948d8b3922": {
+      "zh": "离子步数",
+      "en": "Ionic steps",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.662c79af7c4d": {
+      "zh": "绘图算子标签（可选，逗号分隔）",
+      "en": "Plot operator labels (optional, comma-separated)",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.6702d993a683": {
+      "zh": "相容的公式单元计数",
+      "en": "Compatible formula-unit counts",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.67132513c307": {
+      "zh": "取消已核对的队列作业？",
+      "en": "Cancel the verified scheduler job?",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.680de5a869d2": {
+      "zh": "导出的结构未添加参考标签。",
+      "en": "The exported structures have no new reference labels.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.687f54767e14": {
+      "zh": "总能量 (eV)",
+      "en": "Total energy (eV)",
+      "context": "MagusChgnet.tsx, MagusExternalResults.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusQeScf.tsx, MagusQeSearch.tsx, MagusTblite.tsx, MagusXtb.tsx"
+    },
+    "copy.69026bfc4e43": {
+      "zh": "绘制焓凸包并导出结构（2–4 个端元）",
+      "en": "Build an enthalpy hull and export structures (2–4 endmembers)",
+      "context": "ClusterResults.tsx, MagusDraftTemplates.tsx, MagusTernary.tsx"
+    },
+    "copy.69a377b6cc5f": {
+      "zh": "LAMMPS 警告",
+      "en": "LAMMPS warnings",
+      "context": "MagusLammps.tsx"
+    },
+    "copy.69dbdfbb1a35": {
+      "zh": "凸包仅使用所选轨迹。MAGUS 将低于 1 meV/atom 的凸包上方焓显示为零；表中另列未截断值。",
+      "en": "This hull uses only the selected trajectories. MAGUS displays gaps below 1 meV/atom as zero; the unthresholded values are shown separately.",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.69f19650a0fd": {
+      "zh": "队列分配一张 GPU；在同一环境登记 pw、nep 和 bwrap。",
+      "en": "Request one scheduler GPU; register pw, nep and bwrap in the same environment.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.6a35e2f04a6d": {
+      "zh": "该功能在队列分配的一张 GPU 上训练。请先在所选队列环境中登记名为 nep 的 GPUMD 训练程序。",
+      "en": "Training uses one scheduler-assigned GPU. Register the GPUMD trainer as nep in the selected queue environment.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.6a69558de155": {
+      "zh": "DeePMD 数据导出",
+      "en": "DeePMD dataset export",
+      "context": "MagusDatasetUpdate.tsx, MagusExternalOptions.tsx"
+    },
+    "copy.6aea28c18fcb": {
+      "zh": "自测套件或匹配模式",
+      "en": "Test suite or pattern",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.6bbc9ddd3c19": {
+      "zh": "输入训练集",
+      "en": "Initial training set",
+      "context": "MagusQeTraining.tsx"
+    },
+    "copy.6bcdd2343a5b": {
+      "zh": "训练轮数",
+      "en": "Training rounds",
+      "context": "ClusterResults.tsx, RunDetail.tsx"
+    },
+    "copy.6c6c01a3bd07": {
+      "zh": "留空时沿用配置；阶段压力优先于命令行，EMT 模板中的压力最后生效。",
+      "en": "Leave blank to use the configuration. Stage pressure overrides the command line; the EMT template takes final precedence.",
+      "context": "MagusPressure.tsx"
+    },
+    "copy.6d24b9b94959": {
+      "zh": "板层合并",
+      "en": "Assemble slab",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.6d3807c47c73": {
+      "zh": "当代结构数",
+      "en": "Current structures",
+      "context": "MagusStageComposition.tsx"
+    },
+    "copy.6de457ca4e85": {
+      "zh": "最低焓",
+      "en": "Minimum enthalpy",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.6e0ca6d3e1dc": {
+      "zh": "按种子周期比生成",
+      "en": "Use seed period ratios",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.6e46ea3377f3": {
+      "zh": "SCF 迭代数",
+      "en": "SCF iterations",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.6e55e0f207bf": {
+      "zh": "运行记录",
+      "en": "Run history",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.6f5397fb3efa": {
+      "zh": "在队列环境登记 pw（pw.x）和 bwrap。选择 PW 输入模板、结构轨迹和 UPF 赝势；作业只进行电子自洽计算。",
+      "en": "Register pw (pw.x) and bwrap on the queue. Bind the PW template, structures and UPF pseudopotential for a single-point calculation.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.6f7742704c1a": {
+      "zh": "峰位 2θ（度）",
+      "en": "Peak positions 2θ (degrees)",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.6f88b3b88f3e": {
+      "zh": "取消请求",
+      "en": "Cancellation request",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.6fcfda34d472": {
+      "zh": "使用表面配置、层轨迹和参考板层生成 VASP 结构。",
+      "en": "Assemble a VASP structure from the surface configuration, layer trajectory and reference slab.",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.70875ab03ee4": {
+      "zh": "采样能隙 (eV)",
+      "en": "Sampled gap (eV)",
+      "context": "MagusDftb.tsx"
+    },
+    "copy.70f329021b21": {
+      "zh": "把所需字段加入项目配置。未指定权重的默认算子共享剩余概率。",
+      "en": "Add the fields you need to the project configuration. Default operators without explicit weights share the remaining probability.",
+      "context": "MagusSearchOperators.tsx"
+    },
+    "copy.7168a8d64973": {
+      "zh": "匹配次数不是去重结构数；读取已缓存的指纹不计入计算次数。",
+      "en": "Matches do not count discarded structures; reading a cached fingerprint does not count as a new evaluation.",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.71d27ebbfed7": {
+      "zh": "完成的分块数",
+      "en": "Completed chunks",
+      "context": "MagusGenerationRecord.tsx"
+    },
+    "copy.720188ed2a20": {
+      "zh": "紧束缚计算",
+      "en": "Tight-binding calculation",
+      "context": "MagusDraftTemplates.tsx, MagusResourceInputs.tsx"
+    },
+    "copy.721774402172": {
+      "zh": "查看空间群与片段记录",
+      "en": "View space groups and fragment use",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.7364ddf8d14a": {
+      "zh": "生成用平面群",
+      "en": "Requested plane group",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.73aee27d575c": {
+      "zh": "二维原子层几何",
+      "en": "Atomic layer geometry",
+      "context": "MagusLayerGeometry.tsx, MagusResourceInputs.tsx"
+    },
+    "copy.753af2781084": {
+      "zh": "弛豫进程数",
+      "en": "Relaxation processes",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.75865ed44481": {
+      "zh": "本批结构的元素",
+      "en": "Elements in this batch",
+      "context": "MagusQuip.tsx"
+    },
+    "copy.76f115cff435": {
+      "zh": "达到步数上限，未收敛",
+      "en": "Step limit reached; not converged",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.772c68488252": {
+      "zh": "势表声明的元素",
+      "en": "Elements declared in the model",
+      "context": "MagusQuip.tsx"
+    },
+    "copy.777e0ddf10dd": {
+      "zh": "按资源登记的模型编号和 SHA-256 选择冻结图。",
+      "en": "Select a registered frozen graph by model ID and SHA-256.",
+      "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.779fa452d7f0": {
+      "zh": "空间群",
+      "en": "Space group",
+      "context": "MagusSymmetry.tsx"
+    },
+    "copy.77b433544ddc": {
+      "zh": "追加到上次导出的三个累计数据集",
+      "en": "Append to the three cumulative splits exported previously",
+      "context": "MagusExternalOptions.tsx"
+    },
+    "copy.7857ae0e5b7f": {
+      "zh": "最大迭代次数",
+      "en": "Maximum iterations",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.78e5e297333b": {
+      "zh": "可学习参数张量",
+      "en": "Learned parameter tensors",
+      "context": "MagusMatterSim.tsx"
+    },
+    "copy.79167740eccd": {
+      "zh": "SW 和 GAP 都使用原生 quip 计算器。请为每个阶段绑定配置和势文件。",
+      "en": "SW and GAP both use the native quip calculator. Bind the settings and potential files for each stage.",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.798c37b49099": {
+      "zh": "结构弛豫",
+      "en": "Structural relaxation",
+      "context": "MagusExternalOptions.tsx, MagusExternalResults.tsx, MagusNativeOptions.tsx, MagusResourceJobs.tsx, MagusStageChain.tsx"
+    },
+    "copy.7a900e3f0ff1": {
+      "zh": "结构数量",
+      "en": "Number of structures",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.7b3fa5f186fd": {
+      "zh": "搜索过程中保留的最佳结构",
+      "en": "Best structures retained during the search",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.7b54c8b61bee": {
+      "zh": "查看续算结果",
+      "en": "View restart result",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.7b7671f16d94": {
+      "zh": "目标峰数",
+      "en": "Target peaks",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.7c8f4f2c379c": {
+      "zh": "候选晶胞固定，离子由 QE 弛豫。",
+      "en": "QE relaxes the ions at each candidate’s fixed cell.",
+      "context": "MagusQeSearch.tsx, MagusResourceInputs.tsx"
+    },
+    "copy.7ca675a5041a": {
+      "zh": "分子晶体几何",
+      "en": "Molecular crystal geometry",
+      "context": "MagusMolecularGeometry.tsx, MagusResourceInputs.tsx"
+    },
+    "copy.7ccad4e97a41": {
+      "zh": "端元数",
+      "en": "Number of endmembers",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.7d8f8c37ec78": {
+      "zh": "内存",
+      "en": "Memory",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.7eb336e42cb5": {
+      "zh": "自动",
+      "en": "Automatic",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.7fa48c66c00c": {
+      "zh": "二元焓凸包",
+      "en": "Binary enthalpy hull",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.802b96bdf449": {
+      "zh": "逐帧来源见数据集索引，帧号从 0 开始。",
+      "en": "The dataset index lists each source frame, numbered from zero.",
+      "context": "MagusDatasetUpdate.tsx"
+    },
+    "copy.8032af4a590f": {
+      "zh": "未提交",
+      "en": "Not Submitted",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.8440c413402e": {
+      "zh": "追加后的训练集",
+      "en": "Updated training set",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.84a7cc180079": {
+      "zh": "程序与模板",
+      "en": "Program and template",
+      "context": "MagusLammps.tsx"
+    },
+    "copy.84c6bc33cb27": {
+      "zh": "本次未计算预测误差。",
+      "en": "No prediction errors were evaluated.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.84f8c0673248": {
+      "zh": "种子文件格式",
+      "en": "Seed file format",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.84ff91c1d6d4": {
+      "zh": "下一帧",
+      "en": "Next frame",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.85448c71e3e9": {
+      "zh": "总电荷 (e)",
+      "en": "Total charge (e)",
+      "context": "MagusXtb.tsx"
+    },
+    "copy.863db6fa3010": {
+      "zh": "变组成分子晶体配置示例",
+      "en": "Variable-composition molecular crystal example",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.865bbc1791ad": {
+      "zh": "多进程生成需要在队列环境登记 bwrap，并为每个生成进程分配一个 CPU。",
+      "en": "Register bwrap in the queue environment and allocate one CPU per generator process.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.869353730857": {
+      "zh": "确定性推断次数",
+      "en": "Deterministic evaluations",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.869a558de3ec": {
+      "zh": "部分占据，未报告能隙",
+      "en": "Partial occupations; no gap reported",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.87d0fada6661": {
+      "zh": "平均焓",
+      "en": "Mean enthalpy",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.8849c2ac0b71": {
+      "zh": "移除末个分子构件",
+      "en": "Remove last building block",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.895cc19fc769": {
+      "zh": "向量维数",
+      "en": "Vector dimension",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.89da6080220d": {
+      "zh": "原子分数",
+      "en": "Atomic fraction",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.8a03a5337a99": {
+      "zh": "亲本",
+      "en": "Parents",
+      "context": "MagusKim.tsx, MagusQeSearch.tsx, MagusTblite.tsx"
+    },
+    "copy.8a335ee38c45": {
+      "zh": "MAGUS 配置文件",
+      "en": "MAGUS configuration file",
+      "context": "MagusDraftInputs.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.8c8ff3c39647": {
+      "zh": "弛豫进程 PID",
+      "en": "Relaxation PIDs",
+      "context": "MagusParallelSearch.tsx"
+    },
+    "copy.8e2d5ef89d0b": {
+      "zh": "最大位移",
+      "en": "Maximum displacement",
+      "context": "MagusQeScf.tsx, MagusQeTraining.tsx"
+    },
+    "copy.8ee7effba1ec": {
+      "zh": "SCC 迭代",
+      "en": "SCC iterations",
+      "context": "MagusDftb.tsx"
+    },
+    "copy.8ef51b23de28": {
+      "zh": "应力分量",
+      "en": "Stress components",
+      "context": "MagusChgnet.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusQuip.tsx"
+    },
+    "copy.8f6676b840fd": {
+      "zh": "每列给出对应公式单元的数量；固定组成使用一列，变组成每种单元各用一列。",
+      "en": "Each column counts one formula unit. Fixed composition uses one column; variable composition uses one per unit.",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.8fdea3772029": {
+      "zh": "每原子能量差",
+      "en": "Energy difference per atom",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.9076b4a836f9": {
+      "zh": "达到步数上限",
+      "en": "Step limit reached",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.91ca28910db8": {
+      "zh": "非周期分子：应力不适用。",
+      "en": "Nonperiodic molecule: stress is not applicable.",
+      "context": "MagusResourceInputs.tsx, MagusXtb.tsx"
+    },
+    "copy.91d50f8bd2b0": {
+      "zh": "未计算 R²；未核实评估数据是否独立于训练集。",
+      "en": "R² was not computed; independence from the training data was not established.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.92392685d2d8": {
+      "zh": "每个 XYZ 文件只放一个非周期分子。按下方顺序填写 inputMols，并在 formula 中写明每种分子构件的数量。",
+      "en": "Use one nonperiodic molecule per XYZ file. List them in inputMols in the order shown and specify the number of each building block in formula.",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.93db1ddd0127": {
+      "zh": "队列中的 NEP 训练程序",
+      "en": "NEP trainer on the queue",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.94bdaf2ac0ad": {
+      "zh": "按代加入种子结构",
+      "en": "Add seed structures by generation",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.96e271b366d2": {
+      "zh": "重复预测的最大力分量标准差",
+      "en": "Largest force-component standard deviation across repeats",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.98b149ffe135": {
+      "zh": "读取层轨迹的最后一帧，分析沿 [001] 的投影与候选层群。",
+      "en": "Analyze the last layer frame, its [001] projection and candidate layer groups.",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.99631b5a064e": {
+      "zh": "首次参与匹配的结构",
+      "en": "First structure evaluated against the target",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.9b54f1efceaa": {
+      "zh": "整次搜索的子作业上限",
+      "en": "Maximum child jobs per search",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.9bc56c50253d": {
+      "zh": "线段为原生下凸包四面体的投影；图中交叉不表示两相共存。",
+      "en": "Lines are projected edges of native lower-hull tetrahedra. Projected crossings do not indicate phase coexistence.",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.9cf6cca72d6a": {
+      "zh": "没有候选帧入选。",
+      "en": "No candidate frames were selected.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.9d6059e4e2a4": {
+      "zh": "刷新作业状态",
+      "en": "Refresh job status",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.9e12d077a4a9": {
+      "zh": "当前项目仍使用原环境。",
+      "en": "This project still uses its original environment.",
+      "context": "MagusUpdate.tsx"
+    },
+    "copy.9e703bcc38d4": {
+      "zh": "选择已有文件，或填写项目可访问的文件路径。",
+      "en": "Choose an existing file or enter a path the project can access.",
+      "context": "MagusDraftInputs.tsx"
+    },
+    "copy.9eacb07d1f60": {
+      "zh": "候选编号",
+      "en": "Candidate ID",
+      "context": "MagusBinaryHull.tsx, MagusKim.tsx, MagusQeSearch.tsx, MagusQeTraining.tsx, MagusTblite.tsx"
+    },
+    "copy.9f7b922ff048": {
+      "zh": "候选结构数",
+      "en": "Candidates",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.9fff24f6ab0d": {
+      "zh": "实际读入",
+      "en": "Read by MAGUS",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.a13de9d14b05": {
+      "zh": "法向晶胞高度",
+      "en": "Normal cell height",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.a1667b519b39": {
+      "zh": "项目指定的遗传参数",
+      "en": "Requested genetic parameters",
+      "context": "MagusSearchOperators.tsx"
+    },
+    "copy.a1c1675f5df8": {
+      "zh": "元素",
+      "en": "Elements",
+      "context": "MagusChgnet.tsx, MagusQuip.tsx"
+    },
+    "copy.a2791aa0f025": {
+      "zh": "使用有受限势补丁的 VASP；PAW 留在计算资源。",
+      "en": "Use VASP with the confinement patch; PAW files stay on the compute resource.",
+      "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.a28002b0e0e5": {
+      "zh": "最大原子力差",
+      "en": "Largest atomic force difference",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.a2c3ff3df6c3": {
+      "zh": "最大原子力 (eV/Å)",
+      "en": "Maximum atomic force (eV/Å)",
+      "context": "MagusChgnet.tsx, MagusExternalResults.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusTblite.tsx, MagusXtb.tsx, MagusQeScf.tsx"
+    },
+    "copy.a3fd97329088": {
+      "zh": "实际外压",
+      "en": "Applied external pressure",
+      "context": "MagusPressure.tsx"
+    },
+    "copy.a488e93d69cc": {
+      "zh": "来源",
+      "en": "Source",
+      "context": "MagusQeSearch.tsx, MagusSearchOperators.tsx"
+    },
+    "copy.a4fe5db65cea": {
+      "zh": "判为相似 / 比较次数",
+      "en": "Matches / pair comparisons",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.a5a1bef326d9": {
+      "zh": "新增结构数 / 累计标注数 · 本轮模型 SHA-256",
+      "en": "New / total labeled structures · SHA-256 of the model trained in this round",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.a6c0e7331a3e": {
+      "zh": "集群上项目已授权的文件路径",
+      "en": "File path within an authorized project root on the cluster",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.a70fc2b8bb33": {
+      "zh": "定胞弛豫",
+      "en": "Fixed-cell relaxation",
+      "context": "MagusChgnet.tsx, MagusDraftTemplates.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.a7616cf75a49": {
+      "zh": "实际调用次数",
+      "en": "Observed calls",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.a7720e3f8fb4": {
+      "zh": "获正权重的空间群",
+      "en": "Groups with positive mining weights",
+      "context": "MagusSmfr.tsx"
+    },
+    "copy.a7b2b065fb80": {
+      "zh": "衬底对称性分析",
+      "en": "Substrate symmetry",
+      "context": "MagusStructureOptions.tsx, MagusSymmetry.tsx"
+    },
+    "copy.a903907ef41f": {
+      "zh": "原生焓值取自应力迹，不是外压焓。",
+      "en": "The native enthalpy uses the stress trace, not the applied pressure.",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.a936f9ecf457": {
+      "zh": "每个生成子作业独立申请 1 CPU，内存和时间上限沿用父作业。配置文件的 generator 应为：",
+      "en": "Each generation job requests one CPU and the same memory and time budget as the parent. Set generator in the configuration to:",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.a9384d885d76": {
+      "zh": "应力、赝势和程序版本",
+      "en": "Stress, pseudopotentials and executable identity",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.a94deb9a9455": {
+      "zh": "每个子作业",
+      "en": "Each child job",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.a977d35d66ee": {
+      "zh": "查看并行搜索记录",
+      "en": "View parallel search record",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.aa425473b745": {
+      "zh": "固定的分数坐标方向（原子编号从 1 开始）",
+      "en": "Fixed direct lattice directions (one-based atom indices)",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.aaa806191810": {
+      "zh": "组成与每原子焓",
+      "en": "Composition versus enthalpy per atom",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.aac92990991a": {
+      "zh": "引入代数",
+      "en": "Generation to seed",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.ab2ca6135b5e": {
+      "zh": "每代筛选以当时的种群为准。事后合并绘制凸包不会改变筛选结果。",
+      "en": "Each generation was selected from its population at the time. The combined hull does not change those selections.",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.ab389593a95d": {
+      "zh": "本次计算使用的势文件",
+      "en": "Potential files used in this calculation",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.abae08e81a19": {
+      "zh": "逐原子磁矩大小",
+      "en": "Site magnetic moment magnitudes",
+      "context": "MagusChgnet.tsx"
+    },
+    "copy.acb858a914c3": {
+      "zh": "计算环境",
+      "en": "Environments",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.ad733b7c3334": {
+      "zh": "查看衬底对称性",
+      "en": "View substrate symmetry",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.ad8536117595": {
+      "zh": "体积变化 (%)",
+      "en": "Volume change (%)",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.afd55b51dfb8": {
+      "zh": "原生遗传算子配置",
+      "en": "Native genetic operator settings",
+      "context": "MagusSearchOperators.tsx"
+    },
+    "copy.b08991312aca": {
+      "zh": "生成用空间群",
+      "en": "Requested space groups",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.b1aab91fc439": {
+      "zh": "预期产物",
+      "en": "Expected outputs",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.b1d13be90bfa": {
+      "zh": "势初始化次数",
+      "en": "Potential initializations",
+      "context": "MagusStagePotentials.tsx"
+    },
+    "copy.b42fa8d5d8ab": {
+      "zh": "没有独立参考标签；差异不能解释为预测误差。",
+      "en": "No independent reference labels: these differences are not prediction errors.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.b51787449ee6": {
+      "zh": "返回作业列表和方法选择",
+      "en": "Back to jobs and method selection",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.b63746d2984f": {
+      "zh": "初始训练池（mlpool）由 CPU 子作业生成。参考计算、NEP 训练及 ML 弛豫在父作业的 GPU 分配中运行。",
+      "en": "CPU jobs generate the initial training pool (mlpool). Reference calculations, NEP training and ML relaxation run in the GPU parent allocation.",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.b69d8595bf06": {
+      "zh": "检测到的空间群",
+      "en": "Detected space group",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.b774bef9aa12": {
+      "zh": "按周期近邻识别独立分子，再与输入构件的原子间距比较。",
+      "en": "Identify molecular components across periodic boundaries, then compare their internal pair distances with each input block.",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.b7feb8997c9c": {
+      "zh": "真空间隙 (Å)",
+      "en": "Vacuum gap (Å)",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.b8784c8dd563": {
+      "zh": "重试",
+      "en": "Retry",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.b879b67a3ba2": {
+      "zh": "已安装的模型 ID",
+      "en": "Installed model ID",
+      "context": "MagusKim.tsx"
+    },
+    "copy.b8fa0b7c3b27": {
+      "zh": "添加种子文件",
+      "en": "Add seed file",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.b93b96bac8ca": {
+      "zh": "原生算法曾因组成不足加入人工参考点。",
+      "en": "MAGUS inserted artificial references because the compositions did not span the binary system.",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.b93e1cf86fcb": {
+      "zh": "训练数据划分",
+      "en": "Training dataset splits",
+      "context": "MagusDatasetUpdate.tsx, MagusExternalOptions.tsx"
+    },
+    "copy.b9d33622822b": {
+      "zh": "帧",
+      "en": "Frame",
+      "context": "MagusAni.tsx, MagusChgnet.tsx, MagusKim.tsx, MagusLammps.tsx, MagusMatterSim.tsx, MagusQeScf.tsx, MagusSharedMtp.tsx, RunDetail.tsx, MagusDftb.tsx, MagusExternalResults.tsx, MagusLayerGeometry.tsx, MagusMolecularGeometry.tsx, MagusOptimization.tsx, MagusPressure.tsx, MagusQuip.tsx, MagusTblite.tsx, MagusXtb.tsx"
+    },
+    "copy.ba2e0d19456b": {
+      "zh": "焓以 eV/atom 计；ΔH 相对于所选端元各自的最低每原子焓。",
+      "en": "Enthalpies are in eV/atom; ΔH is relative to the lowest per-atom enthalpy for each selected endmember.",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.baa05fd5ac9e": {
+      "zh": "请先核对原作业状态，不要重新准备或提交。",
+      "en": "Check the original job status before preparing or submitting another job.",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.bb6063f7e714": {
+      "zh": "隔离更新",
+      "en": "Isolated update",
+      "context": "MagusUpdate.tsx"
+    },
+    "copy.bb8c741f9ef7": {
+      "zh": "原子序号",
+      "en": "Atom index",
+      "context": "MagusChgnet.tsx"
+    },
+    "copy.bbfddeeeeb1f": {
+      "zh": "历代最佳记录",
+      "en": "Best structures by generation",
+      "context": "MagusKim.tsx, MagusQeSearch.tsx, MagusTblite.tsx"
+    },
+    "copy.bc84f7ca7339": {
+      "zh": "构件顺序",
+      "en": "Block order",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.bca88651c4e2": {
+      "zh": "原子数",
+      "en": "Atoms",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.bd0de6cacc3c": {
+      "zh": "逐代适应度",
+      "en": "Fitness by generation",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.bda36b8df6e6": {
+      "zh": "分子单点计算",
+      "en": "Molecular single-point calculation",
+      "context": "MagusAni.tsx, MagusDraftTemplates.tsx"
+    },
+    "copy.bed82867c1a0": {
+      "zh": "已载入模型",
+      "en": "Loaded model",
+      "context": "ClusterResults.tsx, MagusChgnet.tsx, MagusExternalResults.tsx, MagusMatterSim.tsx"
+    },
+    "copy.c098e854e60b": {
+      "zh": "未确认",
+      "en": "Unconfirmed",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.c0aea224a6b5": {
+      "zh": "搜索生成子作业",
+      "en": "Search generation jobs",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.c0c9485d9ea6": {
+      "zh": "在项目清单中添加种子的原生文件名。",
+      "en": "Add native seed filenames to the project input manifest.",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.c10181ba3c19": {
+      "zh": "层厚 (Å)",
+      "en": "Layer span (Å)",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.c23ffd6f86e8": {
+      "zh": "原生搜索目标",
+      "en": "Native search objectives",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.c250266f6cce": {
+      "zh": "计算器或连接器",
+      "en": "Calculator or connector",
+      "context": "MagusNativeOptions.tsx"
+    },
+    "copy.c2b183de24ea": {
+      "zh": "子代结构数",
+      "en": "Number of offspring",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.c3311b3fb77b": {
+      "zh": "原子约束",
+      "en": "Atomic constraints",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.c340ed2ebe4c": {
+      "zh": "投影到图内的端元",
+      "en": "Endmember projected into the interior",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.c3b5e33b5959": {
+      "zh": "最高焓",
+      "en": "Maximum enthalpy",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.c472997e2759": {
+      "zh": "独立变异等概率抽取勾选的算子；振幅、位移范围等参数在项目配置中设置。",
+      "en": "Standalone mutation draws equally from the selected operators. Set amplitudes and displacement ranges in the project configuration.",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.c4b6f1d7da61": {
+      "zh": "种子附加到该代的随机或遗传结构中。同一代先读 XDATCAR，再读 ASE 轨迹。",
+      "en": "Seeds are added to the random or genetic population. Within a generation MAGUS reads XDATCAR first, then the ASE trajectory.",
+      "context": "MagusSearchSeeds.tsx"
+    },
+    "copy.c5e8baf5e76f": {
+      "zh": "力阈值",
+      "en": "Force threshold",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.c65268b6032f": {
+      "zh": "焓",
+      "en": "Enthalpy",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.c71b72d10ea1": {
+      "zh": "未满足力判据",
+      "en": "Force criterion not met",
+      "context": "MagusBinaryHull.tsx, MagusTblite.tsx, MagusXtb.tsx"
+    },
+    "copy.c901fb8d0a99": {
+      "zh": "每批结构数",
+      "en": "Structures per chunk",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.c9569b5e0e88": {
+      "zh": "直接 / 间接",
+      "en": "Direct / indirect",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.cb860044dd69": {
+      "zh": "化学式单元分数",
+      "en": "Formula-unit fraction",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.cbacd6daf102": {
+      "zh": "全部匹配",
+      "en": "All match",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.cbf885c0a533": {
+      "zh": "衍射图样匹配次数",
+      "en": "Diffraction pattern comparisons",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.cc24dcc0642f": {
+      "zh": "源帧号",
+      "en": "Source frame",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.cc406ab3e4ea": {
+      "zh": "只划分训练、验证和测试数据，不拟合势函数。",
+      "en": "Split the training, validation and test data without fitting a potential.",
+      "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.cc41eff6c07a": {
+      "zh": "查看计算结构",
+      "en": "View calculated structures",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.cc84e46f8634": {
+      "zh": "汇总通过数",
+      "en": "Native summary passes",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.cdfcf2ed62f7": {
+      "zh": "各轮训练集与势文件",
+      "en": "Training data and model by round",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.ce6a3efc7c65": {
+      "zh": "添加分子构件",
+      "en": "Add molecular building block",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.cede741fa9d0": {
+      "zh": "查看模型文件",
+      "en": "Inspect model file",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.d0b7d9864b0b": {
+      "zh": "选择已有参考能量、力和应力的周期轨迹。仅评估，不拟合；评估泛化误差时请提供未参与训练的结构。",
+      "en": "Select a periodic trajectory with reference energies, forces and stresses. No fitting is done. Supply held-out structures to assess generalization.",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.d0d2f2803a2e": {
+      "zh": "导出 Excel 表格",
+      "en": "Export Excel workbook",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.d0dad2ea9ec1": {
+      "zh": "已收敛",
+      "en": "Converged",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.d1903a5a4df9": {
+      "zh": "电子自洽已收敛",
+      "en": "Electronic SCF converged",
+      "context": "MagusQeScf.tsx"
+    },
+    "copy.d1e5c523b0d4": {
+      "zh": "按元素组成导出 DeePMD 数据，不划分训练集或拟合势。",
+      "en": "Export DeePMD data grouped by composition; no split or fitting is performed.",
+      "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.d24203e72454": {
+      "zh": "产物检查",
+      "en": "Output checks",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.d34724c9cc82": {
+      "zh": "代末多原子片段",
+      "en": "Multi-atom fragments after selection",
+      "context": "MagusSmfr.tsx"
+    },
+    "copy.d3d21191f32e": {
+      "zh": "处理中…",
+      "en": "Processing…",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.d6b3b1707512": {
+      "zh": "原有 / 新增 / 总帧数",
+      "en": "Previous / new / total frames",
+      "context": "MagusDatasetUpdate.tsx"
+    },
+    "copy.d6bf8eb4f8db": {
+      "zh": "结构生成",
+      "en": "Generate structures",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.d71da9a99a1a": {
+      "zh": "变异算子",
+      "en": "Mutation operators",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.d737f8f5a2ac": {
+      "zh": "原子类型映射",
+      "en": "Atom type mapping",
+      "context": "MagusLammps.tsx"
+    },
+    "copy.d77c0200ebdb": {
+      "zh": "检测到的层群",
+      "en": "Detected layer group",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.d77f34ead70a": {
+      "zh": "查看 QE 标注与逐轮模型",
+      "en": "View QE labels and per-round models",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.d7ee136683b4": {
+      "zh": "查看 xTB 分子计算",
+      "en": "View molecular xTB results",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.d8793cf7e793": {
+      "zh": "本代弛豫使用的模型",
+      "en": "Model used for this generation’s relaxation",
+      "context": "MagusQeTraining.tsx"
+    },
+    "copy.d9ecac2bea4c": {
+      "zh": "二维原子层配置示例",
+      "en": "Atomic layer configuration example",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.da590a8fe3ce": {
+      "zh": "请选择",
+      "en": "Select…",
+      "context": "MagusResourceJobs.tsx, ResourceToolSetup.tsx"
+    },
+    "copy.da7026fd1520": {
+      "zh": "查看自测结果",
+      "en": "View self-test results",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.dbd42ad2290e": {
+      "zh": "相对峰强",
+      "en": "Relative intensities",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.dce2e1ee7d0c": {
+      "zh": "总能量",
+      "en": "Total energy",
+      "context": "MagusFrameViewer.tsx"
+    },
+    "copy.dd4ea2ecd47e": {
+      "zh": "计算器模板",
+      "en": "Calculator template",
+      "context": "MagusPressure.tsx"
+    },
+    "copy.dde3a1c39697": {
+      "zh": "最佳结构总能量",
+      "en": "Best structure total energy",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.de858f9ba826": {
+      "zh": "支持元素",
+      "en": "Supported elements",
+      "context": "MagusKim.tsx"
+    },
+    "copy.dff3fac16d04": {
+      "zh": "请至少选择一个比较器。",
+      "en": "Select at least one comparator.",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.dff53abc542c": {
+      "zh": "端元单元数",
+      "en": "Formula units per endmember",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.e01c2d3c47d2": {
+      "zh": "按所需顺序勾选比较器，再将下方配置加入项目输入。",
+      "en": "Select comparators in the desired order, then add the configuration below to the project input.",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.e05ecf945340": {
+      "zh": "查看二元焓凸包",
+      "en": "View binary enthalpy hull",
+      "context": "ClusterResults.tsx"
+    },
+    "copy.e0a2539dbbe8": {
+      "zh": "输入构件",
+      "en": "Input building blocks",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.e0d0190fcbcb": {
+      "zh": "各阶段的 QUIP 势",
+      "en": "QUIP potentials by stage",
+      "context": "ClusterResults.tsx, MagusStagePotentials.tsx"
+    },
+    "copy.e129934bb702": {
+      "zh": "未返回",
+      "en": "Not reported",
+      "context": "MagusQeSearch.tsx"
+    },
+    "copy.e1479a0c35f9": {
+      "zh": "到当代凸包的焓差",
+      "en": "Native hull distance",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.e183f71c2abf": {
+      "zh": "PV 和总能量按晶胞计；每原子焓为 (E+PV)/N。内压取负的平均正应力，固定几何时不要求等于外压。",
+      "en": "PV and total energy are per cell; per-atom enthalpy is (E+PV)/N. Internal pressure is minus the mean normal stress and need not match the external pressure at fixed geometry.",
+      "context": "MagusPressure.tsx"
+    },
+    "copy.e1b59bec7710": {
+      "zh": "进入弛豫",
+      "en": "Before relaxation",
+      "context": "MagusSearchOperators.tsx, MagusSearchSeeds.tsx"
+    },
+    "copy.e1d2a067abc3": {
+      "zh": "搜索续算",
+      "en": "Search restart",
+      "context": "ClusterResults.tsx, RunDetail.tsx"
+    },
+    "copy.e2284edf8c2e": {
+      "zh": "生成用层群",
+      "en": "Requested layer group",
+      "context": "MagusLayerGeometry.tsx"
+    },
+    "copy.e3734880968f": {
+      "zh": "返回 / 候选",
+      "en": "Returned / proposed",
+      "context": "MagusBinaryHull.tsx, MagusQeSearch.tsx"
+    },
+    "copy.e49b5beaa5fe": {
+      "zh": "优化器判据",
+      "en": "Optimizer criterion",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.e52634875487": {
+      "zh": "分数坐标 z 切层边界（逗号分隔）",
+      "en": "Fractional z boundaries (comma separated)",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.e561569ed877": {
+      "zh": "训练集帧数",
+      "en": "Training-set frames",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.e641c2cede67": {
+      "zh": "结构数",
+      "en": "Structures",
+      "context": "MagusAnalysis.tsx, MagusTernary.tsx"
+    },
+    "copy.e72e9359f2b8": {
+      "zh": "可选输入",
+      "en": "Optional inputs",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.e7c502bc854b": {
+      "zh": "初始池使用 pw.scf，每一代使用 pw.relax；训练集追加选中的离子弛豫末态。",
+      "en": "The initial pool uses pw.scf; each generation uses pw.relax. Selected ionic endpoints are added to training.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.e97e6608e88c": {
+      "zh": "轨迹已返回父搜索",
+      "en": "Trajectory returned to parent search",
+      "context": "MagusQueuedSearch.tsx"
+    },
+    "copy.eabe4dcc3d09": {
+      "zh": "关键字字典版本",
+      "en": "keyword dictionary version",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.eae92985a562": {
+      "zh": "显示结构数",
+      "en": "Structures shown",
+      "context": "MagusTernary.tsx"
+    },
+    "copy.ec2c1e31d169": {
+      "zh": "工具操作",
+      "en": "Operation",
+      "context": "MagusStructureOptions.tsx"
+    },
+    "copy.ec5505d72708": {
+      "zh": "溶剂",
+      "en": "Solvent",
+      "context": "MagusXtb.tsx"
+    },
+    "copy.ec69f54a6d38": {
+      "zh": "各阶段按从上到下的顺序弛豫，上一阶段的结构传给下一阶段。",
+      "en": "Relaxation runs the stages in order, passing the structures to the next stage.",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.eca21e35fc30": {
+      "zh": "峰匹配损失",
+      "en": "Peak-matching loss",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.ed0a88d7148d": {
+      "zh": "力缩放参数（Robust / Accurate）",
+      "en": "Force scaling (Robust / Accurate)",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.ed9ec47ef08b": {
+      "zh": "MAGUS 原生代际统计图",
+      "en": "Native MAGUS generation statistics plot",
+      "context": "MagusAnalysis.tsx"
+    },
+    "copy.ee03aa47973c": {
+      "zh": "算子基础权重",
+      "en": "Base operator weight",
+      "context": "MagusSearchOperators.tsx"
+    },
+    "copy.f0af9a6e2f3c": {
+      "zh": "各代保留候选的合并凸包",
+      "en": "Combined hull of generation survivors",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.f1161a1b1a45": {
+      "zh": "配置使用纯碳的周期结构与 C-C 参数文件。项目可另选 H、C 或 H+C；不自动下载参数。",
+      "en": "Use periodic carbon and a C-C parameter file for setup. Projects can select H, C, or H+C; parameters are not downloaded.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.f273df0cc2a6": {
+      "zh": "等待核对",
+      "en": "Awaiting confirmation",
+      "context": "MagusQueuedSearch.tsx, MagusResourceJobs.tsx"
+    },
+    "copy.f280d2bf256c": {
+      "zh": "匹配容差系数",
+      "en": "Matching tolerance factor",
+      "context": "MagusSearchFitness.tsx"
+    },
+    "copy.f330c970f29b": {
+      "zh": "使用队列默认时限",
+      "en": "Use the queue’s default time limit",
+      "context": "MagusResourceJobs.tsx"
+    },
+    "copy.f3fe78c28b60": {
+      "zh": "外压与单点焓",
+      "en": "External pressure and single-point enthalpy",
+      "context": "MagusDraftTemplates.tsx, MagusPressure.tsx"
+    },
+    "copy.f55d12fe4072": {
+      "zh": "已拟合的稀疏距离点",
+      "en": "Fitted sparse distances",
+      "context": "MagusQuip.tsx"
+    },
+    "copy.f63f25c40c62": {
+      "zh": "两级势在相同结构上的预测差异",
+      "en": "Prediction differences between potentials on identical structures",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.f6cad2cbc2fe": {
+      "zh": "实际参与的进程数",
+      "en": "Processes that returned chunks",
+      "context": "MagusGenerationRecord.tsx"
+    },
+    "copy.f75b962a2ed2": {
+      "zh": "形成焓",
+      "en": "Formation enthalpy",
+      "context": "MagusBinaryHull.tsx"
+    },
+    "copy.f81b1fb1c60b": {
+      "zh": "入选帧 / 候选帧",
+      "en": "Selected / candidate frames",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.f853a70b1204": {
+      "zh": "上移",
+      "en": "Move up",
+      "context": "MagusStageChain.tsx"
+    },
+    "copy.f86c7a09e26d": {
+      "zh": "参考计算 / 新增 / 累计",
+      "en": "Reference calculations / added / total",
+      "context": "MagusQeTraining.tsx"
+    },
+    "copy.f880a1cf4d35": {
+      "zh": "两级拟合使用的数据",
+      "en": "Training data used at each level",
+      "context": "MagusSharedMtp.tsx"
+    },
+    "copy.f898200ebb6a": {
+      "zh": "每帧 DFTB+ 启动次数",
+      "en": "DFTB+ process launches per frame",
+      "context": "MagusCollectedDftb.tsx"
+    },
+    "copy.f9b3370732e7": {
+      "zh": "最大应力残差 (GPa)",
+      "en": "Maximum residual stress (GPa)",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.fa001c81ce64": {
+      "zh": "按输入原子顺序列出 QUIP 的位点势能（eV），其和为总势能。",
+      "en": "QUIP site energies (eV) are shown in input atom order and sum to the total potential energy.",
+      "context": "MagusQuip.tsx"
+    },
+    "copy.fa0cce81dc5f": {
+      "zh": "已满足判据",
+      "en": "Criterion met",
+      "context": "MagusKim.tsx, MagusOptimization.tsx"
+    },
+    "copy.fa73776e0a17": {
+      "zh": "并行线程数",
+      "en": "Worker threads",
+      "context": "MagusGenerateOptions.tsx"
+    },
+    "copy.fb074db39ebf": {
+      "zh": "截断过渡宽度",
+      "en": "Cutoff transition width",
+      "context": "MagusQuip.tsx"
+    },
+    "copy.fc50a99caae0": {
+      "zh": "跳过",
+      "en": "Skip",
+      "context": "MagusSelfTest.tsx"
+    },
+    "copy.fd64e086d187": {
+      "zh": "使用组成池",
+      "en": "Use a composition pool",
+      "context": "MagusStageChain.tsx, MagusGenerateOptions.tsx"
+    },
+    "copy.fde93fbaeba8": {
+      "zh": "识别数 / 预期数",
+      "en": "Identified / expected counts",
+      "context": "MagusMolecularGeometry.tsx"
+    },
+    "copy.fe67d3b8f5ff": {
+      "zh": "分析帧",
+      "en": "Analyzed frame",
+      "context": "MagusSymmetry.tsx"
+    },
+    "copy.fe9447b955fa": {
+      "zh": "任一匹配",
+      "en": "Any matches",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.fef661de16c1": {
+      "zh": "实际使用的赝势",
+      "en": "Pseudopotentials used",
+      "context": "MagusExternalResults.tsx"
+    },
+    "copy.ff09f877cb22": {
+      "zh": "结构去重与聚类指纹",
+      "en": "Structure comparison and clustering fingerprints",
+      "context": "MagusSearchSimilarity.tsx"
+    },
+    "copy.ff10e3623b3f": {
+      "zh": "沿 [001] 投影",
+      "en": "Projection along [001]",
+      "context": "MagusSymmetry.tsx"
+    },
+    "copy.ff7e46fb9695": {
+      "zh": "PaMagus 测试使用一次双 CPU 分配。请登记 bwrap，并在配置中设置 num_para_generator: 2 和 num_para_calc: 2。",
+      "en": "The PaMagus test uses a single allocation with two CPUs. Register bwrap and set num_para_generator: 2 and num_para_calc: 2 in the configuration.",
+      "context": "MagusResourceInputs.tsx"
+    },
+    "copy.ffcfea1dc5d5": {
+      "zh": "各代保留的候选结构；焓的单位为 eV/atom。",
+      "en": "Candidates retained in each generation; enthalpies are in eV/atom.",
+      "context": "MagusBinaryHull.tsx"
+    }
+  },
+  "recipes": {
+    "magus-calculate": {
+      "zh": "结构计算 · EMT / Lennard–Jones",
+      "en": "MAGUS calculate · CPU"
+    },
+    "magus-calculate-ani": {
+      "zh": "分子单点计算 · ANI-1ccx",
+      "en": "MAGUS calculate · ANI-1ccx (molecules)"
+    },
+    "magus-calculate-chgnet-cpu": {
+      "zh": "CHGNet · 单点计算 · CPU",
+      "en": "MAGUS · CHGNet · CPU · scf"
+    },
+    "magus-calculate-chgnet-cpu-relax": {
+      "zh": "CHGNet · 结构弛豫 · CPU",
+      "en": "MAGUS · CHGNet · CPU · relax"
+    },
+    "magus-calculate-chgnet-cuda": {
+      "zh": "CHGNet · 单点计算 · GPU",
+      "en": "MAGUS · CHGNet · CUDA · scf"
+    },
+    "magus-calculate-chgnet-cuda-relax": {
+      "zh": "CHGNet · 结构弛豫 · GPU",
+      "en": "MAGUS · CHGNet · CUDA · relax"
+    },
+    "magus-calculate-dftb": {
+      "zh": "DFTB+ 自洽电荷计算（SCC）",
+      "en": "MAGUS calculate · DFTB+ · SCC"
+    },
+    "magus-calculate-external-abacus": {
+      "zh": "结构计算 · ABACUS",
+      "en": "MAGUS calculate · abacus"
+    },
+    "magus-calculate-external-castep": {
+      "zh": "结构计算 · CASTEP",
+      "en": "MAGUS calculate · castep"
+    },
+    "magus-calculate-external-confine": {
+      "zh": "结构计算 · VASP 受限势",
+      "en": "MAGUS calculate · confine"
+    },
+    "magus-calculate-external-dp": {
+      "zh": "结构计算 · DeePMD 势",
+      "en": "MAGUS calculate · dp"
+    },
+    "magus-calculate-external-dp-cuda": {
+      "zh": "结构计算 · DeePMD 势 · GPU",
+      "en": "MAGUS calculate · dp · GPU"
+    },
+    "magus-calculate-external-dp-noselect": {
+      "zh": "结构计算 · DeePMD 势（dp-noselect）",
+      "en": "MAGUS calculate · dp-noselect"
+    },
+    "magus-calculate-external-dp-noselect-cuda": {
+      "zh": "结构计算 · DeePMD 势（dp-noselect） · GPU",
+      "en": "MAGUS calculate · dp-noselect · GPU"
+    },
+    "magus-calculate-external-gaussian": {
+      "zh": "结构计算 · Gaussian",
+      "en": "MAGUS calculate · gaussian"
+    },
+    "magus-calculate-external-gulp": {
+      "zh": "结构计算 · GULP",
+      "en": "MAGUS calculate · gulp"
+    },
+    "magus-calculate-external-mtp-noselect": {
+      "zh": "结构计算 · MTP 势",
+      "en": "MAGUS calculate · mtp-noselect"
+    },
+    "magus-calculate-external-siesta": {
+      "zh": "结构计算 · SIESTA",
+      "en": "MAGUS calculate · siesta"
+    },
+    "magus-calculate-kim": {
+      "zh": "结构计算 · OpenKIM 势",
+      "en": "MAGUS calculate · OpenKIM Portable Model"
+    },
+    "magus-calculate-lammps-eam": {
+      "zh": "LAMMPS 单点计算 · EAM/alloy",
+      "en": "MAGUS calculate · LAMMPS · eam/alloy · run 0"
+    },
+    "magus-calculate-lammps-lj": {
+      "zh": "LAMMPS 单点计算 · lj/cut",
+      "en": "MAGUS calculate · LAMMPS · lj/cut · run 0"
+    },
+    "magus-calculate-mattersim-relax": {
+      "zh": "MatterSim · 结构弛豫 · GPU",
+      "en": "MAGUS · MatterSim · CUDA · relax"
+    },
+    "magus-calculate-mattersim-scf": {
+      "zh": "MatterSim · 单点计算 · GPU",
+      "en": "MAGUS · MatterSim · CUDA · scf"
+    },
+    "magus-calculate-nep": {
+      "zh": "结构计算 · 已有 NEP 势",
+      "en": "MAGUS calculate · NEP (nep-noselect)"
+    },
+    "magus-calculate-qe": {
+      "zh": "Quantum ESPRESSO 自洽计算（SCF）",
+      "en": "MAGUS calculate · Quantum ESPRESSO SCF"
+    },
+    "magus-calculate-qe-relax": {
+      "zh": "Quantum ESPRESSO 固定晶胞弛豫",
+      "en": "MAGUS calculate · Quantum ESPRESSO · ionic relaxation"
+    },
+    "magus-calculate-stages": {
+      "zh": "分阶段结构弛豫（naive）",
+      "en": "MAGUS calculate · naive"
+    },
+    "magus-calculate-tblite": {
+      "zh": "TBLite 单点计算或结构弛豫",
+      "en": "MAGUS calculate · TBLite (SCF / ionic relaxation)"
+    },
+    "magus-calculate-vasp": {
+      "zh": "结构计算 · VASP（DFT）",
+      "en": "MAGUS calculate · VASP (DFT)"
+    },
+    "magus-calculate-xtb": {
+      "zh": "分子单点计算或弛豫 · xTB",
+      "en": "MAGUS calculate · xTB (molecules)"
+    },
+    "magus-checkpack": {
+      "zh": "检查可用插件",
+      "en": "MAGUS checkpack"
+    },
+    "magus-clean": {
+      "zh": "清理作业副本",
+      "en": "MAGUS clean"
+    },
+    "magus-dataset-dp-otf": {
+      "zh": "导出 DeePMD 训练数据",
+      "en": "MAGUS · dp-otf · updatedataset · fresh"
+    },
+    "magus-dataset-dp-otf-append": {
+      "zh": "追加 DeePMD 训练数据",
+      "en": "MAGUS · dp-otf · updatedataset · append"
+    },
+    "magus-dataset-mace": {
+      "zh": "导出 MACE 训练数据",
+      "en": "MAGUS · mace · updatedataset · fresh"
+    },
+    "magus-dataset-mace-append": {
+      "zh": "追加 MACE 训练数据",
+      "en": "MAGUS · mace · updatedataset · append"
+    },
+    "magus-dataset-mattersim": {
+      "zh": "导出 MatterSim 训练数据",
+      "en": "MAGUS · mattersim · updatedataset · fresh"
+    },
+    "magus-dataset-mattersim-append": {
+      "zh": "追加 MatterSim 训练数据",
+      "en": "MAGUS · mattersim · updatedataset · append"
+    },
+    "magus-doctor": {
+      "zh": "检查运行环境",
+      "en": "MAGUS doctor · CPU"
+    },
+    "magus-explain-error": {
+      "zh": "分析报错日志",
+      "en": "MAGUS explain-error · CPU"
+    },
+    "magus-fit-dp-otf-cpu": {
+      "zh": "训练 DeePMD 势 · CPU",
+      "en": "MAGUS · dp-otf · train · CPU"
+    },
+    "magus-fit-dp-otf-cuda": {
+      "zh": "训练 DeePMD 势 · GPU",
+      "en": "MAGUS · dp-otf · train · CUDA"
+    },
+    "magus-fit-mace-cpu": {
+      "zh": "训练 MACE 势 · CPU",
+      "en": "MAGUS · mace · train · CPU"
+    },
+    "magus-fit-mace-cuda": {
+      "zh": "训练 MACE 势 · GPU",
+      "en": "MAGUS · mace · train · CUDA"
+    },
+    "magus-generate": {
+      "zh": "生成结构 · CPU",
+      "en": "MAGUS generate · CPU"
+    },
+    "magus-generate-layer-pool": {
+      "zh": "生成二维原子层",
+      "en": "MAGUS generate · 2D atomic layers"
+    },
+    "magus-generate-molecular-pool": {
+      "zh": "用两种分子构件生成晶体结构",
+      "en": "MAGUS generate · two molecular building blocks"
+    },
+    "magus-generate-seed": {
+      "zh": "从主客种子生成结构 · CPU",
+      "en": "MAGUS generate-seed · CPU"
+    },
+    "magus-generate-workers": {
+      "zh": "多进程生成结构",
+      "en": "MAGUS generate -j · process pool"
+    },
+    "magus-generate-workers-pool": {
+      "zh": "按组成池多进程生成结构",
+      "en": "MAGUS generate -j · formula pool"
+    },
+    "magus-mtp-shared-append": {
+      "zh": "共享训练集的 MTP · 追加训练数据",
+      "en": "MAGUS · share-trainset · append"
+    },
+    "magus-mtp-shared-append-fit": {
+      "zh": "共享训练集的 MTP · 追加数据后训练",
+      "en": "MAGUS · share-trainset · append-fit"
+    },
+    "magus-mtp-shared-compare": {
+      "zh": "共享训练集的 MTP · 比较预测结果",
+      "en": "MAGUS · share-trainset · compare"
+    },
+    "magus-mtp-shared-evaluate": {
+      "zh": "共享训练集的 MTP · 评估势函数",
+      "en": "MAGUS · share-trainset · evaluate"
+    },
+    "magus-mtp-shared-evaluate-both": {
+      "zh": "共享训练集的 MTP · 评估两种预测结果",
+      "en": "MAGUS · share-trainset · evaluate-both"
+    },
+    "magus-mtp-shared-evaluate-robust": {
+      "zh": "共享训练集的 MTP · 稳健评估",
+      "en": "MAGUS · share-trainset · evaluate-robust"
+    },
+    "magus-mtp-shared-fit": {
+      "zh": "共享训练集的 MTP · 训练势函数",
+      "en": "MAGUS · share-trainset · fit"
+    },
+    "magus-mtp-shared-fit-compare": {
+      "zh": "共享训练集的 MTP · 训练后比较预测结果",
+      "en": "MAGUS · share-trainset · fit-compare"
+    },
+    "magus-mtp-shared-fit-predict": {
+      "zh": "共享训练集的 MTP · 训练后预测",
+      "en": "MAGUS · share-trainset · fit-predict"
+    },
+    "magus-mtp-shared-fit-predict-robust": {
+      "zh": "共享训练集的 MTP · 训练后稳健预测",
+      "en": "MAGUS · share-trainset · fit-predict-robust"
+    },
+    "magus-mtp-shared-fit-select": {
+      "zh": "共享训练集的 MTP · 训练后选择构型",
+      "en": "MAGUS · share-trainset · fit-select"
+    },
+    "magus-mtp-shared-predict": {
+      "zh": "共享训练集的 MTP · 用已有势预测",
+      "en": "MAGUS · share-trainset · predict"
+    },
+    "magus-mtp-shared-predict-robust": {
+      "zh": "共享训练集的 MTP · 稳健预测",
+      "en": "MAGUS · share-trainset · predict-robust"
+    },
+    "magus-mtp-shared-select": {
+      "zh": "共享训练集的 MTP · 选择构型",
+      "en": "MAGUS · share-trainset · select"
+    },
+    "magus-mutate": {
+      "zh": "对已有结构做变异",
+      "en": "MAGUS mutate"
+    },
+    "magus-native-calculate-cpu": {
+      "zh": "结构计算 · 按 MAGUS 配置选择方法 · CPU",
+      "en": "MAGUS · native calculate · CPU"
+    },
+    "magus-native-calculate-cuda": {
+      "zh": "结构计算 · 按 MAGUS 配置选择方法 · GPU",
+      "en": "MAGUS · native calculate · CUDA"
+    },
+    "magus-native-search-cpu": {
+      "zh": "结构搜索 · 按 MAGUS 配置选择方法 · CPU",
+      "en": "MAGUS · native search · CPU"
+    },
+    "magus-native-search-cuda": {
+      "zh": "结构搜索 · 按 MAGUS 配置选择方法 · GPU",
+      "en": "MAGUS · native search · CUDA"
+    },
+    "magus-prepare": {
+      "zh": "生成配置文件",
+      "en": "MAGUS prepare"
+    },
+    "magus-search": {
+      "zh": "结构搜索 · EMT",
+      "en": "MAGUS search · CPU"
+    },
+    "magus-search-binary-emt": {
+      "zh": "二元变组成搜索 · EMT",
+      "en": "MAGUS search · binary EMT hull"
+    },
+    "magus-search-kim": {
+      "zh": "结构搜索 · OpenKIM 势",
+      "en": "MAGUS search · OpenKIM Portable Model"
+    },
+    "magus-search-ml-nep": {
+      "zh": "用已有 NEP 势搜索（-m）",
+      "en": "MAGUS search -m · NEP (fixed MLCalculator)"
+    },
+    "magus-search-nep": {
+      "zh": "结构搜索 · 已有 NEP 势",
+      "en": "MAGUS search · NEP (nep-noselect)"
+    },
+    "magus-search-pa": {
+      "zh": "结构搜索 · 并行生成和弛豫（EMT）",
+      "en": "MAGUS search -p · EMT"
+    },
+    "magus-search-pa-nep": {
+      "zh": "结构搜索 · 并行生成和弛豫（NEP）",
+      "en": "MAGUS search -p · fixed NEP"
+    },
+    "magus-search-qe": {
+      "zh": "结构搜索 · Quantum ESPRESSO",
+      "en": "MAGUS search · Quantum ESPRESSO"
+    },
+    "magus-search-qe-relax-train-nep": {
+      "zh": "搜索中用 Quantum ESPRESSO 弛豫并训练 NEP",
+      "en": "MAGUS DFTRelax · QE ionic relaxation + GPU NEP training"
+    },
+    "magus-search-qe-train-nep": {
+      "zh": "搜索中用 Quantum ESPRESSO 计算参考数据并训练 NEP",
+      "en": "MAGUS search -m · QE labels + GPU NEP training"
+    },
+    "magus-search-queue": {
+      "zh": "结构搜索 · 用队列作业生成候选结构（EMT）",
+      "en": "MAGUS search · EMT · queue generation"
+    },
+    "magus-search-queue-ml-nep": {
+      "zh": "结构搜索 · 队列生成与已有 NEP 势",
+      "en": "MAGUS search · fixed NEP ML · queue generation"
+    },
+    "magus-search-queue-train-nep": {
+      "zh": "结构搜索 · 队列生成与 GPU 训练 NEP",
+      "en": "MAGUS search -m · queued ML pool + GPU NEP training"
+    },
+    "magus-search-smfr": {
+      "zh": "结构搜索 · SMFR 与 EMT",
+      "en": "MAGUS search -smfr · EMT"
+    },
+    "magus-search-smfr-nep": {
+      "zh": "结构搜索 · SMFR 与已有 NEP 势",
+      "en": "MAGUS search -smfr · fixed NEP"
+    },
+    "magus-search-stages": {
+      "zh": "结构搜索 · 分阶段弛豫（naive）",
+      "en": "MAGUS search · naive"
+    },
+    "magus-search-stages-pool": {
+      "zh": "结构搜索 · 分阶段弛豫与组成池",
+      "en": "MAGUS search · naive · formula pool"
+    },
+    "magus-search-tblite": {
+      "zh": "结构搜索 · TBLite",
+      "en": "MAGUS search · TBLite"
+    },
+    "magus-search-train-nep": {
+      "zh": "结构搜索中训练 NEP 势（GPU）",
+      "en": "MAGUS search -m · GPU NEP training"
+    },
+    "magus-search-vasp": {
+      "zh": "结构搜索 · VASP（DFT）",
+      "en": "MAGUS search · VASP (DFT)"
+    },
+    "magus-summary": {
+      "zh": "汇总结构",
+      "en": "MAGUS summary"
+    },
+    "magus-summary-phase": {
+      "zh": "焓凸包与结构导出（2–4 个端元）",
+      "en": "MAGUS summary · 2–4 endmember phase diagram"
+    },
+    "magus-test": {
+      "zh": "运行 MAGUS 自测",
+      "en": "MAGUS test"
+    },
+    "magus-tool-analyze": {
+      "zh": "搜索结果逐代统计",
+      "en": "MAGUS tool · analyze"
+    },
+    "magus-tool-getslab": {
+      "zh": "合并表面板层",
+      "en": "MAGUS tool · getslab"
+    },
+    "magus-tool-inputslab": {
+      "zh": "按分数坐标切分表面结构",
+      "en": "MAGUS tool-inputslab"
+    },
+    "magus-tool-mine-substrate": {
+      "zh": "衬底对称性分析",
+      "en": "MAGUS tool · mine-substrate"
+    },
+    "magus-validate": {
+      "zh": "检查结构生成输入",
+      "en": "MAGUS validate · CPU"
+    },
+    "magus-validate-calculate": {
+      "zh": "检查结构计算输入",
+      "en": "MAGUS validate calculate"
+    },
+    "magus-validate-generate": {
+      "zh": "检查结构生成输入",
+      "en": "MAGUS validate generate"
+    },
+    "magus-validate-generate-pool": {
+      "zh": "检查结构生成输入（组成池）",
+      "en": "MAGUS validate generate · formula pool"
+    },
+    "magus-validate-search": {
+      "zh": "检查结构搜索输入",
+      "en": "MAGUS validate search"
+    },
+    "magus-validate-search-pool": {
+      "zh": "检查结构搜索输入（组成池）",
+      "en": "MAGUS validate search · formula pool"
+    }
+  }
+}

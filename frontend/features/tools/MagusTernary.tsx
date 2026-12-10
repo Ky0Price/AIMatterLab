@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import {useState} from 'react';
 import type {MagusTernary} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
@@ -10,10 +11,10 @@ export function TernaryOptions({params,change,disabled,inputs,bind,queued=false,
   if(!queued&&(params.phase_hull||values.length!==3||values.some(s=>s&&!/^[A-Z][a-z]?$/.test(s)))){delete next.ternary_hull;next.phase_hull=true;}
   change(next);
  }
- return <fieldset disabled={disabled}><legend>{t('焓凸包与结构导出（2–4 个端元）')}</legend><p>{t('输入须含每个端元的参考结构；各帧的每原子焓应使用相同计算方法、能量参照和压力。')}</p>
- <label>{t('端元数')}<select value={elements.length} onChange={e=>boundary(Array.from({length:Number(e.currentTarget.value)},(_,i)=>elements[i]??''))}>{[2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
- <div className="form-row">{elements.map((s,i)=><label key={i}>{t('端元化学式')} {i+1}<input required maxLength={64} value={String(s)} onChange={e=>boundary(elements.map((v,k)=>k===i?e.currentTarget.value:v))}/></label>)}</div>
- <label>{t('显示结构数')}<input type="number" min={1} max={256} value={Number(params.show_number)||''} onChange={e=>change({...params,show_number:e.currentTarget.valueAsNumber||0})}/></label><label><input type="checkbox" checked={params.reverse===true} onChange={e=>change({...params,reverse:e.currentTarget.checked})}/>{t('逆序显示')}</label><label><input type="checkbox" checked={params.save===true} onChange={e=>change({...params,save:e.currentTarget.checked})}/>{t('导出所示结构的 POSCAR')}</label>{!manifest&&<button className="button" type="button" disabled={Object.keys(inputs).length>=16} onClick={()=>{let i=2;while(Object.hasOwn(inputs,`batch-${i}.traj`))i++;bind({...inputs,[`batch-${i}.traj`]:''});}}>{t('添加轨迹')}</button>}</fieldset>;
+ return <fieldset disabled={disabled}><legend>{magusText('copy.69026bfc4e43')}</legend><p>{magusText('copy.47dadac51241')}</p>
+ <label>{magusText('copy.7ccad4e97a41')}<select value={elements.length} onChange={e=>boundary(Array.from({length:Number(e.currentTarget.value)},(_,i)=>elements[i]??''))}>{[2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+ <div className="form-row">{elements.map((s,i)=><label key={i}>{magusText('copy.2297fa68f284')} {i+1}<input required maxLength={64} value={String(s)} onChange={e=>boundary(elements.map((v,k)=>k===i?e.currentTarget.value:v))}/></label>)}</div>
+ <label>{magusText('copy.eae92985a562')}<input type="number" min={1} max={256} value={Number(params.show_number)||''} onChange={e=>change({...params,show_number:e.currentTarget.valueAsNumber||0})}/></label><label><input type="checkbox" checked={params.reverse===true} onChange={e=>change({...params,reverse:e.currentTarget.checked})}/>{magusText('copy.457f608a8c7e')}</label><label><input type="checkbox" checked={params.save===true} onChange={e=>change({...params,save:e.currentTarget.checked})}/>{magusText('copy.0de61f9469e6')}</label>{!manifest&&<button className="button" type="button" disabled={Object.keys(inputs).length>=16} onClick={()=>{let i=2;while(Object.hasOwn(inputs,`batch-${i}.traj`))i++;bind({...inputs,[`batch-${i}.traj`]:''});}}>{magusText('copy.383750d91b39')}</button>}</fieldset>;
 }
 
 function valid(q:MagusTernary){
@@ -27,7 +28,7 @@ function valid(q:MagusTernary){
 type Row=MagusTernary['rows'][number];
 function fractions(counts:number[]){const total=counts.reduce((a,b)=>a+b,0);return counts.map(v=>v/total);}
 function PhasePlot({q}:{q:MagusTernary}){
- const [view,setView]=useState(3),dim=q.elements.length,binary=dim===2,labels=[t('二元焓凸包'),t('三元焓凸包'),t('四端元焓凸包')];
+ const [view,setView]=useState(3),dim=q.elements.length,binary=dim===2,labels=[magusText('copy.7fa48c66c00c'),magusText('copy.42ce2a10129c'),magusText('copy.4888692d7820')];
  const corners=[[36,214],[266,214],[151,25]];if(dim===4)corners.splice(view,0,[138,147]);
  const hs=q.rows.map(r=>r.formation),lo=Math.min(0,...hs),hi=Math.max(0,...hs);
  const point=(r:Row)=>{
@@ -40,16 +41,16 @@ function PhasePlot({q}:{q:MagusTernary}){
   const a=Math.min(face[i],face[j])-1,b=Math.max(face[i],face[j])-1,key=a*256+b;
   if(!edges.has(key)){edges.add(key);lines.push(`M${pts[a]}L${pts[b]}`);}
  }}
- return <>{dim===4&&<label>{t('投影到图内的端元')}<select value={view} onChange={e=>setView(Number(e.currentTarget.value))}>{q.elements.map((s,i)=><option key={i} value={i}>{s}</option>)}</select></label>}
- <svg role="img" aria-label={labels[dim-2]} viewBox="0 0 310 260" width="310" style={{maxWidth:'100%'}}>{binary&&<g fill="currentColor" fontSize="10"><path d="M44 28 V212 H266" fill="none" stroke="currentColor"/><text x="3" y="14">ΔH (eV/atom)</text><text x="0" y={hi===lo?126:35}>{hi.toPrecision(3)}</text>{hi!==lo&&<text x="0" y="212">{lo.toPrecision(3)}</text>}<text x="44" y="230">0</text><text x="266" y="230">1</text><text x="155" y="248" textAnchor="middle">x({q.elements[1]}) · {t('化学式单元分数')}</text></g>}
- <path data-testid="phase-hull-edges" d={lines.join(' ')} fill="none" stroke="currentColor" opacity="0.65"/>{q.rows.map((r,i)=><circle key={r.rank} cx={pts[i][0]} cy={pts[i][1]} r={r.vertex?4:2.5} fill={r.vertex?'#48a88b':'#eaa352'}><title>{r.formula} · {r.source} [{r.frame+1}] · {r.counts.join(':')} · Ehull {r.raw_ehull.toFixed(6)} eV/atom</title></circle>)}{!binary&&corners.map(([x,y],i)=><text key={i} x={x} y={y+(y>180?20:-7)} fill="currentColor" textAnchor="middle">{q.elements[i]}</text>)}</svg>{dim===4&&<p>{t('线段为原生下凸包四面体的投影；图中交叉不表示两相共存。')}</p>}</>;
+ return <>{dim===4&&<label>{magusText('copy.c340ed2ebe4c')}<select value={view} onChange={e=>setView(Number(e.currentTarget.value))}>{q.elements.map((s,i)=><option key={i} value={i}>{s}</option>)}</select></label>}
+ <svg role="img" aria-label={labels[dim-2]} viewBox="0 0 310 260" width="310" style={{maxWidth:'100%'}}>{binary&&<g fill="currentColor" fontSize="10"><path d="M44 28 V212 H266" fill="none" stroke="currentColor"/><text x="3" y="14">ΔH (eV/atom)</text><text x="0" y={hi===lo?126:35}>{hi.toPrecision(3)}</text>{hi!==lo&&<text x="0" y="212">{lo.toPrecision(3)}</text>}<text x="44" y="230">0</text><text x="266" y="230">1</text><text x="155" y="248" textAnchor="middle">x({q.elements[1]}) · {magusText('copy.cb860044dd69')}</text></g>}
+ <path data-testid="phase-hull-edges" d={lines.join(' ')} fill="none" stroke="currentColor" opacity="0.65"/>{q.rows.map((r,i)=><circle key={r.rank} cx={pts[i][0]} cy={pts[i][1]} r={r.vertex?4:2.5} fill={r.vertex?'#48a88b':'#eaa352'}><title>{r.formula} · {r.source} [{r.frame+1}] · {r.counts.join(':')} · Ehull {r.raw_ehull.toFixed(6)} eV/atom</title></circle>)}{!binary&&corners.map(([x,y],i)=><text key={i} x={x} y={y+(y>180?20:-7)} fill="currentColor" textAnchor="middle">{q.elements[i]}</text>)}</svg>{dim===4&&<p>{magusText('copy.9bc56c50253d')}</p>}</>;
 }
 
 export function TernaryResults({report:q}:{report:MagusTernary}){
  if(!valid(q))return null;
- const labels=[t('二元焓凸包'),t('三元焓凸包'),t('四端元焓凸包')];
- return <section data-testid={q.mode==='ternary-summary'?'ternary-results':q.mode==='binary-summary'?'binary-phase-results':'quaternary-phase-results'}><h4>{q.elements.join('–')} · {labels[q.elements.length-2]}</h4><p>{t('凸包仅使用所选轨迹。MAGUS 将低于 1 meV/atom 的凸包上方焓显示为零；表中另列未截断值。')}</p>
- <PhasePlot q={q}/><p>{t('结构数')} {q.rows.length} · {t('显示结构数')} {q.shown} · {t('凸包顶点')} {q.rows.filter(r=>r.vertex).length}</p><div style={{overflowX:'auto'}}><table style={{borderSpacing:'10px 4px',textAlign:'left'}}><thead><tr>{['排名','来源 / 帧','化学式','端元单元数','H','ΔH (ref)','Ehull (MAGUS)','Ehull (LP)','POSCAR'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.rows.slice(0,q.shown).map(r=><tr key={r.rank}><td>{r.rank}</td><td>{r.source} [{r.frame+1}]</td><td>{r.formula}</td><td>{r.counts.join(' : ')}</td><td>{r.enthalpy.toFixed(6)}</td><td>{r.formation.toFixed(6)}</td><td>{r.native_ehull.toFixed(6)}</td><td>{r.raw_ehull.toFixed(6)}</td><td>{r.export??'—'}</td></tr>)}</tbody></table></div><small>{t('焓以 eV/atom 计；ΔH 相对于所选端元各自的最低每原子焓。')}</small></section>;
+ const labels=[magusText('copy.7fa48c66c00c'),magusText('copy.42ce2a10129c'),magusText('copy.4888692d7820')];
+ return <section data-testid={q.mode==='ternary-summary'?'ternary-results':q.mode==='binary-summary'?'binary-phase-results':'quaternary-phase-results'}><h4>{q.elements.join('–')} · {labels[q.elements.length-2]}</h4><p>{magusText('copy.69dbdfbb1a35')}</p>
+ <PhasePlot q={q}/><p>{magusText('copy.e641c2cede67')} {q.rows.length} · {magusText('copy.eae92985a562')} {q.shown} · {magusText('copy.3903b29b7699')} {q.rows.filter(r=>r.vertex).length}</p><div style={{overflowX:'auto'}}><table style={{borderSpacing:'10px 4px',textAlign:'left'}}><thead><tr>{[magusText('copy.6570a98f2850'),magusText('copy.2422ca0bed88'),magusText('copy.543f71de8497'),magusText('copy.dff53abc542c'),'H','ΔH (ref)','Ehull (MAGUS)','Ehull (LP)','POSCAR'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.rows.slice(0,q.shown).map(r=><tr key={r.rank}><td>{r.rank}</td><td>{r.source} [{r.frame+1}]</td><td>{r.formula}</td><td>{r.counts.join(' : ')}</td><td>{r.enthalpy.toFixed(6)}</td><td>{r.formation.toFixed(6)}</td><td>{r.native_ehull.toFixed(6)}</td><td>{r.raw_ehull.toFixed(6)}</td><td>{r.export??'—'}</td></tr>)}</tbody></table></div><small>{magusText('copy.ba2e0d19456b')}</small></section>;
 }
 
 type File={name:string;run_id:string;project_id:string;sha256:string;size:number};

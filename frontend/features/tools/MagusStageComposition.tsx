@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
 import type {MagusStageComposition} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
@@ -18,7 +19,7 @@ export function collectedComposition(text:string,run:Search,files:Asset[]):Magus
 }
 export default function CompositionResults({report:q}:{report:MagusStageComposition}){
  if(!valid(q))return null;
- return <section data-testid="magus-stage-composition"><h4>{t('搜索组成与优选种群')}</h4><p>{t('组成池行数')}：{q.pool_rows} · {t('不同元素配比与原子数的组合')}：{q.distinct_element_counts}</p>
- <Disclosure summary={<> {t('逐代种群')}</>}><table><thead><tr>{['代','当代结构数','优选结构数','优选种群的组成数'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.generations.map(g=><tr key={g.generation}><td>{g.generation}</td><td>{g.current_frames}</td><td>{g.good_frames}</td><td>{g.distinct_good_compositions}</td></tr>)}</tbody></table></Disclosure>
- <p>{t('末代优选种群')} · {q.symbols.join(' / ')}：{q.last_good_compositions.map(g=>`(${g.counts.join(', ')}) × ${g.frames}`).join('；')}</p></section>;
+ return <section data-testid="magus-stage-composition"><h4>{magusText('copy.34f80aa0d6a7')}</h4><p>{magusText('copy.466d50fe76f0')}：{q.pool_rows} · {magusText('copy.16f25e80a966')}：{q.distinct_element_counts}</p>
+ <Disclosure summary={<> {magusText('copy.5f9dd61f8e15')}</>}><table><thead><tr>{[magusText('copy.0eda571dff15'),magusText('copy.6d3807c47c73'),magusText('copy.3829af96c6fc'),magusText('copy.0d43af9cf99a')].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.generations.map(g=><tr key={g.generation}><td>{g.generation}</td><td>{g.current_frames}</td><td>{g.good_frames}</td><td>{g.distinct_good_compositions}</td></tr>)}</tbody></table></Disclosure>
+ <p>{magusText('copy.1cef5c2b3976')} · {q.symbols.join(' / ')}：{q.last_good_compositions.map(g=>`(${g.counts.join(', ')}) × ${g.frames}`).join('；')}</p></section>;
 }

@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
 import {OptimizationTable,validOptimization} from './MagusOptimization';
 import type {MagusMatterSim} from '../../../contracts/dto/runs';
@@ -13,12 +14,12 @@ export default function MatterSimResults({report:q}:{report:MagusMatterSim}){
  if(q.calculator!=='mattersim-noselect'||!['scf','relax'].includes(q.mode)||!q.frames?.length||!q.frames.every(f=>f.stress_eV_A3?.length===6&&[f.energy_eV,f.enthalpy_eV_atom,f.max_force_eV_A,...f.stress_eV_A3].every(Number.isFinite)))return null;
  if(q.mode==='relax'&&(typeof q.variable_cell!=='boolean'||!validOptimization(q.frames)))return null;
  const tableStyle={borderSpacing:'12px 4px',textAlign:'left' as const};
- return <section data-testid="mattersim-results"><h4>MatterSim {q.runtime.version} · {t(q.mode==='scf'?'固定势单点计算':q.variable_cell?'变胞弛豫':'定胞弛豫')}</h4>
+ return <section data-testid="mattersim-results"><h4>MatterSim {q.runtime.version} · {t(q.mode==='scf'?magusText('method.fixedSinglePoint'):q.variable_cell?magusText('copy.33dcdfef8da9'):magusText('copy.a70fc2b8bb33'))}</h4>
   <p>GPU {q.gpu_id} · {q.gpu_name} · PyTorch {q.runtime.torch}</p>
-  <p>{t('已载入模型')} · {q.architecture} · {t('可学习参数张量')} {q.learned_tensors}<br/>SHA-256 · <code>{q.model_sha256}</code></p>
+  <p>{magusText('copy.bed82867c1a0')} · {q.architecture} · {magusText('copy.78e5e297333b')} {q.learned_tensors}<br/>SHA-256 · <code>{q.model_sha256}</code></p>
   <p>P = {q.pressure_GPa} GPa · H = (E + PV) / N</p>
-  <table style={tableStyle}><thead><tr>{['帧','化学式','总能量 (eV)','焓 (eV/atom)','最大原子力 (eV/Å)'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.formula}</td><td>{f.energy_eV.toFixed(6)}</td><td>{f.enthalpy_eV_atom.toFixed(6)}</td><td>{f.max_force_eV_A.toFixed(6)}</td></tr>)}</tbody></table>
+  <table style={tableStyle}><thead><tr>{[magusText('copy.b9d33622822b'),magusText('copy.543f71de8497'),magusText('copy.687f54767e14'),magusText('copy.34b1a333aca5'),magusText('copy.a2c3ff3df6c3')].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td><td>{f.formula}</td><td>{f.energy_eV.toFixed(6)}</td><td>{f.enthalpy_eV_atom.toFixed(6)}</td><td>{f.max_force_eV_A.toFixed(6)}</td></tr>)}</tbody></table>
   {q.mode==='relax'&&<OptimizationTable variable={q.variable_cell} rows={q.frames} testId="mattersim-optimization"/>}
-  <Disclosure summary={<> {t('应力分量')} · eV/Å³</>}><table style={tableStyle}><thead><tr><th>{t('帧')}</th>{['xx','yy','zz','yz','xz','xy'].map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td>{f.stress_eV_A3.map((v,i)=><td key={i}>{v.toFixed(6)}</td>)}</tr>)}</tbody></table></Disclosure>
+  <Disclosure summary={<> {magusText('copy.8ef51b23de28')} · eV/Å³</>}><table style={tableStyle}><thead><tr><th>{magusText('copy.b9d33622822b')}</th>{['xx','yy','zz','yz','xz','xy'].map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>{q.frames.map(f=><tr key={f.frame}><td>{f.frame+1}</td>{f.stress_eV_A3.map((v,i)=><td key={i}>{v.toFixed(6)}</td>)}</tr>)}</tbody></table></Disclosure>
  </section>;
 }

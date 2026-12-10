@@ -13,7 +13,7 @@ import {reviseShell} from './revise-shell.mjs';
 import {reviseTask} from './revise-task.mjs';
 import {pruneRetiredLocalCompute,reviseResources} from './revise-resources.mjs';
 import {reviseOriginalWorkerUpdate} from './revise-original-worker-update.mjs';
-import {reviseMagus} from './revise-magus.mjs';
+import {reviseMagus,resolveMagusOperationLabels} from './revise-magus.mjs';
 import {reviseTerminalDock} from './revise-terminal-dock.mjs';
 import {projectUserInterfaceGuide,serializeUserInterfaceGuide} from './user-interface-guide.mjs';
 
@@ -140,7 +140,7 @@ for(const s of graph.states){
     graph.variantToState[v.id]=s.id;v.order=variants++;source(v.src);
   }
 }
-const registeredOperations=operationBindings(JSON.parse(read(operationFile)));
+const registeredOperations=operationBindings(resolveMagusOperationLabels(JSON.parse(read(operationFile))));
 const operationsByTransition=new Map(registeredOperations.flatMap(([id,selectors])=>
   selectors.map(selector=>[operationTransitionKey(selector),id])));
 const edgesByTransition=new Map();

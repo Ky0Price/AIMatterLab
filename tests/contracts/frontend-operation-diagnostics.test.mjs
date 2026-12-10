@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {lookupUserInterfaceGuide} from '../../agent/context/user-interface-guide.mjs';
 import {formatOperationReference,operationBindings,operationTransitionKey,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import operationEdges from '../../contracts/frontend/operation-edges.json' with {type:'json'};
+import {resolveMagusOperationLabels} from '../../scripts/fsm/revise-magus.mjs';
 import {createFrontendErrorRecorder} from '../../desktop/platform/frontend-error-log.mjs';
 import packageMetadata from '../../package.json' with {type:'json'};
 import {loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
@@ -106,7 +107,7 @@ test('all registered diagnostic route owners and guarded cases agree across the 
  const checkout = ref=>graph.sourceSnapshots[ref]?.origin==='checkout';
  const currentVariants = new Set(graph.states.flatMap(state=>state.variants.filter(variant=>checkout(variant.src)).map(variant=>variant.id)));
  const plain = value=>(value??'').replace(/\s+/g,' ').trim();
- const registry = operationBindings(operationEdges);
+ const registry = operationBindings(resolveMagusOperationLabels(operationEdges));
  assert.deepEqual(Object.keys(graph.operationToEdges),registry.map(([id])=>id));
  for (const [id,selectors] of registry) {
   const ids = graph.operationToEdges[id];

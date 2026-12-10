@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Notice from '../../ui/Notice';
 import {useEffect,useRef,useState} from 'react';
 import {t} from '../../ui/i18n';
@@ -9,31 +10,31 @@ export function analysisFiles(generations:unknown,prior:Record<string,string>={}
  return Object.fromEntries(['good',...Array.from({length:count},(_,i)=>`raw${i+1}`)].map(port=>{const name=ports?port:`results/${port}.traj`;return [name,prior[name]||''];}));
 }
 export function AnalysisOptions({params,change,disabled}:{params:Params;change:(p:Params)=>void;disabled?:boolean}){
- return <fieldset disabled={disabled}><legend>{t('代际统计')}</legend><label>{t('连续代数')}<input type="number" required min={1} max={127} value={Number(params.generations)||''} onChange={e=>{const n=e.currentTarget.valueAsNumber;if(Number.isInteger(n)&&n>=1&&n<=127)change({...params,generations:n});}}/></label>
- <label><input type="checkbox" checked={params.excel===true} onChange={e=>change({...params,excel:e.currentTarget.checked})}/>{t('导出 Excel 表格')}</label>
- <label><input type="checkbox" checked={params.plot===true} onChange={e=>change({...params,plot:e.currentTarget.checked,labels:e.currentTarget.checked?String(params.labels||''):''})}/>{t('导出 SVG 图')}</label>
- {params.plot&&<label>{t('绘图算子标签（可选，逗号分隔）')}<input value={String(params.labels||'')} onChange={e=>change({...params,labels:e.currentTarget.value})}/></label>}</fieldset>;
+ return <fieldset disabled={disabled}><legend>{magusText('copy.469cb82ef9c8')}</legend><label>{magusText('copy.10ce5f233815')}<input type="number" required min={1} max={127} value={Number(params.generations)||''} onChange={e=>{const n=e.currentTarget.valueAsNumber;if(Number.isInteger(n)&&n>=1&&n<=127)change({...params,generations:n});}}/></label>
+ <label><input type="checkbox" checked={params.excel===true} onChange={e=>change({...params,excel:e.currentTarget.checked})}/>{magusText('copy.d0d2f2803a2e')}</label>
+ <label><input type="checkbox" checked={params.plot===true} onChange={e=>change({...params,plot:e.currentTarget.checked,labels:e.currentTarget.checked?String(params.labels||''):''})}/>{magusText('copy.471d431769ba')}</label>
+ {params.plot&&<label>{magusText('copy.662c79af7c4d')}<input value={String(params.labels||'')} onChange={e=>change({...params,labels:e.currentTarget.value})}/></label>}</fieldset>;
 }
 type PlotFile={text?:string;name:string;size:number;offset?:number};
 type PlotRead=()=>Promise<PlotFile>;
 export async function readLocalPlot(page:(offset:number)=>Promise<PlotFile>){
  const name='generation-statistics.svg';let offset=0,size:number|undefined;const chunks:string[]=[];
- do{const next=await page(offset);if(next.name!==name||typeof next.text!=='string'||!Number.isSafeInteger(next.size)||next.size<=0||next.size>2*1024*1024||(size!==undefined&&next.size!==size)||!Number.isSafeInteger(next.offset)||Number(next.offset)<=offset||Number(next.offset)>next.size)throw Error(t('图文件不完整或超过预览上限。'));size=next.size;offset=next.offset!;chunks.push(next.text);}while(offset<size);
+ do{const next=await page(offset);if(next.name!==name||typeof next.text!=='string'||!Number.isSafeInteger(next.size)||next.size<=0||next.size>2*1024*1024||(size!==undefined&&next.size!==size)||!Number.isSafeInteger(next.offset)||Number(next.offset)<=offset||Number(next.offset)>next.size)throw Error(magusText('copy.583b3343fabe'));size=next.size;offset=next.offset!;chunks.push(next.text);}while(offset<size);
  return {text:chunks.join(''),name,size};
 }
 function NativePlot({digest,size,read}:{digest:string;size:number;read:PlotRead}){
  const [image,setImage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),epoch=useRef(0);
  useEffect(()=>()=>{epoch.current++;},[]);
  async function show(){const seq=++epoch.current;setBusy(true);setError('');try{const v=await read();if(seq!==epoch.current)return;const text=v.text;
-  if(typeof text!=='string'||v.size!==size||size>2*1024*1024)throw Error(t('图文件不完整或超过预览上限。'));const bytes=new TextEncoder().encode(text);
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(bytes.length!==size||hash!==digest)throw Error(t('图文件与原生作业记录不符。'));
+  if(typeof text!=='string'||v.size!==size||size>2*1024*1024)throw Error(magusText('copy.583b3343fabe'));const bytes=new TextEncoder().encode(text);
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(bytes.length!==size||hash!==digest)throw Error(magusText('copy.56436464e6dd'));
   if(seq===epoch.current)setImage('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(text));
  }catch(e){if(seq===epoch.current)setError(e instanceof Error?e.message:String(e));}finally{if(seq===epoch.current)setBusy(false);}}
- return <div>{image?<img data-testid="magus-native-generation-plot" alt={t('MAGUS 原生代际统计图')} src={image} style={{maxWidth:'100%',height:'auto'}}/>:<button className="button" type="button" disabled={busy} onClick={()=>void show()}>{t('查看原生统计图')}</button>}{error&&<Notice compact severity="error">{error}</Notice>}</div>;
+ return <div>{image?<img data-testid="magus-native-generation-plot" alt={magusText('copy.ed9ec47ef08b')} src={image} style={{maxWidth:'100%',height:'auto'}}/>:<button className="button" type="button" disabled={busy} onClick={()=>void show()}>{magusText('copy.3fa9d9fe5e5c')}</button>}{error&&<Notice compact severity="error">{error}</Notice>}</div>;
 }
 export function GenerationStatistics({report:r,readPlot}:{report:MagusGenerationReport;readPlot?:PlotRead}){
- const plot=r.outputs['generation-statistics.svg'];return <section data-testid="magus-generation-report"><h4>{t('代际统计')}</h4><table><caption>{t('焓')} (eV/atom)</caption><thead><tr>{['代数','结构数','平均焓','最低焓','最高焓'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{r.rows.map(row=><tr key={row.generation}><td>{row.generation}</td><td>{row.frames}</td><td>{row.mean}</td><td>{row.min}</td><td>{row.max}</td></tr>)}</tbody></table>
- <p>{t('最佳结构总能量')} · {r.best.energy} eV<br/>{r.best.formula} · {r.best.origin} · {r.best.space_group} · good.traj [{r.best.frame_index+1} / {r.inputs.good.frames}]</p>{plot&&readPlot&&<NativePlot key={plot.sha256} digest={plot.sha256} size={plot.size} read={readPlot}/>}</section>;
+ const plot=r.outputs['generation-statistics.svg'];return <section data-testid="magus-generation-report"><h4>{magusText('copy.469cb82ef9c8')}</h4><table><caption>{magusText('copy.c65268b6032f')} (eV/atom)</caption><thead><tr>{[magusText('copy.1134b29b83de'),magusText('copy.e641c2cede67'),magusText('copy.87d0fada6661'),magusText('copy.6de457ca4e85'),magusText('copy.c3b5e33b5959')].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{r.rows.map(row=><tr key={row.generation}><td>{row.generation}</td><td>{row.frames}</td><td>{row.mean}</td><td>{row.min}</td><td>{row.max}</td></tr>)}</tbody></table>
+ <p>{magusText('copy.dde3a1c39697')} · {r.best.energy} eV<br/>{r.best.formula} · {r.best.origin} · {r.best.space_group} · good.traj [{r.best.frame_index+1} / {r.inputs.good.frames}]</p>{plot&&readPlot&&<NativePlot key={plot.sha256} digest={plot.sha256} size={plot.size} read={readPlot}/>}</section>;
 }
 export function collectedAnalysis(text:unknown,snapshots:{name:string;sha256:string}[],files:{name:string;sha256:string}[]):MagusGenerationReport|null{
  if(typeof text!=='string'||text.length>512*1024)return null;

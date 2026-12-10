@@ -156,9 +156,15 @@
     flex-wrap: wrap;
   }
 
-  .magus-template-disclosure {
-    margin-block-end: var(--space-5);
+  .magus-operation-heading {
+    margin: 0;
+    font-size: var(--font-title);
   }
+
+  .magus-main-actions :is(strong, small) { display: block; }
+  .magus-main-actions small { margin-block-start: var(--space-1); color: var(--muted); }
+  .magus-main-actions button[aria-pressed=true] { border-color: var(--accent); }
+  .magus-main-actions svg { flex: none; }
 
   .magus-templates {
     display: grid;

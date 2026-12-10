@@ -1,3 +1,4 @@
+import {magusText,magusRecipeLabel,magusRecipeOperation,type MagusOperation} from '../../ui/magus-text';
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
 import Notice from '../../ui/Notice';
@@ -67,13 +68,13 @@ function assemble(form:Form):ResourceToolManifest{
 
 type SelectedSource=ResourceToolSourcePick;
 export type ResourceToolDiscussion={route:ResourceToolRoute;tool?:string;directory?:string;candidate?:{path:string;sha256:string};target?:ResourceToolTarget;paidConditions?:string;description?:string;source?:Omit<SelectedSource,'local_source'>;setupIds:string[]};
-type Props={temporary?:{description:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
+type Props={initialMagusOperation?:MagusOperation;temporary?:{description:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
 type SetupLifetime={busy:boolean;actionVersion:number;listRequest:symbol|null;refreshAfterAction:boolean;suspended:boolean};
 export default function ResourceToolSetup(props:Props){
  // Drafts, file selections and receipts belong to one saved resource version.
- return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion,props.conversationId,props.temporary?.clusterId,props.temporary?.description])} {...props}/>;
+ return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion,props.conversationId,props.initialMagusOperation,props.temporary?.clusterId,props.temporary?.description])} {...props}/>;
 }
-function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
+function ResourceToolSetupPanel({conversationId,initialMagusOperation,temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
  const [manualExpanded,setManualExpanded]=useState(false);
  const [route,setRoute]=useState(initialRoute),[form,setForm]=useState(()=>startForm(initialRoute||'fresh',missingTool));
  const [library,setLibrary]=useState<ResourceToolLibrary|null>(null),[selected,setSelected]=useState(''),[target,setTarget]=useState(''),[paidConditions,setPaidConditions]=useState('');
@@ -240,11 +241,14 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
  return <section className="resource-tool-setup" data-testid="resource-tool-setup" data-guide-target="resource-tool-setup">
   <p className="resource-tool-scope"><strong>{resourceName}</strong><code title={resourceId}>{resourceId}</code>{missingTool&&<span>{t('流程缺少工具')} · {missingTool}</span>}</p>
   {temporary&&<Notice compact><p>{temporary.description}</p>{t('此入口登记独立读取上游文件并写出新产物的脚本。请提供真实程序、具名端口和最小测试。')}</Notice>}
-  {library?.magus_jobs!==undefined&&<MagusResourceJobs key={JSON.stringify([conversationId,resourceId,profileVersion,library.workspace_id])} resource={{resource_id:resourceId,profile_version:profileVersion,...library.workspace_id?{workspace_id:library.workspace_id}:{}}} library={library} suspended={suspended||!!pending}/>}
-   {!receipt&&<section className="card" data-testid="resource-built-in-magus"><h3>MAGUS</h3>
-   {library?.magus_recipes?.length?<label>{t('选择此资源的 MAGUS 功能')}<select aria-label={t('选择此资源的 MAGUS 功能')} data-testid="magus-queue-recipe" value={magusRecipe} disabled={!!pending} onChange={e=>chooseMagus(e.currentTarget.value)}><option value="" disabled>{t('请选择')}</option>{library.magus_recipes.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>:<p className="muted">{t(library?'此资源的作业服务未提供 MAGUS 接口。请核对作业服务版本。':'正在读取资源工具…')}</p>}
-  </section>}
-  <div className="resource-tool-routes" role="group" aria-label={t('工具接入方式')}>
+  {library?.magus_jobs!==undefined&&<MagusResourceJobs initialOperation={initialMagusOperation} key={JSON.stringify([conversationId,resourceId,profileVersion,library.workspace_id,initialMagusOperation])} resource={{resource_id:resourceId,profile_version:profileVersion,...library.workspace_id?{workspace_id:library.workspace_id}:{}}} library={library} suspended={suspended||!!pending}/>}
+   {!receipt&&(Boolean(library?.magus_recipes?.length)||initialMagusOperation||magusRecipe)&&<Disclosure className="card" data-testid="resource-built-in-magus" summary={magusText('ssh.testPanel')} forceOpen={!!magusRecipe}>
+    {library?.magus_recipes?.length?<label>{magusText('ssh.testMethod')}<select data-testid="magus-queue-recipe" value={magusRecipe} disabled={!!pending} onChange={e=>chooseMagus(e.currentTarget.value)}><option value="" disabled>{magusText('copy.da590a8fe3ce')}</option>{(['generate','calculate','search','other'] as const).map(operation=>{
+     const rows=library.magus_recipes!.filter(item=>magusRecipeOperation(item.id)===operation);
+     return rows.length>0&&<optgroup key={operation} label={magusText('operation.'+operation)}>{rows.map(item=><option key={item.id} value={item.id}>{magusRecipeLabel(item)}</option>)}</optgroup>;
+    })}</select></label>:<Notice compact>{library?magusText('ssh.unsupported'):t('正在读取资源工具…')}</Notice>}
+   </Disclosure>}
+   <div className="resource-tool-routes" role="group" aria-label={t('工具接入方式')}>
    {routes.map(([key,Icon])=><Button type="button" data-control="choice" aria-pressed={!receipt&&!magusRecipe&&route===key} disabled={!!pending} data-testid={'resource-tool-'+key} key={key} onClick={()=>switchRoute(key)}><Icon size={17}/><span><strong>{t(routeLabels[key])}</strong><small>{t(routeDetails[key])}</small></span></Button>)}
   </div>
   {installations.length>0&&<Disclosure open={!route&&!receipt} summary={t('此集群已安装的工具')}>
@@ -285,7 +289,7 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
    </div>}
    {builtin?<form className="resource-tool-form" data-testid="magus-resource-review" onSubmit={event=>{event.preventDefault();void act('正在准备配置预览…',plan);}}>
     <MagusResourceInputs recipe={builtin} test={JSON.parse(form.test)} disabled={!!pending} onChange={value=>patch('test',JSON.stringify(value))}/>
-    <button type="submit" className="button primary" data-testid="resource-tool-plan" disabled={!!pending||!picked||!conversationId}>{t('核对 MAGUS 输入与测试')}</button>
+    <button type="submit" className="button primary" data-testid="resource-tool-plan" disabled={!!pending||!picked||!conversationId}>{magusText('ssh.reviewTest')}</button>
    </form>:<Disclosure variant="section" className="resource-tool-manual" data-testid="resource-tool-manual" open={manualExpanded} onToggle={event=>setManualExpanded(event.currentTarget.open)} summary={<>{t('手动填写工具配置')}</>}>
    <form className="resource-tool-form" onSubmit={event=>{event.preventDefault();void act('正在准备配置预览…',plan);}}>
     <fieldset disabled={!!pending}><legend>{t('工具与版本')}</legend><div className="resource-tool-grid">

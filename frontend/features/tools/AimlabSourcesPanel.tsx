@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Notice from '../../ui/Notice';
 import Disclosure from '../../ui/Disclosure';
 import {useEffect,useRef,useState} from 'react';
@@ -36,6 +37,6 @@ export default function AimlabSourcesPanel(){
   {busy&&<Notice compact>{t('处理中…')}</Notice>}{error&&<Notice compact severity="error">{error}</Notice>}
   {candidate&&<div data-testid="aimlab-source-candidate"><h3>{candidate.name}</h3><p>{t('声明检查通过；软件安装与功能测试未执行。')}</p><p><code>{candidate.source_commit}</code></p><p>{candidate.function_count} {t('项功能')} · {candidate.test_case_count} {t('项用例')}</p>{candidate.worktree_dirty&&<p>{t('工作树有修改；运行环境必须使用干净的候选提交。')}</p>}<button className="button primary" data-testid="aimlab-source-register" disabled={busy||registered?.declaration_sha256===candidate.declaration_sha256} onClick={save}>{t(registered?'更新已登记源码':'登记此源码')}</button></div>}
   {records.length>0&&<ul>{records.map(item=><li key={item.tool_id}>{item.name} · <code>{item.source_commit.slice(0,12)}</code> · {t('声明已登记')}</li>)}</ul>}
-   <p>{t('在所选 SSH 资源上核对 MAGUS 环境和队列。')}</p>
+   <p>{magusText('source.sshHint')}</p>
  </Disclosure>;
 }

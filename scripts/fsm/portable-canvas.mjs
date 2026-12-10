@@ -30,7 +30,7 @@ export function frontendModules(directory='frontend') {
   return fs.readdirSync(path.join(root,directory),{withFileTypes:true}).flatMap(item=>{
     const file=directory+'/'+item.name;
     if(item.isDirectory())return frontendModules(file);
-    return /\.(tsx?|mjs|css)$/.test(file)?[file]:[];
+    return /\.(tsx?|mjs|css)$/.test(file)||file==='frontend/ui/locales/magus.json'?[file]:[];
   }).sort();
 }
 

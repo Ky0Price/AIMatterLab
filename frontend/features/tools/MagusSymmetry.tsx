@@ -1,15 +1,15 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
-import {t} from '../../ui/i18n';
 import type {MagusSymmetryReport} from '../../../contracts/dto/runs';
 
 /** No symmetry calculation in the desktop: render the inspected native report only. */
 export default function MagusSymmetry({report:r}:{report:MagusSymmetryReport}){
  const group=(g:MagusSymmetryReport['space_group'])=>`${g.symbol} (${g.number})`;
- return <section data-testid="magus-substrate-result"><h4>{t('衬底对称性分析')}</h4>
-  <p>{r.input.formula} · {t('分析帧')} {r.input.frame_index+1} / {r.input.frames} · symprec {r.symprec_A} Å</p>
-  <dl><div><dt>{t('空间群')}</dt><dd>{group(r.space_group)}</dd></div><div><dt>{t('沿 [001] 投影')}</dt><dd>{group(r.projection_001)}</dd></div>
-   <div><dt>{t('候选层群')}</dt><dd>{r.layer_groups.join(', ')||'—'}</dd></div></dl>
-  <Disclosure summary={<> {t('空间群超群')} · {r.supergroups.length}</>}><p>{r.supergroups.map(group).join(', ')}</p></Disclosure>
+ return <section data-testid="magus-substrate-result"><h4>{magusText('copy.a7b2b065fb80')}</h4>
+  <p>{r.input.formula} · {magusText('copy.fe67d3b8f5ff')} {r.input.frame_index+1} / {r.input.frames} · symprec {r.symprec_A} Å</p>
+  <dl><div><dt>{magusText('copy.779fa452d7f0')}</dt><dd>{group(r.space_group)}</dd></div><div><dt>{magusText('copy.ff10e3623b3f')}</dt><dd>{group(r.projection_001)}</dd></div>
+   <div><dt>{magusText('copy.57f1c9a33ebf')}</dt><dd>{r.layer_groups.join(', ')||'—'}</dd></div></dl>
+  <Disclosure summary={<> {magusText('copy.138dd68a660f')} · {r.supergroups.length}</>}><p>{r.supergroups.map(group).join(', ')}</p></Disclosure>
  </section>;
 }
 

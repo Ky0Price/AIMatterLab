@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
 import type {MagusSearchOperators} from '../../../contracts/dto/runs';
 import {SeedResults} from './MagusSearchSeeds';
@@ -6,7 +7,7 @@ import {FitnessResults,validFitness} from './MagusSearchFitness';
 import {t} from '../../ui/i18n';
 
 export function OperatorConfig(){
- return <Disclosure data-testid="magus-search-operator-options" summary={<> {t('原生遗传算子配置')}</>}><p>{t('把所需字段加入项目配置。未指定权重的默认算子共享剩余概率。')}</p><pre>{`OffspringCreator:\n  cutandsplice: {prob: 0.35}\n  rattle: {prob: 0.25, p: 0.3, rattle_range: 0.6}\nrandRatio: 0.2\nautoOpRatio: true`}</pre></Disclosure>;
+ return <Disclosure data-testid="magus-search-operator-options" summary={<> {magusText('copy.afd55b51dfb8')}</>}><p>{magusText('copy.70f329021b21')}</p><pre>{`OffspringCreator:\n  cutandsplice: {prob: 0.35}\n  rattle: {prob: 0.25, p: 0.3, rattle_range: 0.6}\nrandRatio: 0.2\nautoOpRatio: true`}</pre></Disclosure>;
 }
 
 type Run={id:string;project_id:string;engine:string;status:string;command?:string[];bound_invocation?:{owner?:{kind?:string;activation_id?:string};version?:{activation_id?:string}};snapshots:{name:string;sha256:string}[]};
@@ -36,13 +37,13 @@ export default function SearchOperatorResults({report:q}:{report:MagusSearchOper
  if(!valid(q))return null;
  const own=(o:object,k:string)=>Object.prototype.hasOwnProperty.call(o,k);
  const label=(k:string)=>own(q.controls.registry,k)?q.controls.registry[k]:k;
- return <section data-testid="magus-search-operators"><h4>{t('算子权重与子代来源')}</h4><p>{q.controls.generator}</p>
+ return <section data-testid="magus-search-operators"><h4>{magusText('copy.10450b197ef0')}</h4><p>{q.controls.generator}</p>
  <FitnessResults report={q}/>
   <SimilarityResults spec={q.controls.similarity} counts={q.similarity_counts}/>
  {q.seeds&&<SeedResults rows={q.seeds} check={q.check_seed}/>}
- <Disclosure summary={<> {t('项目指定的遗传参数')}</>}><pre>{JSON.stringify(q.controls.declared,null,2)}</pre></Disclosure>
- <p>{t('第一代是初始种群。后续各代的基础权重不等于抽取次数，主客算子还要求亲本符合条件。')}</p>
- {q.generations.map(g=><Disclosure key={g.generation} summary={<> {t('代')} {g.generation} · {t('进入弛豫')} {Object.values(g.init).reduce((a,b)=>a+b,0)} · {t('当代去重后')} {Object.values(g.gen).reduce((a,b)=>a+b,0)}</>}>
- <p>{t('目标随机比例')} {(g.random_fraction*100).toFixed(1)}%</p><table><thead><tr>{['来源','算子基础权重','进入弛豫','当代去重后'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{[...new Set([...Object.keys(g.base_weights),...Object.keys(g.init),...Object.keys(g.gen)])].map(k=><tr key={k}><td>{label(k)}</td><td>{own(g.base_weights,k)?`${(g.base_weights[k]*100).toFixed(1)}%`:'—'}</td><td>{g.init[k]??0}</td><td>{g.gen[k]??0}</td></tr>)}</tbody></table></Disclosure>)}
+ <Disclosure summary={<> {magusText('copy.a1667b519b39')}</>}><pre>{JSON.stringify(q.controls.declared,null,2)}</pre></Disclosure>
+ <p>{magusText('copy.4653aaed788b')}</p>
+ {q.generations.map(g=><Disclosure key={g.generation} summary={<> {magusText('copy.0eda571dff15')} {g.generation} · {magusText('copy.e1b59bec7710')} {Object.values(g.init).reduce((a,b)=>a+b,0)} · {magusText('copy.23f5f9523c53')} {Object.values(g.gen).reduce((a,b)=>a+b,0)}</>}>
+ <p>{magusText('copy.3c281e9e34b4')} {(g.random_fraction*100).toFixed(1)}%</p><table><thead><tr>{[magusText('copy.a488e93d69cc'),magusText('copy.ee03aa47973c'),magusText('copy.e1b59bec7710'),magusText('copy.23f5f9523c53')].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{[...new Set([...Object.keys(g.base_weights),...Object.keys(g.init),...Object.keys(g.gen)])].map(k=><tr key={k}><td>{label(k)}</td><td>{own(g.base_weights,k)?`${(g.base_weights[k]*100).toFixed(1)}%`:'—'}</td><td>{g.init[k]??0}</td><td>{g.gen[k]??0}</td></tr>)}</tbody></table></Disclosure>)}
  </section>;
 }

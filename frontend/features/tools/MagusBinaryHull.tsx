@@ -1,3 +1,4 @@
+import {magusText} from '../../ui/magus-text';
 import Disclosure from '../../ui/Disclosure';
 import type {MagusBinaryHull} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
@@ -23,19 +24,19 @@ export default function BinaryHullResults({report:r}:{report:MagusBinaryHull}){
  const data=r.pooled,x=(fraction:number)=>60+fraction*480;
  let lo=Infinity,hi=-Infinity;for(const p of data){lo=Math.min(lo,p.enthalpy);hi=Math.max(hi,p.enthalpy);}
  const y=(h:number)=>150-125*(h-lo)/(hi-lo||1),pooled=new Map(data.map(p=>[p.id,p]));
- return <section data-testid="binary-hull-results"><h4>{r.symbols.join('–')} · {t('二元变组成搜索')}</h4>
-  <p>{t('各代保留候选的合并凸包')} · P = {r.pressure_GPa} GPa · {t('候选结构数')} {data.length}</p>
-  <svg role="img" aria-label={t('组成与每原子焓')} viewBox="0 0 585 200" style={{width:'100%',maxWidth:590}}>
+ return <section data-testid="binary-hull-results"><h4>{r.symbols.join('–')} · {magusText('copy.0d5c926cb833')}</h4>
+  <p>{magusText('copy.f0af9a6e2f3c')} · P = {r.pressure_GPa} GPa · {magusText('copy.9f7b922ff048')} {data.length}</p>
+  <svg role="img" aria-label={magusText('copy.aaa806191810')} viewBox="0 0 585 200" style={{width:'100%',maxWidth:590}}>
    <path d="M60 20 V155 H540" fill="none" stroke="currentColor" opacity=".55"/>
-   <g fill="currentColor" fontSize="11"><text x="60" y="13">H (eV/atom)</text><text x="10" y="30">{hi.toFixed(3)}</text><text x="10" y="153">{lo.toFixed(3)}</text><text x="60" y="171">0</text><text x="296" y="171">0.5</text><text x="536" y="171">1</text><text x="300" y="192" textAnchor="middle">{r.symbols[1]} · {t('原子分数')}</text></g>
+   <g fill="currentColor" fontSize="11"><text x="60" y="13">H (eV/atom)</text><text x="10" y="30">{hi.toFixed(3)}</text><text x="10" y="153">{lo.toFixed(3)}</text><text x="60" y="171">0</text><text x="296" y="171">0.5</text><text x="536" y="171">1</text><text x="300" y="192" textAnchor="middle">{r.symbols[1]} · {magusText('copy.89da6080220d')}</text></g>
    <polyline fill="none" stroke="currentColor" strokeWidth="2" points={r.vertices.map(([f,h])=>`${x(f)},${y(h)}`).join(' ')}/>
    {data.map(p=><circle key={p.id} cx={x(p.fraction)} cy={y(p.enthalpy)} r="3.5" fill="#a98aff"><title>{p.id} · {p.formula} · {p.enthalpy.toFixed(6)} eV/atom</title></circle>)}
   </svg>
-  <p>{t(r.sampled_both_endmembers?'形成焓以本次采样的两个纯元素最低焓为参照。':'未采到两个纯元素端元，仅报告采样范围内的凸包距离。')}</p>
-  <p>{t('原生选择使用当时的种群；合并凸包不改变历代选择。')}</p>
-  {r.generations.map(g=><Disclosure key={g.generation} summary={<> {t('代数')} {g.generation} · {t('原生最佳')} {g.best.join(', ')}</>}><p>{t('返回 / 候选')} · {g.returned} / {g.proposed}　Fmax &lt; {r.eps_eV_A} eV/Å</p>
-   {g.artificial_reference_calls>0&&<p>{t('原生算法曾因组成不足加入人工参考点。')} × {g.artificial_reference_calls}</p>}
-   <div style={{overflowX:'auto'}}><table style={{borderSpacing:'12px 4px',textAlign:'left'}}><caption>{t('各代 good 种群，焓以 eV/atom 计')}</caption><thead><tr>{['候选编号','化学式','当时距凸包','合并后距凸包',...(r.sampled_both_endmembers?['形成焓']:[]),'力判据'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead>
-    <tbody>{g.good.map(p=>{const all=pooled.get(p.id);return <tr key={p.id}><td>{p.id}</td><td>{p.formula}</td><td>{p.native_ehull.toFixed(6)}</td><td>{all?.pooled_ehull.toFixed(6)??'—'}</td>{r.sampled_both_endmembers&&<td>{all?.formation_enthalpy?.toFixed(6)??'—'}</td>}<td>{t(p.max_force<r.eps_eV_A?'满足力判据':'未满足力判据')}</td></tr>;})}</tbody></table></div></Disclosure>)}
+  <p>{t(r.sampled_both_endmembers?magusText('copy.498db91b18a8'):magusText('copy.36f3ca615d3a'))}</p>
+  <p>{magusText('copy.ab2ca6135b5e')}</p>
+  {r.generations.map(g=><Disclosure key={g.generation} summary={<> {magusText('copy.1134b29b83de')} {g.generation} · {magusText('copy.7b3fa5f186fd')} {g.best.join(', ')}</>}><p>{magusText('copy.e3734880968f')} · {g.returned} / {g.proposed}　Fmax &lt; {r.eps_eV_A} eV/Å</p>
+   {g.artificial_reference_calls>0&&<p>{magusText('copy.b93b96bac8ca')} × {g.artificial_reference_calls}</p>}
+   <div style={{overflowX:'auto'}}><table style={{borderSpacing:'12px 4px',textAlign:'left'}}><caption>{magusText('copy.ffcfea1dc5d5')}</caption><thead><tr>{[magusText('copy.9eacb07d1f60'),magusText('copy.543f71de8497'),magusText('copy.e1479a0c35f9'),magusText('copy.22355a62fe8c'),...(r.sampled_both_endmembers?[magusText('copy.f75b962a2ed2')]:[]),magusText('copy.2cbaefefda8b')].map(k=><th key={k}>{t(k)}</th>)}</tr></thead>
+    <tbody>{g.good.map(p=>{const all=pooled.get(p.id);return <tr key={p.id}><td>{p.id}</td><td>{p.formula}</td><td>{p.native_ehull.toFixed(6)}</td><td>{all?.pooled_ehull.toFixed(6)??'—'}</td>{r.sampled_both_endmembers&&<td>{all?.formation_enthalpy?.toFixed(6)??'—'}</td>}<td>{t(p.max_force<r.eps_eV_A?magusText('copy.385242a10c4e'):magusText('copy.c71b72d10ea1'))}</td></tr>;})}</tbody></table></div></Disclosure>)}
  </section>;
 }

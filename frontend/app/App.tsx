@@ -1,3 +1,4 @@
+import {magusText,magusOperations,type MagusOperation} from '../ui/magus-text';
 import MonitorAttention from '../features/runs/MonitorAttention';
 import type {ComputeConsoleChannel,ComputeConsoleResource,ComputeConsoleTerminal,ManagedResource,MonitorNotice} from '../../contracts/dto/managed-compute';
 import {NextConversationAttention,type AttentionValue} from '../features/conversations/ConversationAttention';
@@ -189,7 +190,7 @@ type SshGuideState={request:SshAuthenticationRequest;taskId?:string;conversation
 type ClusterLocation={clusterId:string;focusSection?:{section:'queues';nonce:string}};
 type ComputeChooserEntry='general'|'connect-ssh'|'add-ssh';
 type TemporaryTool={stepId:string;workerBinding:unknown;clusterId:string;description:string;base:import('../../contracts/workflows/roadmap.mjs').WorkflowRoadmap};
-type ResourceToolLocation={temporary?:TemporaryTool;profileId:string;profileVersion:number;name:string;route?:ResourceToolRoute;missing?:string;taskId?:string;conversationId?:string;newPlanAfter?:string[]};
+type ResourceToolLocation={magusOperation?:MagusOperation;temporary?:TemporaryTool;profileId:string;profileVersion:number;name:string;route?:ResourceToolRoute;missing?:string;taskId?:string;conversationId?:string;newPlanAfter?:string[]};
 type WorkflowToolQuestion={id:string;taskId:string;workflowRevision:string;provider:AgentProvider;threadId:string;profileId:string;profileVersion:number;tool:string};
 const toolQuestionRevision=(task:any)=>JSON.stringify([task?.parameterRevision,task?.deployment?.revision,task?.roadmap]);
 export default function AppRoot(){
@@ -2078,7 +2079,7 @@ export function App(){
      {sidebarExpanded&&fsmButtons('sidebar')}
      {!!pinnedTools.length&&!homeVisible&&<div className="pinned-tool-links" data-testid="sidebar-pinned-tools">
       <span className="nav-label">{t('常用工具')}</span>
-      {pinnedTools.map(tool=><button type="button" data-control="navigation" aria-current={section==='tool:'+tool.id?'page':undefined} className="text-button" key={tool.id} onClick={()=>go('tool:'+tool.id)}>{t(tool.name)}</button>)}
+      {pinnedTools.map(tool=><button type="button" data-control="navigation" aria-current={section==='tool:'+tool.id?'page':undefined} className="text-button" key={tool.id} onClick={()=>go('tool:'+tool.id)}>{tool.id==='magus'?magusText('overview.title'):t(tool.name)}</button>)}
      </div>}
      {!!conversationRows.pinned.length&&<><div className="nav-label">{t('置顶')}</div>{conversationRows.pinned}</>}
      <div className="chat-group-header"><span className="nav-label">{t('会话分组')}</span>
@@ -2160,7 +2161,7 @@ export function App(){
      {section.startsWith('workflow:')&&tasks.some(k=>k.id===section.slice(9))&&<WorkflowPage key={section} taskId={section.slice(9)} onSaved={(plan,options)=>{setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)]);if(options.navigate)setSection(current=>current==='workflow:'+plan.taskId?'plan:'+plan.id:current);}} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
      {section.startsWith('plan:')&&plans.find(p=>p.id===section.slice(5))&&tasks.some(k=>k.id===plans.find(p=>p.id===section.slice(5))!.taskId)&&<WorkflowPage key={section} taskId={plans.find(p=>p.id===section.slice(5))!.taskId} initial={plans.find(p=>p.id===section.slice(5))} onSaved={plan=>setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)])} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
      {section==='relations'&&<div className="page"><div className="page-heading"><div><h1>{t('工具关系图')}</h1></div></div><Relations onTask={openWorkflow} onTool={id=>setSection('tool:'+id)}/></div>}
-     {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={id=>void go(id)} onPrepare={openToolDraft} magusScope={JSON.stringify([selectedConversationId||null,projectId||null])} remoteResource={selectedMagusResource?{name:selectedMagusResource.name,open:()=>setToolSetup({...selectedMagusResource,conversationId:selectedConversationRef.current?.id})}:undefined} prepareUnavailable={nativeDraftUnavailable}/>}
+     {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={id=>void go(id)} onPrepare={openToolDraft} magusScope={JSON.stringify([selectedConversationId||null,projectId||null])} remoteResource={selectedMagusResource?{name:selectedMagusResource.name,open:operation=>setToolSetup({...selectedMagusResource,magusOperation:operation,conversationId:selectedConversationRef.current?.id})}:undefined} prepareUnavailable={nativeDraftUnavailable}/>}
 
      {openRunRecord&&(selectedRecords&&!recordsExecutionAllowed
       ?<RunDetail conversationLink={id=>jobConversationLink('local',id)} sourceScope={JSON.stringify(['worker-source',recordService.sourceId,recordService.generation])} readOnly readRun={readManagedRun} connected={runSourceReady} viewActive={workspacePanelVisible} key={JSON.stringify([selectedRecords.key,recordService.sourceId,recordService.generation,section])} run={openRunRecord} onRefresh={()=>refreshSelectedRecords()} onError={onError}/>
@@ -2217,8 +2218,8 @@ export function App(){
         const visibleTools=pinned?group.tools:group.tools.filter(id=>!pinnedToolIds.includes(id));
         if(!visibleTools.length&&!group.pages.length)return null;
         const links=<div className="tool-directory-grid">
-         {visibleTools.map(id=>{const tool=tools.find(value=>value.id===id)!;return <Tooltip asChild key={id} content={t(tool.description)}>
-          <button type="button" data-control="row" data-testid={'open-tool-'+id} onClick={()=>go('tool:'+id)}><ModuleIcon module={id}/><strong>{t(tool.name)}</strong><ChevronRight size={16} aria-hidden="true"/></button>
+         {visibleTools.map(id=>{const tool=tools.find(value=>value.id===id)!;return <Tooltip asChild key={id} content={id==='magus'?magusText('overview.description'):t(tool.description)}>
+          <button type="button" data-control="row" data-testid={'open-tool-'+id} onClick={()=>go('tool:'+id)}><ModuleIcon module={id}/><strong>{tool.id==='magus'?magusText('overview.title'):t(tool.name)}</strong><ChevronRight size={16} aria-hidden="true"/></button>
          </Tooltip>;})}
          {group.pages.map(id=><button type="button" data-control="row" key={id} data-testid={'open-directory-'+id} onClick={()=>go(id)}><ModuleIcon module={workspaceModule(id)}/><strong>{t(sections.find(value=>value[0]===id)?.[1]||id)}</strong><ChevronRight size={16} aria-hidden="true"/></button>)}
         </div>;
@@ -2296,7 +2297,7 @@ export function App(){
   </div></section></div>
   {guidePage&&guideInfo&&<div className="setup-layer" hidden={!!lesson}><SetupAssistant key={guideResetGeneration.current} info={guideInfo} page={guidePage} settings={settings} resource={computeResource} clusterGuide={clusterGuide} agentBusy={agentBusy} reply={guideReply} onReply={setGuideReply} onPreferences={guidePreferences} onProgress={guideProgress} onConnect={connectFromGuide} onVisit={visitFromGuide}/></div>}
   {toolSetup&&(!toolSetup.conversationId||selectedConversationId===toolSetup.conversationId)&&<div hidden={!!toolSetupReturn}><Modal title={t('配置资源工具')} wide onClose={()=>closeResourceTools()}>
-   <ResourceToolSetup conversationId={selectedConversationId||undefined} key={`${toolSetup.profileId}:${toolSetup.profileVersion}:${toolSetup.taskId||''}`} resourceId={'ssh:'+toolSetup.profileId} profileVersion={toolSetup.profileVersion} resourceName={toolSetup.name} initialRoute={toolSetup.route} temporary={toolSetup.temporary} onBindTemporary={toolSetup.temporary?bindTemporaryTool:undefined} missingTool={toolSetup.missing} newPlanAfter={toolSetup.newPlanAfter} suspended={!!toolSetupReturn} onClose={()=>closeResourceTools(true)} onDiscuss={discussResourceTool} onConfigureTarget={configureResourceToolTarget} onRoute={route=>{setToolSetup(old=>old?.profileId===toolSetup.profileId&&old.profileVersion===toolSetup.profileVersion?{...old,route}:old);if(guidePage&&lesson?.destination==='resource-tools')rememberCluster(toolSetup,'resource-tools',route);}}/>
+   <ResourceToolSetup conversationId={selectedConversationId||undefined} key={`${toolSetup.profileId}:${toolSetup.profileVersion}:${toolSetup.taskId||''}`} resourceId={'ssh:'+toolSetup.profileId} profileVersion={toolSetup.profileVersion} resourceName={toolSetup.name} initialRoute={toolSetup.route} initialMagusOperation={toolSetup.magusOperation} temporary={toolSetup.temporary} onBindTemporary={toolSetup.temporary?bindTemporaryTool:undefined} missingTool={toolSetup.missing} newPlanAfter={toolSetup.newPlanAfter} suspended={!!toolSetupReturn} onClose={()=>closeResourceTools(true)} onDiscuss={discussResourceTool} onConfigureTarget={configureResourceToolTarget} onRoute={route=>{setToolSetup(old=>old?.profileId===toolSetup.profileId&&old.profileVersion===toolSetup.profileVersion?{...old,route}:old);if(guidePage&&lesson?.destination==='resource-tools')rememberCluster(toolSetup,'resource-tools',route);}}/>
   </Modal></div>}
   {deleteTarget&&<ConfirmDialog title={t('删除对话')} target={deleteTarget.name}
    consequence={t('删除此会话及附带流程页面。已提交作业和计算文件保留。')} confirmLabel={t('确认删除')} tone="danger"
@@ -2339,7 +2340,7 @@ export function App(){
      {sections.filter(([id,label])=>matchesCommand(id,label,t(label),...(id==='home'?['tools','tools & resources',t('工具与资源'),'工具与资源']:[]))).map(([id,label,Icon])=><button type="button" data-control="row" key={id} disabled={paletteBlocked} onClick={async()=>{if(await go(id))closePalette();}}><Icon size={17} aria-hidden="true"/>{t(label)}<ChevronRight size={13} aria-hidden="true"/></button>)}
      {allJobs.filter(job=>matchesCommand(job.run.name)).slice(0,8).map(job=><button type="button" data-control="row" key={job.key} disabled={paletteBlocked||!canOpenRecord(job.location)} onClick={()=>{closePalette();void openJob(job,'commands');}}><Activity size={17} aria-hidden="true"/>{job.run.name}<Badge status={job.run.status}/></button>)}
      {conversations.filter(conversation=>conversationMatchesQuery(conversation,paletteSearch)).slice(0,8).map(conversation=><button type="button" data-control="row" key={'conversation:'+conversation.id} disabled={paletteBlocked} onClick={()=>{closePalette();void chooseConversation(conversation);}}><MessageSquare size={17} aria-hidden="true"/>{conversation.name}<ChevronRight size={13} aria-hidden="true"/></button>)}
-     {tools.filter(tool=>matchesCommand(tool.id,tool.name,t(tool.name),...tool.engines)).map(tool=><button type="button" data-control="row" key={'tool:'+tool.id} disabled={paletteBlocked} onClick={async()=>{if(await go('tool:'+tool.id))closePalette();}}><ModuleIcon module={tool.id}/>{t(tool.name)}<ChevronRight size={13} aria-hidden="true"/></button>)}
+     {tools.filter(tool=>matchesCommand(tool.id,tool.name,t(tool.name),...tool.engines)).map(tool=><button type="button" data-control="row" key={'tool:'+tool.id} disabled={paletteBlocked} onClick={async()=>{if(await go('tool:'+tool.id))closePalette();}}><ModuleIcon module={tool.id}/>{tool.id==='magus'?magusText('overview.title'):t(tool.name)}<ChevronRight size={13} aria-hidden="true"/></button>)}
      <WorkbenchImageCommand query={paletteSearch} busy={imageSaving} onDismiss={closePalette} onBusy={setImageSaving} onSaved={setImageReceipt} onError={onError}/>
     </div>{!imageSaving&&fsmEdgesFor('search')}
    </Modal>}
