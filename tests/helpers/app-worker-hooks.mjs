@@ -23,6 +23,7 @@ import {fixtureStateHooks,compileFixtureComponent,fixtureDisclosure,fixtureState
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 const roadmapEvidence=frontendComponentLoader()('frontend/features/workflows/roadmap-tool-evidence.ts');
 const deletionControls=frontendComponentLoader()('frontend/features/conversations/deletion-controls.ts');
+const magusText=frontendComponentLoader()('frontend/ui/magus-text.ts');
 const conversationRow=frontendComponentLoader({
  react:{memo:component=>component},'react/jsx-runtime':{jsx:fixtureStateNode,jsxs:fixtureStateNode},
  '../../ui/Tooltip':{default:'./Tooltip'},'../../ui/i18n':{t:value=>value},
@@ -140,6 +141,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==="../../package.json")return {version:'source-fixture'};
   if(["../api/worker","../api/studio","../ui/presentation/paths","../ui/presentation/engines","../../api/worker"].includes(name))return {invoke,api:(method,target,data,projectScope,expectedSourceId)=>invoke('worker.request',{method,target,data,...projectScope?{projectScope}:{},...expectedSourceId?{expectedSourceId}:{}}),readWorkerStatus:()=>invoke('worker.status'),restoreWorker:owner=>invoke('worker.restore',typeof owner==='string'?{taskId:owner}:owner),engines:[],wslPath:value=>value};
   if(["../ui/i18n","../../ui/i18n"].includes(name))return {t:value=>value,tr:value=>value,getLanguage:()=>'zh-CN',setLanguage:()=>{}};
+  if(["../ui/magus-text","../../ui/magus-text"].includes(name))return magusText;
   return new Proxy({default:'./'+name.split('/').pop()},{get:(target,key)=>target[key]??String(key)});
  };
  const keyListeners=new Set(),module={exports:{}},document={documentElement:{dataset:{},style:{setProperty(){}}},

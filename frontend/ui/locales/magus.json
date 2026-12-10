@@ -108,8 +108,8 @@
       "context": "MAGUS 输入、作业和结果"
     },
     "manifest.help": {
-      "zh": "清单中的相对路径按清单所在目录解析；预览作业时，系统会保存项目有权读取的输入文件副本。",
-      "en": "Resolve relative paths from the manifest directory. The job preview stores copies of project-readable input files.",
+      "zh": "清单中的相对路径按清单所在目录解析；预览作业时，系统会保存项目有权读取的输入文件快照。",
+      "en": "Resolve relative paths from the manifest directory. The job preview stores snapshots of project-readable input files.",
       "context": "MagusProjectManifest.tsx"
     },
     "manifest.path": {
@@ -1643,7 +1643,7 @@
       "context": "ClusterResults.tsx, RunDetail.tsx"
     },
     "copy.6c6c01a3bd07": {
-      "zh": "留空则沿用配置文件设置；实际优先级顺序为：各阶段独立设置 > 命令行参数 > EMT 模板设置。",
+      "zh": "留空则沿用配置文件设置；实际优先级顺序为：EMT 模板设置 > 命令行参数 > 各阶段独立设置。",
       "en": "Leave blank to use the configuration. Stage pressure overrides the command line; the EMT template takes final precedence.",
       "context": "MagusPressure.tsx"
     },
@@ -2198,8 +2198,8 @@
       "context": "MagusKim.tsx, MagusOptimization.tsx"
     },
     "copy.afd55b51dfb8": {
-      "zh": "原生遗传算子配置",
-      "en": "Native genetic operator settings",
+      "zh": "遗传算子配置",
+      "en": "Genetic operator settings",
       "context": "MagusSearchOperators.tsx"
     },
     "copy.b08991312aca": {

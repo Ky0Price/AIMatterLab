@@ -55,6 +55,9 @@ export function frontendComponentLoader(overrides = {}, localStorage) {
    if (name.endsWith('.css')) return {};
    if (!name.startsWith('.')) return require(name);
    const base = path.resolve(path.dirname(absolute), name);
+   if (base.endsWith('.json') && fs.existsSync(base)) {
+    return {default: JSON.parse(fs.readFileSync(base, 'utf8'))};
+   }
    const resolved = [base, base + '.ts', base + '.tsx'].find(candidate => fs.existsSync(candidate));
    if (!resolved) throw Error('Unresolved frontend test import ' + name + ' in ' + absolute);
    return load(resolved);

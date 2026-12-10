@@ -268,7 +268,7 @@ class NativeMagus(unittest.TestCase):
         with self.assertRaises(ValueError):q.binding({**rt,'files':{k:v for k,v in files.items() if k!='pool'}})
         recipe=next(r for r in recipes(Path('/any')) if r['id']==q.RECIPE);self.assertEqual({s['filename'] for s in recipe['inputs'].values()},{'config.yaml','formula-pool.txt',*q.BLOCKS});self.assertEqual(recipe['dependencies'],['bwrap']);self.assertIn('geometry',recipe['test']['outputs']);entry=recipe['source']['executable']
         for scheduler in ['lsf','slurm']:
-            headers=scheduler_headers({'cluster_snapshot':{'scheduler':scheduler},'resources':{'queue':'short','cpus':2,'seconds':71,'memory_mb':512,'gpus':0},'job_name':'molecular','command':['python',entry,q.OP,'6','2','0'],'bound_invocation':{'owner':{'kind':'configuration'},'version':{'tool_executable':entry}}});self.assertFalse(any(l.startswith(('#BSUB -W ','#SBATCH --time=')) for l in headers))
+            headers=scheduler_headers({'cluster_snapshot':{'scheduler':scheduler},'resources':{'queue':'short','cpus':2,'seconds':71,'memory_mb':512,'gpus':0},'walltime_source':'site_default','job_name':'molecular','command':['python',entry,q.OP,'6','2','0'],'bound_invocation':{'owner':{'kind':'configuration'},'version':{'tool_executable':entry}}});self.assertFalse(any(l.startswith(('#BSUB -W ','#SBATCH --time=')) for l in headers))
 
     def test_layer_queue_requires_its_tested_runtime_and_cpu_allocation(self):
         from studio_worker.tools.magus_layer_queue import binding,check,COMPONENTS,RECIPE
@@ -739,9 +739,9 @@ class NativeMagus(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,patch.object(confined.os,'chdir'),patch.object(confined,'accelerator_devices',return_value=['/dev/dxg']),patch.object(confined,'bubblewrap') as wrap,patch.dict(os.environ,{'CUDA_VISIBLE_DEVICES':'0'}):
             d=str(Path(d).resolve());shm=('/explicit/bwrap','a'*64)
             for gpu,joint,extra in ((True,False,()),(False,True,()),(True,True,(d,))):
-                with self.assertRaises(OSError):confined.launch(d,d,'',['/usr/bin/true'],extra,gpu,shm,joint)
+                with self.assertRaises(OSError):confined.launch(d,d,'',['/usr/bin/true'],extra,gpu,private_shm=shm,qe_training=joint)
             with patch.dict(os.environ,{'CUDA_VISIBLE_DEVICES':''}):
-                with self.assertRaises(OSError):confined.launch(d,d,'',['/usr/bin/true'],(),True,shm,True)
+                with self.assertRaises(OSError):confined.launch(d,d,'',['/usr/bin/true'],(),True,private_shm=shm,qe_training=True)
             wrap.assert_not_called()
 
     def test_queue_trainer_requires_registered_program_and_one_allocated_gpu(self):
