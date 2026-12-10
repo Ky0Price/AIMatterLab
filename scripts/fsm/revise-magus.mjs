@@ -24,17 +24,32 @@ export function reviseMagus(graph){
   const setup=needle=>source('features/tools/ResourceToolSetup.tsx',needle);
   const results=needle=>source('features/cluster/ClusterResults.tsx',needle);
   addVariant('app.tool.md','app.tool.magus','MAGUS 结构生成与搜索',
-    '已有的 MAGUS 本地草稿入口、计算与搜索模板，以及所选 SSH 资源的功能与队列入口。',
-    '离线准备输入模板，或在选定的 SSH 资源核对已测试功能、环境和队列；不会隐式安装模型。',page("{id==='magus'?"));
+    '三项能力标签、SSH 计算入口、默认折叠的输入模板和关联任务。',
+    '选择 SSH 资源，或展开高级模板进行离线编辑。',page("{id==='magus'?"));
   for(const from of ['app.home','app.home.resourcesOpen'])add(from,'app.tool.magus','MAGUS 结构生成与搜索','nav','选择工作区首页中的 MAGUS。','打开 MAGUS 页面，保留原生功能和计算器入口。',source('features/workflows/workflow-catalog.mjs',"{id:'magus'"));
   const template=needle=>source('features/tools/MagusDraftTemplates.tsx',needle);
-  addVariant('app.tool.magus','app.magus.template','MAGUS 输入模板','当前会话中的参数、输入路径与模板 JSON。','编辑或导出输入；不会连接或启动作业。',template('data-testid="magus-template-editor"'));
-  for(const label of tools.find(tool=>tool.id==='magus').capabilities)add('app.tool.magus','app.magus.template',label,'nav',
-    '打开 MAGUS 工具页，无需连接作业服务。','编辑输入模板；不会在 Windows 或 WSL 上启动计算。',template('data-testid="magus-draft-actions"'));
-  add('app.tool.magus','app.magus.template','计算器与原生操作模板','nav','用户选择所需模板。','保留计算器与原生参数，不下载模型或更改已登记环境。',template('data-testid="magus-dftb"'));
-  add('app.magus.template','app.magus.template','导出输入模板 JSON','action','已应用 JSON 修改。','下载模板文件，不提交作业。',template('onClick={exportDraft}'));
-  add('app.tool.magus','app.resourceTool','在此资源选择 MAGUS 功能和队列','nav','当前明确选中可用 SSH 资源。',
-    '在该资源打开 MAGUS 配置与科学作业入口，不切换到当前全局服务。',page('data-testid="magus-open-selected-resource"'));
+  const disclosure=page('data-testid="magus-template-disclosure"');
+  addVariant('app.tool.magus','app.magus.templatesOpen','MAGUS · 已展开输入模板','结构生成、计算和搜索；补充用途仍折叠。','选择操作，或收起入口保留草稿。',disclosure);
+  addVariant('app.tool.magus','app.magus.extraTemplates','MAGUS · 分析、校验与维护','按用途分组的选择器及源码声明。','选择用途后准备相应模板。',template('data-testid="magus-extra-templates"'));
+  addVariant('app.tool.magus','app.magus.template','MAGUS 输入模板','当前会话的草稿；计算与搜索各自显示计算器预设。','编辑、导出或收起模板。',template('data-testid="magus-template-editor"'));
+  addVariant('app.tool.magus','app.magus.templateParameters','MAGUS · 模板参数与输入文件','当前操作的结构化参数和输入文件。','编辑模板，不修改 SSH 资源。',template('data-testid="magus-template-parameters"'));
+  addVariant('app.tool.magus','app.magus.templateJson','MAGUS · 原始 JSON','当前草稿的 JSON 编辑区。','应用编辑，再导出模板。',template('data-testid="magus-template-json"'));
+  add('app.tool.magus','app.magus.templatesOpen','准备输入模板（高级）','input','离线或在线均可。','展开三项常用操作和补充模板入口。',disclosure);
+  const opened=['app.magus.templatesOpen','app.magus.extraTemplates','app.magus.template','app.magus.templateParameters','app.magus.templateJson'];
+  for(const from of opened)add(from,'app.tool.magus','准备输入模板（高级）','input','模板区已展开。','收起模板区，保留草稿。',disclosure);
+  add('app.magus.templatesOpen','app.magus.extraTemplates','分析、校验与维护','input','模板区已展开。','显示分组用途及源码声明。',template('data-testid="magus-extra-templates"'));
+  const labels=tools.find(tool=>tool.id==='magus').capabilities;
+  for(const label of labels.slice(0,3))add('app.magus.templatesOpen','app.magus.template',label,'nav','高级模板已展开。','准备所选操作；不会启动计算。',template('data-testid="magus-draft-actions"'));
+  for(const label of labels.slice(3))add('app.magus.extraTemplates','app.magus.template',label,'nav','在用途选择器选中此项并点击「准备模板」。','打开所选操作的离线模板。',template('data-testid="magus-prepare-extra"'));
+  add('app.magus.template','app.magus.template','计算器与原生操作模板','nav','当前模板为计算或搜索。','选中符合当前用途的预设，再点击「载入预设」。',template('data-testid="magus-load-preset"'));
+  add('app.magus.template','app.magus.templateParameters','模板参数与输入文件','input','已准备模板。','显示结构化参数。',template('data-testid="magus-template-parameters"'));
+  add('app.magus.template','app.magus.templateJson','原始 JSON','input','已准备模板。','查看或编辑模板 JSON。',template('data-testid="magus-template-json"'));
+  add('app.magus.templateJson','app.magus.templateJson','应用 JSON','action','已修改原始 JSON。','应用有效编辑；遇到格式错误保留文本。',template("t('应用 JSON')"));
+  for(const from of ['app.magus.template','app.magus.templateParameters','app.magus.templateJson'])add(from,'app.magus.template','导出输入模板 JSON','action','没有未应用的 JSON 修改。','下载模板文件，不提交作业。',template('onClick={exportDraft}'));
+  for(const from of ['app.tool.magus',...opened]){
+    add(from,'ops.resources','选择 SSH 计算资源','nav','未选定可用 SSH 资源。','打开计算资源管理，不连接或提交作业。',page('data-testid="magus-select-resource"'));
+    add(from,'app.resourceTool','在此资源选择 MAGUS 功能和队列','nav','当前明确选中可用 SSH 资源。','打开原资源的配置与科学作业入口。',page('data-testid="magus-open-selected-resource"'));
+  }
   add('app.resourceTool','app.rt.custom','选择此资源的 MAGUS 功能','input','原资源已返回 MAGUS 配方，当前没有其他操作。',
     '选取既有配方，继续核对项目、环境、队列、测试输入和安装步骤。',setup('data-testid="magus-queue-recipe"'));
   addVariant('app.resourceTool','app.magus.draft','MAGUS · 项目科学作业草稿',

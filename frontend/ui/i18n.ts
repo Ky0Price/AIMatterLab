@@ -1,6 +1,22 @@
 import {workflowEnglish} from './workflow-i18n';
 
 const english:Record<string,string> = {
+  "可离线准备输入模板；运行作业时请选择 SSH 计算资源。": "Prepare input templates offline. To run a job, choose an SSH compute resource.",
+  "准备输入模板（高级）": "Prepare input templates (advanced)",
+  "分析、校验与维护": "Analysis, validation and maintenance",
+  "选择用途": "Choose an operation",
+  "分析与结构处理": "Analysis and structure processing",
+  "输入与环境检查": "Input and environment checks",
+  "维护": "Maintenance",
+  "准备模板": "Prepare template",
+  "计算器预设": "Calculator preset",
+  "选择预设": "Choose a preset",
+  "更多预设": "More presets",
+  "载入预设": "Load preset",
+  "模板参数与输入文件": "Template parameters and input files",
+  "用途": "Purpose",
+  "常用": "Common",
+  "原始 JSON": "Raw JSON",
  "MAGUS 输入模板": "MAGUS input templates",
  "内部源码声明": "Internal source declarations",
  "导出输入模板 JSON": "Export input template JSON",

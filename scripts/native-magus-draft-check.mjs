@@ -1,4 +1,4 @@
-// Offline UI regression. Exercise the production workbench, not a mocked worker or engine.
+// Offline regression against the production renderer, not a simulated worker.
 import {prepareNativeConversationCheck,finishNativeToolCheck,runNativeToolCheck,nativeCheckMain} from './native-conversation-check.mjs';
 function harness(config){
  const receipt={schema_version:1,status:'running',version:config.version,scope:'Source Electron production UI, real preload and isolated fresh profile; no connection, provider or science',checks:[],network:[],errors:[]};
@@ -10,20 +10,68 @@ function harness(config){
  });
  watch(async window=>{
   const byId=id=>`[data-testid="${id}"]`,click=selector=>clickNativeToolControl(evaluate,selector);
-  await until('workspace home',()=>evaluate(`!!document.querySelector('[data-testid="open-tool-magus"]')`));
-  record('Production window and isolated profile',{renderer:renderer(window)});
+  async function toggle(id){
+   const selector=JSON.stringify(byId(id));
+   const previous=await evaluate(`document.querySelector(${selector}).open`);
+   await click(byId(id)+' > summary');
+   await until(id+' disclosure',()=>evaluate(`document.querySelector(${selector})?.open===${!previous}`));
+  }
+  const pick=(id,value)=>evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(byId(id))});if(!s.getClientRects().length||![...s.options].some(o=>o.value===${JSON.stringify(value)}))throw Error('Missing visible option');s.value=${JSON.stringify(value)};s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const visible=selector=>evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node?.checkVisibility({visibilityProperty:true}))return false;for(let parent=node.parentElement;parent;parent=parent.parentElement){if(parent.matches('details:not([open])')&&!parent.querySelector(':scope > summary')?.contains(node))return false;}return true;})()`);
+  const options=id=>evaluate(`Array.from(document.querySelector(${JSON.stringify(byId(id))}).options,o=>o.value).filter(Boolean)`);
+  const editor=byId('magus-template-editor'),json=()=>evaluate(`document.querySelector('${editor} textarea.json-input')?.value`);
+  const operation=id=>click(byId('magus-template-magus.'+id));
+  const output=name=>config.receipt.replace(/receipt\.json$/,name);
+  await until('workspace home',()=>visible(byId('open-tool-magus')));
   await click(byId('open-tool-magus'));
-  const buttons=await until('14 editor operations',()=>evaluate(`document.querySelectorAll('[data-testid="magus-draft-actions"] button').length`));assert.equal(buttons,14);
-  await click('button[data-testid="magus-template-magus.calculate"]');
-  const editor=byId('magus-template-editor');await until('calculate input',()=>evaluate(`document.querySelector('${editor} textarea.json-input')?.value.includes('magus.calculate')`));
+  await until('MAGUS summary',()=>visible(byId('magus-select-resource')));
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tool-page .tool-capabilities .tag'),n=>n.textContent)`),['结构生成','结构计算','结构搜索']);
+  assert.equal(await visible(byId('magus-draft-actions')),false);
+  assert.equal(await visible(byId('aimlab-sources-panel')),false);
+  assert.equal(await visible('.tool-task-links button'),true);
+  await click('button[aria-label="切换主题"]');
+  await until('light theme',()=>evaluate(`document.documentElement.dataset.theme==='light'&&getComputedStyle(document.querySelector('.tool-page')).color!==''`));
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  fs.writeFileSync(output('magus-overview.png'),(await window.webContents.capturePage()).toPNG());
+  record('Default summary matches the other tool pages; templates are collapsed',{renderer:renderer(window)});
+
+  await toggle('magus-template-disclosure');
+  assert.equal(await evaluate(`document.querySelectorAll('[data-testid="magus-draft-actions"] button').length`),3);
+  assert.equal(await visible(byId('magus-calculator')),false);
+  await operation('generate');assert.equal(JSON.parse(await json()).engine,'magus.generate');
+  assert.equal(await visible(byId('magus-calculator')),false);
+  await toggle('magus-extra-templates');
+  const extra=await options('magus-extra-operation');assert.equal(extra.length,12);assert.equal(new Set(extra).size,12);
+  await pick('magus-extra-operation','ternary-summary');await click(byId('magus-prepare-extra'));
+  assert.equal(JSON.parse(await json()).parameters.ternary_hull,true);
+  await pick('magus-extra-operation','magus.validate');await click(byId('magus-prepare-extra'));
+  assert.equal(JSON.parse(await json()).engine,'magus.validate');
+  await toggle('aimlab-sources-panel');await until('source declaration controls',()=>visible(byId('aimlab-source-choose')));
+  await toggle('aimlab-sources-panel');await toggle('magus-extra-templates');
+  await operation('search');const search=await options('magus-calculator');assert.equal(search.length,11);assert(search.includes('qe-search')&&!search.includes('dftb'));
+  await pick('magus-calculator','qe-search');await click(byId('magus-load-preset'));
+  assert('inputFold/QE/pw.relax' in JSON.parse(await json()).inputs);
+  await operation('calculate');const calculate=await options('magus-calculator');assert.equal(calculate.length,19);assert(calculate.includes('dftb')&&!calculate.includes('qe-search'));
+  await pick('magus-calculator','dftb');await click(byId('magus-load-preset'));
+  assert('inputFold/TB/C-H.skf' in JSON.parse(await json()).inputs);
+  assert.equal(await visible(`${editor} textarea.json-input`),false);
+  record('3 common operations, 11 additional operations, 25 specialist presets and 6 common preset entries retain their paths');
+
+  await pick('magus-calculator','emt');await click(byId('magus-load-preset'));
+  await toggle('magus-template-parameters');
   await evaluate(`(()=>{const box=[...document.querySelectorAll('${editor} label')].find(l=>l.textContent.includes('使用原生配置入口')).querySelector('input');box.click();})()`);
   const plugins=await until('plugin selector',()=>evaluate(`(()=>{const s=[...document.querySelectorAll('${editor} select')].find(s=>s.options.length===41);return s&&Array.from(s.options,o=>o.value)})()`));assert(plugins.includes('share-trainset')&&plugins.includes('emt'));
-  const text=await evaluate(`document.querySelector('${editor} textarea.json-input').value`);assert.equal(JSON.parse(text).parameters.native_plugin,'emt');record('14 MAGUS operations; 39 calculator names and 2 connectors editable');
-  const output=config.receipt.replace(/receipt\.json$/,'input-template.json');const saved=new Promise((resolve,reject)=>{window.webContents.session.once('will-download',(_event,item)=>{try{assert.equal(item.getFilename(),'magus.calculate.json');item.setSavePath(output);item.once('done',(_event,state)=>state==='completed'?resolve():reject(Error(state)));}catch(e){reject(e);}});});
-  await evaluate(`(()=>{const b=[...document.querySelectorAll('${editor} button')].find(b=>b.textContent.includes('导出输入模板 JSON'));b.click();})()`);await saved;assert.deepEqual(JSON.parse(fs.readFileSync(output)),JSON.parse(text));record('Exported file contains the edited template');
-  assert.equal(await evaluate(`!!document.querySelector('[data-testid="magus-environment-verify"],[data-testid="magus-science-submit"]')`),false);
-  await click(byId('navigate-home'));await click(byId('open-tool-magus'));await until('same session draft',()=>evaluate(`document.querySelector('${editor} textarea.json-input')?.value===${JSON.stringify(text)}`));assert.equal(actionCount,0);record('Editor survives navigation; no worker, SSH connection, run or submission');
+  await toggle('magus-template-json');await until('visible JSON editor',()=>visible(`${editor} textarea.json-input`));
+  const text=await json();assert.equal(JSON.parse(text).parameters.native_plugin,'emt');
+  const saved=new Promise((resolve,reject)=>{window.webContents.session.once('will-download',(_event,item)=>{try{assert.equal(item.getFilename(),'magus.calculate.json');item.setSavePath(output('input-template.json'));item.once('done',(_event,state)=>state==='completed'?resolve():reject(Error(state)));}catch(e){reject(e);}});});
+  await click(`${editor} .magus-template-export`);await saved;assert.deepEqual(JSON.parse(fs.readFileSync(output('input-template.json'))),JSON.parse(text));
+  record('Native 41-option registry remains editable; the JSON download matches the draft');
+  assert.equal(await visible('[data-testid="magus-environment-verify"],[data-testid="magus-science-submit"]'),false);
+  await click(byId('magus-select-resource'));await until('resource management',()=>visible(byId('compute-resource-console')));
+  await click(byId('navigate-home'));await click(byId('open-tool-magus'));
+  assert.equal(await visible(byId('magus-draft-actions')),false);await toggle('magus-template-disclosure');assert.equal(await json(),text);
+  assert.equal(actionCount,0);record('SSH resource button opens management; returning retains the draft without connecting or submitting');
  });save();return import(config.mainUrl).catch(finish);
 }
-export const prepareNativeMagusCheck=options=>finishNativeToolCheck(prepareNativeConversationCheck(options),harness,harnessSha256=>({scope:'Isolated MAGUS authoring and export',harnessSha256}));
+export const prepareNativeMagusCheck=options=>finishNativeToolCheck(prepareNativeConversationCheck(options),harness,harnessSha256=>({scope:'Isolated MAGUS overview, authoring and export',harnessSha256}));
 await nativeCheckMain(import.meta.url,()=>runNativeToolCheck(prepareNativeMagusCheck));

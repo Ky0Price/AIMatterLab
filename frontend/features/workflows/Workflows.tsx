@@ -14,7 +14,6 @@ import {type Plan} from "../../../contracts/workflows/plan.mjs";
 import {invoke} from '../../api/studio';
 import {t} from "../../ui/i18n";
 import Tooltip from '../../ui/Tooltip';
-import AimlabSourcesPanel from '../tools/AimlabSourcesPanel';
 export function TaskCards({onOpen}:{onOpen:(id:string)=>void}){
  return <div className="task-cards" data-testid="task-cards">{tasks.map(task=><button data-control="row" className="task-card" key={task.id} onClick={()=>onOpen(task.id)}><div><GitBranch size={20}/><ArrowUpRight size={15}/></div><h3>{t(task.title)}</h3><p>{t(task.summary)}</p>{task.steps.some(s=>s.required&&s.planned)&&<small>{t('包含待接入的核心能力')}</small>}</button>)}</div>;
 }
@@ -28,11 +27,18 @@ export function ToolPage({id,onTask,onNavigate,onPrepare,magusScope,remoteResour
    <Pin size={15} aria-hidden="true"/>{t('固定到常用工具')}
   </Button>}</div>
   {id==='magus'?<>
-   <MagusDraftTemplates key={magusScope} scope={magusScope||'scratch'}/>
-   <AimlabSourcesPanel/>
-   {remoteResource?<button type="button" className="button primary" data-testid="magus-open-selected-resource" onClick={remoteResource.open}>{t('在此资源选择 MAGUS 功能和队列')} · {remoteResource.name}</button>:<button type="button" className="button" onClick={()=>onNavigate('compute-resources')}>{t('选择 SSH 计算资源')}</button>}
-  </>:<>
-  <Notice compact announce={false}>{t(id==='hamiltonian'?'在任务草稿中选择输入文件。训练、评估、重构的 prediction 分别为 0、1、2。':tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice>
+    <Notice compact announce={false}>{t('可离线准备输入模板；运行作业时请选择 SSH 计算资源。')}</Notice>
+    <div className="tool-capabilities">{tool.capabilities.slice(0,3).map(value=><span className="tag" key={value}>{t(value)}</span>)}</div>
+    <div className="button-row">
+     {remoteResource
+      ? <Button variant="primary" data-testid="magus-open-selected-resource" onClick={remoteResource.open}>{t('在此资源选择 MAGUS 功能和队列')} · {remoteResource.name}</Button>
+      : <Button variant="primary" data-testid="magus-select-resource" onClick={()=>onNavigate('compute-resources')}>{t('选择 SSH 计算资源')}</Button>}
+    </div>
+    <Disclosure className="tool-direct magus-template-disclosure" data-testid="magus-template-disclosure" summary={t('准备输入模板（高级）')}>
+     <MagusDraftTemplates key={magusScope} scope={magusScope||'scratch'}/>
+    </Disclosure>
+   </>:<>
+   <Notice compact announce={false}>{t(id==='hamiltonian'?'在任务草稿中选择输入文件。训练、评估、重构的 prediction 分别为 0、1、2。':tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice>
   {id!=='hamiltonian'&&<div className="tool-capabilities">{tool.capabilities.map(value=><span className="tag" key={value}>{t(value)}</span>)}</div>}
   {(tool.page!==id||['training','assets'].includes(id))&&<div className="button-row"><Button onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</Button></div>}
   {id==='hamiltonian'?<div className="button-row">{tool.engines.map((engine,index)=><Button key={engine} data-testid={'prepare-engine-'+engine} disabled={!!prepareUnavailable} disabledReason={prepareUnavailable} onClick={()=>onPrepare(engine)}>{t(tool.capabilities[index])}</Button>)}</div>:

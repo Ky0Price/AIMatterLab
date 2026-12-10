@@ -156,6 +156,39 @@
     flex-wrap: wrap;
   }
 
+  .magus-template-disclosure {
+    margin-block-end: var(--space-5);
+  }
+
+  .magus-templates {
+    display: grid;
+    gap: var(--space-4);
+    padding-block: var(--space-3);
+  }
+
+  .magus-template-picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-3);
+    margin-block: var(--space-3);
+  }
+
+  .magus-template-picker .aml-field {
+    flex: 1 1 16em;
+  }
+
+  .magus-preset-hint {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--muted);
+  }
+
+  .magus-editor-section + .magus-editor-section,
+  .magus-template-export {
+    margin-block-start: var(--space-4);
+  }
+
   .tool-task-links {
     display: flex;
     flex-direction: column;
