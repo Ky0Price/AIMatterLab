@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 只编辑普通草稿时，不再为折叠或离开的工作区管理面板读取项目状态和列表；可以手动展开恢复，也可以从原作业重新打开冻结历史。[修复与验证范围](docs/releases/unreleased-draft-panel-reads.md)
 - 恢复草稿项目时，如果这项任务已有整图提交尝试、派发认领或执行记录，保留原项目，不因还没有节点作业号而改绑。[修复与验证范围](docs/releases/unreleased-draft-original-project.md)
 - 定位草稿参数、会话消息、规划记录或 pyGAS 缺项时，只滚动对应面板，保留目标焦点，不把工作台标题栏和侧栏带出窗口。[修复与验证范围](docs/releases/unreleased-pane-navigation.md)
 

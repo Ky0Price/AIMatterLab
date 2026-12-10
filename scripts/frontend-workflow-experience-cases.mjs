@@ -2,6 +2,7 @@ import {selectFixtureConversation} from './fixtures/frontend-conversation.mjs';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {writeFile} from 'node:fs/promises';
 import {checkGenerated} from '../tests/helpers/historical-properties.mjs';
 import {expectPaneLocation,outerScrollRoom,panePosition} from './fixtures/pane-navigation.mjs';
 
@@ -183,6 +184,79 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='workflow-requirements');
   assert.match(await modules.locator('.workflow-requirements[open]').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
+ });
+ for(const [engine,pinned] of [['hotpp.train',false],['nep.train',true]])await check('workflow-experience-draft-management-on-demand-'+engine,async page=>{
+  const group={id:'fixture-training-tools',version:'a'.repeat(64)},id='draft-'+engine;
+  await page.evaluate(async({id,engine,group,pinned})=>{
+   const {default:Task}=await import('/frontend/features/workflows/AgentTaskPage.tsx');
+   const nodes=['prepare','train'].map(id=>({id,tool:engine,label:id,inputs:[],outputs:[]}));
+   let task={id,provider:'codex',threadId:'thread-'+id,name:engine,workflowVersion:2,updatedAt:100,parameterRevision:1,
+    parameters:{engine,epochs:8},steps:[{id:'train',title:'训练参数',tool:engine,fields:[{key:'epochs',label:'轮数',type:'integer',required:true}]}],artifacts:[],
+    ...(pinned?{roadmap:{schema_version:1,resources:[],inputs:[],outputs:[],steps:nodes,tool_group:group}}:{projectId:'original-project'})};
+   const props={runSourceScope:'fixture-service',projectSource:pinned?undefined:'fixture-ssh',worker:true,viewActive:true,key:id};
+   const calls=window.draftIpc=[];
+   window.studio.invoke=async(method,data)=>{
+    calls.push({method,data});
+    if(method==='tools.groups.read'&&data.id===group.id&&data.version===group.version){
+     const definition={steps:[{id:'prepare'},{id:'train',depends_on:['prepare']}]};
+     return {...group,has_frozen_version:true,definition,definition_text:JSON.stringify(definition)};
+    }
+    if(method==='task.toolDisplay'&&data.taskId===id)return {taskId:id,updatedAt:task.updatedAt,steps:[]};
+    if(method==='workspace.list'&&data.taskId===id)return {status:'ready',taskId:id,workspaces:[]};
+    if(method==='workspace.projectStatus'&&data.taskId===id)return {access:'project_missing',epoch:1,revision:task.updatedAt,targets:[{id:'another-project',name:'Fixture project',authoringOnly:true}]};
+    if(method==='task.edit'&&data.id===id){task={...task,parameters:{...task.parameters,...data.changes},parameterRevision:task.parameterRevision+1,updatedAt:task.updatedAt+1};return structuredClone(task);}
+    throw Error('Unexpected draft IPC '+method);
+   };
+   window.showDraft=patch=>{Object.assign(props,patch);window.renderWithProviders(React.createElement('div',{hidden:!props.viewActive},React.createElement(Task,{...props,task,environments:[],onError:error=>{throw error;},onRefresh(){}})));};
+   window.showDraft({});
+  },{id,engine,group,pinned});
+  const entry=page.getByTestId('workflow-workspace-entry'),summary=entry.locator(':scope > summary'),panel=page.getByTestId('workspace-choice');
+  const field=page.locator('[data-field="epochs"] input'),card=page.locator('[data-task-step="train"] .visual-step-heading');
+  const calls=()=>page.evaluate(()=>window.draftIpc),observations={};
+  async function phase(label){
+   // Wait for the retained renderer's effects as well as the native details toggle task.
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+   const log=await calls();observations[label]=log.map(({method})=>method);
+   return log.filter(({method})=>!['task.toolDisplay','task.edit','tools.groups.read'].includes(method));
+  }
+  await summary.waitFor();
+  const order=page.locator('path[data-edge-kind="order"][data-edge-from="step:prepare"][data-edge-to="step:train"]');
+  if(pinned)await order.waitFor({state:'attached'}); // This edge comes only from the frozen group reply.
+  assert.deepEqual(await phase('ordinary draft'),[]);
+  assert.equal(await panel.count(),0);
+  assert.deepEqual((await calls()).filter(c=>c.method==='tools.groups.read').map(c=>c.data),pinned?[group]:[]);
+  // Edit with the service offline, then remount from just the acknowledged synthetic draft.
+  await page.evaluate(()=>window.showDraft({worker:false}));await page.getByTestId('workflow-offline').waitFor();
+  await card.click();await field.fill('17');await page.waitForFunction(()=>window.draftIpc.some(c=>c.method==='task.edit'));
+  assert.deepEqual(await phase('offline field saved'),[]);
+  assert.equal(await field.evaluate(el=>el===document.activeElement),true);
+  await page.evaluate(()=>window.showDraft({worker:true,key:'reopened'}));await card.click();
+  assert.equal(await field.inputValue(),'17');
+  assert.deepEqual(await phase('reopened after edit'),[]);
+  await summary.press('Enter');await panel.waitFor();
+  await panel.getByTestId('workspace-list-state').filter({hasText:'工作区列表已读取'}).waitFor({state:'attached'});
+  if(!pinned){
+   await panel.getByLabel('恢复到当前服务的项目').selectOption('another-project');
+   await panel.getByRole('button',{name:'恢复草稿关联'}).click();
+   await panel.getByTestId('workspace-project-confirm').getByRole('button',{name:'取消'}).click();
+  }
+  const first=(pinned?['workspace.list']:['workspace.projectStatus','workspace.list']).map(method=>({method,data:{taskId:id}}));
+  const sorted=rows=>rows.slice().sort((a,b)=>a.method.localeCompare(b.method));
+  assert.deepEqual(sorted(await phase('explicit open')),sorted(first));
+  await summary.press('Enter');await panel.waitFor({state:'detached'});
+  await page.evaluate(()=>window.showDraft({projectSource:'changed-while-closed'}));
+  assert.deepEqual(sorted(await phase('closed after source change')),sorted(first));
+  await summary.press('Enter');await panel.waitFor();
+  await panel.getByTestId('workspace-list-state').filter({hasText:'工作区列表已读取'}).waitFor({state:'attached'});
+  await page.evaluate(()=>window.showDraft({viewActive:false}));await panel.waitFor({state:'detached'});
+  const beforeReturn=await phase('left while open');
+  await page.evaluate(()=>window.showDraft({viewActive:true}));await summary.waitFor();
+  assert.deepEqual(await phase('returned to retained draft'),beforeReturn);
+  assert.equal(await panel.count(),0);assert.equal(await entry.evaluate(el=>el.open),false);
+  assert.deepEqual(sorted(beforeReturn),sorted([...first,...first]));
+  assert.deepEqual((await calls()).filter(c=>c.method==='task.edit'),[{method:'task.edit',data:{id,changes:{epochs:17}}}]);
+  assert((await calls()).filter(c=>c.method==='tools.groups.read').every(c=>pinned&&c.data.id===group.id&&c.data.version===group.version));
+  await writeFile(path.join(out,'draft-ipc-'+engine+'.json'),JSON.stringify({engine,observations,calls:await calls()},null,2));
  });
  await check('workflow-experience-hotpp-pane-navigation',async page=>{
   await page.setViewportSize({width:1366,height:768});

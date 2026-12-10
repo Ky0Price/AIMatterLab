@@ -91,7 +91,7 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
  const [toolEvidence,setToolEvidence]=useState<{key:string;steps:Record<string,ToolEvidence>}|null>(null);
  const groupId=task.roadmap?.tool_group?.id,groupVersion=task.roadmap?.tool_group?.version;
  const [boundGroup,setBoundGroup]=useState<ToolGroupRecord>();
- const [historyOpen,setHistoryOpen]=useState(false),[historyOpened,setHistoryOpened]=useState(false),[workspaceOpened,setWorkspaceOpened]=useState(false);
+ const [historyOpen,setHistoryOpen]=useState(false),[historyOpened,setHistoryOpened]=useState(false);
  const [toolDisplay,setToolDisplay]=useState<{scope:string;receipt:TaskToolDisplayReceipt}>();
  const scienceRoadmap=executionRoadmap(task.roadmap),hasDeclaredTool=!!groupVersion||Array.isArray(task.steps)&&task.steps.some((step:TaskStep)=>step?.tool_function);
  const displayScope=hasDeclaredTool?JSON.stringify([nativeOwner,service,task.steps,scienceRoadmap]):'';
@@ -106,11 +106,11 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
   return()=>{active=false;};
  },[task.id,task.updatedAt,viewActive,displayScope,toolSetupRevision]);
  useEffect(()=>{
-  if(!groupId||!groupVersion)return;
+  if(!viewActive||!groupId||!groupVersion)return;
   let current=true;
   void toolGroups.read(groupId,groupVersion).then(record=>{if(current)setBoundGroup(record);},()=>{if(current)setBoundGroup(undefined);});
   return ()=>{current=false;};
- },[groupId,groupVersion]);
+ },[viewActive,groupId,groupVersion]);
  const compositionOwner=task.id+':'+(task.composition?.graphPath||'auto'),hasComposition=taskHasComposition(task);
  const clusterRoadmap=task.deployment?.config?.target==='cluster'&&taskWorkerSource(task)?.binding.kind==='ssh';
  const noGraphPlanning=task.workflowVersion===2&&task.parameters?.engine==='pygas.build'&&typeof task.threadId==='string'&&!!task.threadId.trim()&&!hasComposition&&Array.isArray(task.parameters.files)&&task.parameters.files.length===0&&!task.inputBinding&&!(task.artifacts||[]).length;
@@ -197,7 +197,7 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
  const latestArtifact=runArtifacts.at(-1);
  const artifact=latestArtifact&&typeof latestArtifact.id==='string'&&latestArtifact.id&&
   runArtifacts.filter((entry:any)=>entry.id===latestArtifact.id&&entry.kind===latestArtifact.kind).length===1?latestArtifact:undefined;
- useEffect(()=>{setOpen({});setGraphSelection(undefined);setListGroup(undefined);setGroupDetails('');setBatches({owner,service,values:{}});setWorkspaceOpened(false);setHistoryOpen(false);setHistoryOpened(false);},[task.id]);
+ useEffect(()=>{setOpen({});setGraphSelection(undefined);setListGroup(undefined);setGroupDetails('');setBatches({owner,service,values:{}});setHistoryOpen(false);setHistoryOpened(false);},[task.id]);
  useEffect(()=>{setParameters(foreignPending()?task.parameters||{}:outbox.apply(task.parameters||{}));setSaveError(outbox.pendingCount>0);},[task.id,task.updatedAt,owner,service]);
  const savedRunSource=observedTask.workerSourceId;
  const originalRunSource=typeof savedRunSource==='string'&&/^[a-f0-9]{64}$/.test(savedRunSource)?savedRunSource:undefined;
@@ -389,21 +389,30 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
  const visibleSteps=moduleSteps.filter(step=>(!onlyMissing||step.fields.some(field=>fieldMissing(field,parameters)))&&stepMatchesQuery(step,parameters,query));
  const missingTargets=workflowMissingTargets(steps,parameters);
  const originalFocus=viewActive&&toolWorkflowFocus?.task_id===task.id?toolWorkflowFocus:undefined;
- const workspaceFocus=originalFocus&&!originalFocus.roadmap?originalFocus:undefined;
+ const workspaceRequest=originalFocus&&!originalFocus.roadmap?originalFocus:undefined;
  const roadmapHistoryScope=JSON.stringify([historyScope,task.id,task.provider,task.threadId,taskWorkerSource(task),task.workspace?.id,task.workspace?.root,runSourceScope]);
+ const workspaceView=useMemo(()=>({key:JSON.stringify([viewActive,nativeOwner,service,historyScope])}),[viewActive,nativeOwner,service,historyScope]);
+ const workspaceViewRef=useRef(workspaceView);
+ workspaceViewRef.current=workspaceView;
+ const [workspaceEntry,setWorkspaceEntry]=useState<{view:typeof workspaceView;nonce?:ToolWorkflowFocus['nonce']}>();
+ const workspaceOpen=viewActive&&workspaceEntry?.view===workspaceView;
+ const workspaceFocus=workspaceOpen&&workspaceEntry?.nonce!==undefined&&workspaceEntry.nonce===workspaceRequest?.nonce?workspaceRequest:undefined;
+ const lastWorkspaceNonce=useRef<ToolWorkflowFocus['nonce']|undefined>(undefined);
  function reveal(element:HTMLElement){
   for(let owner:HTMLElement|null=element;owner&&owner!==pageRef.current;owner=owner.parentElement){
    if(owner instanceof HTMLDetailsElement)owner.open=true;
   }
  }
  useEffect(()=>{
-  if(!workspaceFocus?.nonce)return;
+  const nonce=workspaceRequest?.nonce;
+  if(!viewActive||!nonce||lastWorkspaceNonce.current===nonce||workspaceViewRef.current!==workspaceView)return;
   const section=pageRef.current?.querySelector<HTMLElement>('[data-testid="workflow-workspace-entry"]');
   if(!section)return;
-  reveal(section);setWorkspaceOpened(true);
+  lastWorkspaceNonce.current=nonce;
+  setWorkspaceEntry({view:workspaceView,nonce});reveal(section);
   const summary=section.querySelector<HTMLElement>(':scope > summary');
   if(section.getClientRects().length&&summary){summary.scrollIntoView({block:'nearest'});summary.focus({preventScroll:true});}
- },[workspaceFocus?.nonce]);
+ },[workspaceRequest?.nonce,workspaceView,viewActive]);
  function locateField(stepId:string,key:string){
   const page=pageRef.current;
   setGraphSelection(undefined);setListGroup(undefined);setOnlyMissing(false);setQuery('');setOpen(old=>({...old,[stepId]:true}));
@@ -551,8 +560,12 @@ export default function AgentTaskPage({worker:observedWorker,runSourceScope,proj
 
  {(buildStageEditable||stageDrafts.includes('pygas.build'))&&<Disclosure className="workflow-native-stage" summary={<>{t('计算阶段与原生参数')}</>}><TaskStageEditor taskId={task.id} revision={task.parameterRevision||0} workerReady={worker} recoveryOnly={!buildStageEditable} disabled={buildStageEditable&&compositionUnsaved||busy||saving||saveError||state.locked} api={taskStageApi} onSaved={onRefresh}/></Disclosure>}
  {(task.workflowVersion===2&&(task.customCv?.id||importAsset)||retainedConsumer)&&<Disclosure className="consumer-stage-entry" summary={<>{t(task.customCv?.id||retainedConsumer?'采用实际构建产物，进入验证或原生采样':'补充输入文件')}</>}>{consumerStageEditable&&<ConsumerArtifactPicker taskId={task.id} revision={task.parameterRevision||0} workerReady={worker} disabled={compositionUnsaved||busy||saving||saveError||state.locked} language={getLanguage()} api={consumerArtifactApi} onAdopted={async()=>{await onRefresh();}}/>}{(consumerStageEditable||retainedConsumer)&&<ConsumerStageEditor taskId={task.id} revision={task.parameterRevision||0} workerReady={worker} recoveryOnly={!consumerStageEditable} disabled={consumerStageEditable&&compositionUnsaved||busy||saving||saveError||state.locked} language={getLanguage()} api={consumerStageApi} onSaved={onRefresh}/>} {importAsset&&<Button type="button"  disabled={compositionUnsaved||busy||saving||saveError||state.locked} onClick={()=>void importSupplementalFile().catch(onError)}>{t(task.customCv?.id?'导入消费端势模型或验证历史':'补充输入文件')}</Button>}</Disclosure>}
- {task.workflowVersion===2&&<Disclosure variant="section" className="workflow-secondary" data-testid="workflow-workspace-entry" forceOpen={!!workspaceFocus} summary={t('工作区与工具组')} onToggle={event=>{if(event.currentTarget.open)setWorkspaceOpened(true);}}>
-   {(workspaceOpened||workspaceFocus||!!projectSource||!!groupVersion)&&<WorkspacePanel projectSource={viewActive&&!sourceUnavailable?projectSource:undefined} onRecovered={onProjectRecovered} toolWorkflowFocus={workspaceFocus} historyScope={roadmapHistoryScope} task={task} worker={worker} busy={busy||saving||navigationBusy} onRefresh={onRefresh} onError={onError} onFrozenGroup={setFrozenGroup}/>}
+ {task.workflowVersion===2&&<Disclosure key={workspaceView.key} variant="section" className="workflow-secondary" data-testid="workflow-workspace-entry" open={workspaceOpen} summary={t('工作区与工具组')} onToggle={event=>{
+   if(event.target!==event.currentTarget||!viewActive||workspaceViewRef.current!==workspaceView||!pageRef.current?.contains(event.currentTarget))return;
+   const opened=event.currentTarget.open;
+   setWorkspaceEntry(current=>opened?(current?.view===workspaceView?current:{view:workspaceView}):current?.view===workspaceView?undefined:current);
+  }}>
+   {workspaceOpen&&<WorkspacePanel projectSource={viewActive&&!sourceUnavailable?projectSource:undefined} onRecovered={onProjectRecovered} toolWorkflowFocus={workspaceFocus} historyScope={roadmapHistoryScope} task={task} worker={worker} busy={busy||saving||navigationBusy} onRefresh={onRefresh} onError={onError} onFrozenGroup={setFrozenGroup}/>}
   </Disclosure>}
 
  {filePreview&&<section className="card task-input-preview" data-testid="task-input-preview" aria-label={t('实际文件预览')} aria-busy={!!filePreview.loading}><div className="file-preview-heading"><h3>{t('实际文件预览')} · {filePreview.path.split(/[\\/]/).at(-1)}</h3><Button  onClick={()=>{previewSequence.current++;setFilePreview(null);}}>{t('关闭预览')}</Button></div><Disclosure summary={<>{t('完整路径')}</>}><p className="mono">{filePreview.value?.path||filePreview.path}</p></Disclosure>{filePreview.loading?<LoadingState label={t('读取实际文件中…')}/>:filePreview.error?<ErrorState title={t('文件尚未读取')} retained={t('本地修改仍保留。')} details={<pre>{filePreview.error}</pre>} action={<Button disabled={!worker} onClick={()=>void previewFile(filePreview.path)}>{t('重新读取')}</Button>}/>:filePreview.value&&<><p className="file-preview-identity">SHA256 · {filePreview.value.sha256} · {filePreview.value.size} bytes</p>{filePreview.value.reason&&<p>{filePreview.value.reason}</p>}{filePreview.value.binary?<p>{t('二进制文件，仅展示实际路径、大小与哈希。')}</p>:<><pre tabIndex={0} onMouseUp={e=>setEvidenceRange(evidencePreSelection(e.currentTarget))}>{filePreview.value.text??t('尚无可预览文本')}</pre>{filePreview.value.text&&<EvidenceSelection source={{kind:'taskInput',taskId:task.id,path:filePreview.path}} text={filePreview.value.text} range={evidenceRange}/>}</>}{filePreview.value.truncated&&<p>{t('文本已截断，仅预览文件开头。')}</p>}<p className="muted">{t('读取文件不代表构建、运行或科学验证通过。')}</p></>}</section>}

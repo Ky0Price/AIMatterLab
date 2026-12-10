@@ -44,9 +44,9 @@ async function mountHistory(page,value,group){
   const context={task_id:taskId,source_id:sourceId,workspace_id:workspaceId,owner_key:'audit-owner',worker_binding:binding,groups:[],configurations:[],creations:[],
    workflows:[{schema_version:1,execution_id:execution.id,task_id:taskId,workspace_id:workspaceId,workflow_id:workflow.id,
     name:workflow.name,group_id:group.id,group_version:group.version,target:execution.target,worker_binding:binding,created_at:1,last_revision:1,snapshot_sha256:execution.snapshot_sha256}]};
-  const audit=window.workToolHistory={calls:[],status:'running',readUnavailable:true,groupUnavailable:true,rejectNextStatus:false};
+  const audit=window.workToolHistory={calls:[],workspaceReads:[],status:'running',readUnavailable:true,groupUnavailable:true,rejectNextStatus:false};
   window.studio.invoke=async(method,request)=>{
-   if(method==='workspace.list')return {status:'ready',taskId,workspaces:[]};
+   if(method==='workspace.list'){audit.workspaceReads.push(request);return {status:'ready',taskId,workspaces:[]};}
    if(!/^tools\.(?:workflows|groups)\./.test(method))return fallback(method,request);
    audit.calls.push({method,request});
    if(method==='tools.workflows.locateRun')return structuredClone(location);
@@ -76,10 +76,11 @@ async function mountHistory(page,value,group){
    const onError=error=>{throw error;};
    const {focus,open}=useToolWorkflowNavigation({mounted,selected,selectionSequence,navigationSequence,conversations:[conversation],
     chooseConversation:()=>{throw Error('Same source must not switch conversation');},onOpen:()=>setView('history'),onError});
-   return view==='run'?React.createElement(RunDetail,{run,sourceScope:JSON.stringify(['worker-source',sourceId]),workflowOrigin:{sourceId},connected:false,onError,onRefresh(){},onOpenWorkflow:open}):
-    React.createElement(React.Fragment,null,
-     view==='draft'&&React.createElement('button',{onClick:()=>setView('run')},'打开示例原作业'),
-     React.createElement(Task,{task,worker:true,runSourceScope:'historical-fixture',environments:[],theme:'light',toolWorkflowFocus:focus,onError,onRefresh(){}}));
+   return React.createElement(React.Fragment,null,
+    view==='run'?React.createElement(RunDetail,{run,sourceScope:JSON.stringify(['worker-source',sourceId]),workflowOrigin:{sourceId},connected:false,onError,onRefresh(){},onOpenWorkflow:open}):
+     React.createElement('button',{onClick:()=>setView('run')},'打开示例原作业'),
+    view==='run'&&React.createElement('button',{onClick:()=>setView('draft')},'只回到草稿'),
+    React.createElement('div',{hidden:view==='run'},React.createElement(Task,{task,worker:true,viewActive:view!=='run',runSourceScope:'historical-fixture',environments:[],theme:'light',toolWorkflowFocus:focus,onError,onRefresh(){}})));
   }
   window.renderWithProviders(React.createElement(Fixture));
  },{value,group,stepId,taskId,workspaceId,runId,binding:workerBinding,sourceId});
@@ -177,5 +178,19 @@ export async function workToolGroupFaults({check}){
   assert.deepEqual((await calls()).filter(call=>call.method==='tools.workflows.read').map(call=>call.request),[reference,reference]);
   assert((await calls()).every(({method})=>['tools.workflows.locateRun','tools.workflows.context','tools.workflows.read','tools.workflows.status','tools.groups.read'].includes(method)));
   assert.equal(await panel.locator('[data-testid="tool-workflow-creation"], [data-testid="tool-group-draft"], [data-testid^="tool-step-prepare-"], [data-testid^="tool-step-execute-"]').count(),0);
+  const summary=workspace.locator(':scope > summary'),runButton=page.getByRole('button',{name:'打开示例原作业',exact:true});
+  const requests=()=>page.evaluate(()=>({history:window.workToolHistory.calls,management:window.workToolHistory.workspaceReads}));
+  const observed=await requests();
+  await summary.press('Enter');await panel.waitFor({state:'detached'});
+  await runButton.click();await page.getByRole('button',{name:'只回到草稿'}).click();
+  await summary.waitFor();await page.clock.runFor(3000);
+  assert.equal(await workspace.evaluate(el=>el.open),false);
+  assert.equal(await panel.count(),0);assert.deepEqual(await requests(),observed,'A retained old focus must not restart history or management reads');
+  await runButton.click();await page.getByTestId('open-tool-workflow-step').press('Enter');
+  await step.waitFor();await page.waitForFunction(id=>document.activeElement?.id===id,'tool-flow-step-'+sample.execution.id+'-'+stepId);
+  const again=(await calls()).slice(observed.history.length);
+  assert.deepEqual(again.filter(c=>c.method==='tools.workflows.read').map(c=>c.request),[reference]);
+  assert.deepEqual(again.filter(c=>c.method==='tools.groups.read').map(c=>c.request),[{id:group.id,version:group.version}]);
+  assert(again.every(({method})=>['tools.workflows.locateRun','tools.workflows.context','tools.workflows.read','tools.groups.read'].includes(method)));
  });
 }

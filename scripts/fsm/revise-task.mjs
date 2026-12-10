@@ -25,7 +25,7 @@ function reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskP
     can:'只读核对来源或关闭详情。标为待确认的输入或目标可向原会话草稿加入确认文字；只有可编辑的工具步骤提供依赖与组件编辑。',src:diagram('className="roadmap-detail-heading"')});
   dropCases((c,e)=>['流程图节点 / 查看流程图','收起计算流程图','展开计算流程图','点击节点','定位参数','在对话中确认','关闭节点详情'].includes(e.button)&&[task,roadmap,compact,node].includes(c.fromVariant));
   for(const [to,mode] of [[roadmap,'放大'],[compact,'紧凑']])link(task,to,'auto','显示计算流程图',
-    '打开已有节点的流程；按视口或上次选择显示'+mode+'视图。','图在模块列表上方；不编辑或执行。',diagramRoot);
+    '打开已有节点的流程；按视口或上次选择显示'+mode+'视图。','图在模块列表上方；绑定工具组时按指定标识和版本读取图依赖，不打开管理区、不编辑或执行。',diagramRoot,[page('toolGroups.read(groupId,groupVersion)')]);
   const size=diagram('data-testid="roadmap-size-toggle"'),resize=diagram('data-testid="roadmap-resize"');
   link(roadmap,compact,'input','收起计算流程图','当前图是放大视图。','减少图占用的高度，保留节点和组。',size);
   link(compact,roadmap,'input','展开计算流程图','当前图是紧凑视图。','放大同一张图。',size);
@@ -124,7 +124,7 @@ function reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskP
   link(group,group,'action','确认并保存所列字段','保存前的只读核对发现原草稿或所选字段已变化。',
     '完成 0 项，不尝试所列字段；核对后才可重新预览。',batchSave,[page('草稿已变化：已完成 0 项')]);
 
-  revise(task,{see:'流程图与模块列表共享两级调用参数。列表卡折叠时预览一级参数；选择图中工具或语义组后在图下展开。',
+  revise(task,{see:'流程图与模块列表共享两级调用参数。列表卡折叠时预览一级参数；选择图中工具或语义组后在图下展开。普通草稿不因项目来源或已绑定的工具组而读取管理区；可见流程图仍可读取绑定的准确组版本。',
     can:'编辑原字段、定位缺项或查看实际文件；复核是独立的可选操作，运行和历史核对各有入口。',src:page('className="workflow-modules"')});
   revise('work.task_inputs_needed',{see:'模块标出缺项或待确认事项；无法确认的输入来源不作推断。',
     can:'定位到实际字段，或展开步骤核对文件用途及参数。',src:page('function locateMissing(')});
@@ -475,9 +475,14 @@ export function reviseTask(graph) {
   }
   for (const [oldLabel,newLabel,marker] of [['按流程图执行','执行整张流程图','<RoadmapExecutionPanel '],['本地人工复核 · 不发送模型','人工核对输入（不发给模型）','data-testid="open-local-review"'],['复核','让 Agent 复核','data-testid="review-workflow"'],['配置部署','配置当前任务运行','data-testid="open-deployment"'],['执行','执行当前任务','data-testid="execute-workflow"']]) rename('work.task',oldLabel,newLabel,anchor(files.task,marker));
   rename('work.local_receipt','配置部署','配置当前任务运行',anchor(files.task,'data-testid="open-deployment"'));
-  for(const [label,marker] of [['复核输入','data-testid="workflow-review-entry"'],['部署与运行','data-testid="workflow-run-entry"'],['工作区与工具组','data-testid="workflow-workspace-entry"']]){
+  for(const [label,marker] of [['复核输入','data-testid="workflow-review-entry"'],['部署与运行','data-testid="workflow-run-entry"']]){
     link('work.task','work.task','input',label,'当前流程提供对应的次级入口。','在参数卡之外按需展开或收起，不准备或运行计算。',anchor(files.task,marker));
   }
+  const workspaceEntry=anchor(files.task,'data-testid="workflow-workspace-entry"');
+  link('work.task','work.workspace','input','工作区与工具组','在当前流程草稿中手动展开该入口。',
+    '按原来源和连接状态读取项目状态及工作区列表；可在这里核对项目恢复，不自动改绑、导入或派发。',workspaceEntry,[anchor(files.task,'<WorkspacePanel ')]);
+  link('work.workspace','work.task','close','工作区与工具组','收起已打开的入口。',
+    '停止管理区读取，保留草稿。切页再返回不会仅因先前展开而重新读取。',workspaceEntry);
   rename('work.deploy','保存部署','仅保存运行设置',src('deploy',174));
   rename('work.deploy','准备提交草稿','准备输入快照',src('deploy',189));
   const save=state('work.deploy').edges.find(e=>e.button==='仅保存运行设置');
