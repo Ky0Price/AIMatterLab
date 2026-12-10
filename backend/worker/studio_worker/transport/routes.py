@@ -196,6 +196,9 @@ def dispatch(service, method, path, data, admin=False):
             value["local_compute_schema"] = 1
             value["managed_schedule_takeover_schema"] = 1
             value["run_action_revision_schema"] = 1
+            from studio_worker.compute import cluster_input_revision, cluster_module_config
+            value['cluster_input_revision_schema'] = cluster_input_revision.SCHEMA
+            value['cluster_module_config_revision_schema'] = cluster_module_config.SCHEMA
             value["roadmap_execution_schema"]=1
             value["job_record_schema"]=JOB_RECORD_SCHEMA
             value["job_activity_schema"]=1
@@ -444,7 +447,7 @@ def dispatch(service, method, path, data, admin=False):
     if path=="/api/cluster/draft":
         return service.clusters.draft(data)
     if path=="/api/cluster/input":
-        return service.clusters.input_file(data["run_id"],data["name"])
+        return service.clusters.input_file(data["run_id"],data["name"],revision_advice=admin)
     if path=="/api/cluster/collect":
         return service.clusters.collect(data["run_id"],data.get("names"))
     if path=="/api/cluster/result":

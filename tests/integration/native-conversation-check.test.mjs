@@ -139,6 +139,40 @@ test('preload source binding must come from the actual single main BrowserWindow
  assert.throws(()=>mainPreloadBinding(source.replace("path.join(here,'preload.cjs')","path.join(here,'other.cjs')")));assert.throws(()=>mainPreloadBinding(source.replace("new BrowserWindow({webPreferences:","new BrowserWindow({...unreviewed,webPreferences:")));assert.throws(()=>mainPreloadBinding(source.replace('path.dirname(fileURLToPath(import.meta.url))','injectedDirectory')));
 }));
 
+test('production brand icon conditional leaves the real preload binding provable',()=>{
+  const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+  assert.match(source,/\.\.\.\s*brandIcon\s*\.\s*isEmpty\s*\(\s*\)\s*\?\s*\{\s*\}\s*:\s*\{\s*icon\s*:\s*brandIcon\s*,?\s*\}/);
+  assert.deepEqual(mainPreloadBinding(source),{
+   source:'production BrowserWindow constructor AST',expression:"path.join(here,'preload.cjs')",
+   directorySource:'path.dirname(fileURLToPath(import.meta.url))',
+  });
+  const withDifferentPreload=source.replace("preload:path.join(here,'preload.cjs')","preload:path.join(here,'other.cjs')");
+  assert.notEqual(withDifferentPreload,source);
+  assert.throws(()=>mainPreloadBinding(withDifferentPreload),/Unexpected production preload binding/);
+});
+
+test('brand-shaped spreads cannot add security options or obscure the preload binding',()=>{
+  // These are parsed as source only; no Electron window or preload is executed.
+  const preload="preload:path.join(here,'preload.cjs')";
+  const preferences=`webPreferences:{${preload},contextIsolation:true,nodeIntegration:false,sandbox:true}`;
+  const brand='...brandIcon.isEmpty()?{}:{icon:brandIcon}';
+  const source=options=>`const here=path.dirname(fileURLToPath(import.meta.url)); new BrowserWindow({${options}});`;
+  const refused=[
+   `${preferences},...brandIcon.isEmpty()?{}:{icon:brandIcon,webPreferences:other}`,
+   `...brandIcon.isEmpty()?{webPreferences:other}:{icon:brandIcon},${preferences}`,
+   `${preferences},...brandIcon.isEmpty()?{}:{[iconKey]:brandIcon}`,
+   `${preferences},...brandIcon.isEmpty()?{}:{icon:brandIcon,...other}`,
+   `${preferences},...brandIcon.isEmpty()?{}:iconOptions`,
+   `webPreferences:{${preload},${brand}}`,
+   `webPreferences:{${preload},...brandIcon.isEmpty()?{}:{sandbox:false,nodeIntegration:true}}`,
+   `${brand},${preferences},'webPreferences':other`,
+   `${brand},webPreferences:{${preload},'preload':other}`,
+   `${brand},${preferences},[otherKey]:other`,
+   `${brand},webPreferences:{${preload},[otherKey]:other}`,
+  ];
+  for(const options of refused)assert.throws(()=>mainPreloadBinding(source(options)),/Dynamic BrowserWindow options|Expected one explicit BrowserWindow/,options);
+});
+
 test('real readonly worker observation must be disconnected and cannot include credentials or connection details',()=>{
  const reply=Object.freeze({status:'disconnected',checkedAt:123});assert.deepEqual(nativeWorkerStatusEvidence(reply),reply);
  for(const value of [null,[],{status:'connected',checkedAt:123},{status:'disconnected',checkedAt:NaN},{status:'disconnected'},{...reply,tokens:{mcp:'synthetic-token'}},{...reply,connection:{url:'http://fixture'}},{...reply,root:'private-fixture-path'}])assert.throws(()=>nativeWorkerStatusEvidence(value));

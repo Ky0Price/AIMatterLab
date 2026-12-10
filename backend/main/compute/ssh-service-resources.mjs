@@ -42,7 +42,7 @@ export function prepareSshServiceResources(source,{profileId,workspaceRoot,port,
  for(const name of names){
   const file=path.join(source,name),before=regular(file),content=fs.readFileSync(file),after=regular(file);
   if(before.size!==content.length||before.ino!==after.ino||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('ssh_service_resources_changed');
-  total+=content.length;if(files.length>=256||total>8*1024*1024)throw Error('ssh_service_resources_invalid');
+  total+=content.length;if(files.length>=512||total>8*1024*1024)throw Error('ssh_service_resources_invalid');
   files.push({path:name,size:content.length,sha256:sha(content),base64:content.toString('base64')});
  }
  for(const required of ['bootstrap.py','install.py','runtime_resources.py','ssh_service_bootstrap.py','ssh_service_bridge.py','studio_worker/server.py',...workerJsonResources])if(!files.some(row=>row.path===required))throw Error('ssh_service_resources_incomplete');

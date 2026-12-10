@@ -103,6 +103,17 @@ test('ordinary agent turn start never persists free text or objects as input his
   else{assert.notDeepEqual(row.requestId,clientUserMessageId);assert.doesNotMatch(JSON.stringify(row),/private message|from user|sk-example|a{300}/);}
  }
 });
+test('blank-chat guidance distinguishes a draft-only stop from continuing the original delegated graph',async()=>{
+ const f=fixture();f.records.remember({provider:'codex',threadId:'thread',projectId:'original-project'});
+ await f.send(false);const blocks=lastTurn(f).input;
+ const draft=blocks.find(item=>item.type==='text'&&item.text.includes('[AIMatterLab calculation workflow draft]'))?.text;
+ assert(draft,'First-save guidance must reach the original model');
+ assert.match(draft,/draft-only request, report the saved draft and stop/);
+ assert.match(draft,/same original human Send.*explicitly delegates.*submit_calculation_workflow.*returned task_id and parameter_revision/);
+ assert(!/Report only the saved receipt/i.test(draft));assert.equal(visibleUserText(blocks),human);
+ assert.deepEqual(f.records.tasks(),[]);assert.deepEqual(f.workerCalls,[]);
+});
+
 test('actual request path changes chat to planning to existing workflow without a second task or execution',async()=>{
  const f=fixture();await f.send(false);assert.doesNotMatch(assertMode(lastTurn(f),false),/missing non-file scientific parameters/);assert.equal(f.records.tasks().length,0);assert.equal(f.workerCalls.length,0);
  const task=f.create();await f.send(true,{studioTaskId:task.id});const planning=assertMode(lastTurn(f),true);
@@ -165,7 +176,9 @@ test('the managed desktop MCP saves a real workflow in the original project conv
  const task=f.records.create({provider:'codex',threadId:'thread',planningMode:true,workflowVersion:2,projectId:'unrelated-workbench-project',request:human});
  assert.equal(task.projectId,'original-project');
  await f.send(true,{studioTaskId:task.id});
- assert.match(assertMode(lastTurn(f),true),/Call present_task/);
+ const boundContext=assertMode(lastTurn(f),true);
+ assert(boundContext.includes('studioTaskId: '+task.id));
+ assert.match(boundContext,/present_task[^\n]*task_id, name, steps, parameters and missing_fields/);
  const conversationDraft=createConversationDraftTool({records:f.records,assertScope:f.runtime.workflowContext.assertScope});
  const endpoint=new TerminalMcp({terminal:{tools:()=>[]},workerTools:workerToolBridge({
   connection:()=>null,fetchApi:()=>assert.fail('A planning draft requires no scientific worker call'),conversationDraft

@@ -32,6 +32,7 @@ from studio_worker.infrastructure.util import atomic_json, contained, digest, le
 from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
 from studio_worker.compute.run_rejection import run_preflight
+from studio_worker.compute import cluster_input_revision as native_revision, cluster_module_config as module_config
 
 
 TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+-]+$")
@@ -1059,7 +1060,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Local input changed while creating snapshot")
         return before, size
 
-    def _prepare(self, spec, *, bound=None, parent=None, expected_revision=None):
+    def _prepare(self, spec, *, bound=None, parent=None, expected_revision=None, input_patch=None):
         spec = dict(spec)
         if 'bound_invocation' in spec:
             raise ValueError('Invocation bindings are worker-owned')
@@ -1108,6 +1109,9 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if any(key in spec for key in ("walltime_source", "user_max_seconds", "site_max_seconds")):
             raise ValueError("Walltime provenance is worker-owned")
         user_seconds = spec.get("max_seconds")
+        if input_patch is not None and not isinstance(spec.get('parameters', {}), dict):
+            raise ValueError('Native revision requires explicit parameter fields')
+        module_patch = input_patch is not None and input_patch.get('kind') == module_config.KIND
         if not isinstance(spec.get("resources", {}), dict):
             raise ValueError("Explicit resource object required")
         seconds, walltime_source, site_limit = queue_walltime(project, p, user_seconds, spec.get("resources", {}).get("queue_target_id"))
@@ -1115,11 +1119,44 @@ print('__STUDIO_JSON__'+json.dumps(out))
         key = spec["idempotency_key"]
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
             raise ValueError("Bounded idempotency key required")
-        fingerprint = hashlib.sha256(json.dumps({**spec, "max_seconds": user_seconds}, sort_keys=True).encode()).hexdigest()
+        fingerprint_value = {**spec, "max_seconds": user_seconds}
+        if input_patch is not None:
+            fingerprint_value['native_revision_operation'] = [parent['id'], parent['nonce'], expected_revision, input_patch,
+                                                               parent.get('parameters', {}), self._revision_input_maps(parent)]
+        fingerprint = hashlib.sha256(json.dumps(fingerprint_value, sort_keys=True).encode()).hexdigest()
         previous = self.store.cluster_run_by_key(spec["project_id"], key)
         if previous:
             if previous["request_hash"] != fingerprint:
                 raise RunIdempotencyConflict("Idempotency conflict: key already used for a different request")
+            if input_patch is not None:
+                self._guard_workspace_write(p, p['remote_root'])
+                parent_local, parent_remote = self._revision_input_maps(parent)
+                asset, source, origin, *_ = self._native_revision_source(parent, parent_local, parent_remote, input_patch)
+                original_data = native_revision.verified_bytes(source, asset['size'], asset['sha256'])
+                expected_data = native_revision.patch_bytes(original_data, input_patch, parent.get('parameters', {}),
+                                                          spec.get('parameters', {}), details=native_revision.nep_details_proven(parent))
+                child_asset = next((a for a in previous['snapshots'] if a['name'] == asset['name']), None)
+                if (queue_walltime(project, p, user_seconds, previous['resources'].get('queue_target_id')) !=
+                        (previous['max_seconds'], previous.get('walltime_source'), previous.get('site_max_seconds'))
+                        or parent.get('superseded_by') != previous['id'] or previous.get('revision_of') != parent['id']
+                        or previous.get('superseded_by') or previous.get('job_id') or previous.get('submit_attempted')
+                        or previous['status'] not in ('draft', 'ready') or p['version'] != previous['cluster_snapshot']['version']
+                        or previous['project_id'] != parent['project_id'] or previous['cluster_id'] != parent['cluster_id']
+                        or previous['engine'] != parent['engine'] or not native_revision.eligible(previous, child_asset or asset)
+                        or previous.get('queue_target_snapshot') != parent.get('queue_target_snapshot')
+                        or any(previous['resources'].get(key) != parent['resources'].get(key) for key in ('queue', 'account'))
+                        or wire_run_revision(parent.get('action_revision', 0) - 1) != expected_revision
+                        or not child_asset or child_asset.get('native_revision', {}).get('parent_run_id') != parent['id']
+                        or child_asset.get('native_revision', {}).get('parent_sha256') != asset['sha256']
+                        or child_asset.get('native_revision', {}).get('origin') != origin):
+                    raise RunRevisionConflict('The native revision is no longer current')
+                receipt = self.input_file(previous['id'], asset['name'])
+                if (not receipt['preview_available'] or receipt['text'].encode('utf-8') != expected_data or
+                        receipt['sha256'] != child_asset['sha256']
+                        or receipt['action_revision'] != wire_run_revision(previous.get('action_revision', 0))):
+                    raise RunRevisionConflict('The native revision snapshot is unavailable or changed')
+                if module_patch:
+                    self._verify_module_control(previous, input_patch['run_in'])
             if "queue_target_snapshot" in previous and previous["status"] in ("draft", "ready"):
                 if p["version"] != previous["cluster_snapshot"]["version"]:
                     raise ValueError("Cluster profile changed; create a new reviewed draft")
@@ -1137,12 +1174,25 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if bound:
             roots = [value['path'] for value in bound['inputs'].values()]
         inherited = {}
+        native_source = None
         if parent is not None:
             require_run_revision(parent, expected_revision)
-            if parent["project_id"] != project["id"] or parent["status"] not in ("draft", "ready") or parent.get('managed_child'):
+            if (parent["project_id"] != project["id"] or parent["status"] not in ("draft", "ready") or
+                    parent.get('managed_child') or parent.get('submit_attempted') or parent.get('job_id')):
                 raise PermissionError("Only an unsubmitted run in the same project may be revised")
             if parent.get("superseded_by"):
                 raise RunRevisionConflict("The revision parent changed; open its current revision")
+            if input_patch is not None:
+                # No new attachment/import or queue may travel with an operand
+                # change. Copy only the previously recorded snapshot bytes.
+                if (selected_target != parent.get('queue_target_snapshot') or
+                        p['environment'] != parent['cluster_snapshot']['environment'] or
+                        p.get('activation') != parent['cluster_snapshot'].get('activation') or
+                        r.get('queue') != parent['resources'].get('queue') or
+                        r.get('account') != parent['resources'].get('account')):
+                    raise ValueError('Native revision retains its original input mappings and queue')
+                if module_patch and r != parent['resources']:
+                    raise RunRevisionConflict('The OPES revision retains its original resources')
             roots.append(parent["directory"])
             parent_local, parent_remote = self._revision_input_maps(parent)
             simulation = Path(parent["directory"]) / "simulation"
@@ -1158,9 +1208,19 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 if source.is_symlink():
                     raise ValueError("Immutable input snapshot changed")
                 inherited[name] = (contained(source, [simulation]), asset)
+            if input_patch is not None:
+                if (local_inputs != parent_local or remote_inputs != parent_remote or
+                        len(inherited) != len(parent['snapshots']) or set(inherited) != set(local_inputs) | set(remote_inputs)):
+                    raise ValueError('Native revision requires the original immutable attachment snapshots')
+                native_source = self._native_revision_source(parent, local_inputs, remote_inputs, input_patch)
         # Adapter and compute-node gates must see the complete run filename map.
         spec["inputs"] = {**local_inputs, **remote_inputs}
-        command = bound['argv'] if bound else PlanningAdapter(spec["engine"]).prepare(spec, p["environment"])
+        # This one config slot has no effect on argv. The original registration
+        # was checked above; do not resolve a newer package while copying it.
+        if module_patch:
+            command = parent['command']
+        else:
+            command = bound['argv'] if bound else PlanningAdapter(spec["engine"]).prepare(spec, p["environment"])
         overlay_entry = engine_overlay(spec.get("preset_overlay_config"), spec["engine"]) if not bound else None
         overlay_script = overlay_entry.get("script") if isinstance(overlay_entry, dict) else None
         # Private custom primitives are local-only in this generation. Reject
@@ -1182,10 +1242,24 @@ print('__STUDIO_JSON__'+json.dumps(out))
         try:
             for name in (*local_inputs, *remote_inputs):
                 dst = directory / "simulation" / name
-                if name in inherited:
+                if input_patch is not None and name == input_patch['name']:
+                    asset, source, origin, *_ = native_source
+                    data = native_revision.verified_bytes(source, asset['size'], asset['sha256'])
+                    updated = native_revision.patch_bytes(data, input_patch, parent.get('parameters', {}), spec.get('parameters', {}),
+                                                          details=native_revision.nep_details_proven(parent))
+                    if total + len(updated) > TRANSFER_TOTAL:
+                        raise ValueError('Input total exceeds transfer bound')
+                    with dst.open('xb') as stream:
+                        stream.write(updated)
+                    snapshot = {'name':name, 'source':str(dst), 'source_kind':'local', 'size':len(updated),
+                                'sha256':hashlib.sha256(updated).hexdigest(),
+                                'native_revision':{'parent_run_id':parent['id'], 'parent_sha256':asset['sha256'], 'origin':origin}}
+                elif name in inherited:
                     source, asset = inherited[name]
                     _, size = self._copy_input(source, dst, TRANSFER_TOTAL - total, asset)
                     snapshot = {**asset, "size":size, "source_kind":"remote" if name in remote_inputs else "local"}
+                    if asset.get('native_revision'):
+                        snapshot['source'] = str(dst)
                 elif name in local_sources:
                     source = local_sources[name]
                     sha256, size = self._copy_input(source, dst, TRANSFER_TOTAL - total, bound['inputs'][name] if bound else None)
@@ -1198,6 +1272,17 @@ print('__STUDIO_JSON__'+json.dumps(out))
                                 "sha256":meta["sha256"], "size":meta["size"], "remote_identity":meta["identity"]}
                 total += snapshot["size"]
                 snapshots.append(snapshot)
+            # A module patch has no scalar mirrors; its two immutable sources
+            # are checked separately. Normal validation/submission is unchanged.
+            if input_patch is not None and not module_patch and spec['engine'] in native_revision.GPUMD:
+                # Verify the coordinated declarations, not the scientific run.
+                # For expanded edits, unchanged unrelated conflicts stay in the
+                # child and still fail ordinary validation/submission checks.
+                review = spec
+                if input_patch.get('schema') == native_revision.SCHEMA:
+                    review = {**spec, 'parameters':native_revision.md_review_parameters(
+                        input_patch, parent.get('parameters', {}), spec.get('parameters', {}))}
+                Adapter(spec['engine']).input_contract(review, directory/'simulation')
             if isinstance(overlay_script, dict) and overlay_script.get("filename") and overlay_script["filename"] not in spec["inputs"]:
                 script_name = overlay_script["filename"]
                 self.service.input_name(script_name)
@@ -1229,7 +1314,10 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 run.update(queue_target_snapshot=selected_target, queue_policy_snapshot=selected_policy,
                            queue_policy_digest=policy_digest(selected_policy), queue_profile_version=p["version"])
                 if selected_target['usage_class'] == 'paid':
-                    account = billing_profile(self.service,original_profile).get('billing_account_key')
+                    # A native revision retains the original paid target and its
+                    # receipt; this review must not probe a scheduler or site.
+                    account = (parent.get('billing_account_key') if input_patch is not None else
+                               billing_profile(self.service,original_profile).get('billing_account_key'))
                     if account:
                         run['billing_account_key'] = account
             self.remote_name(run)
@@ -1242,11 +1330,28 @@ print('__STUDIO_JSON__'+json.dumps(out))
                     current_parent = self.raw(parent["id"])
                     require_run_revision(current_parent, expected_revision)
                     if (current_parent["status"] not in ("draft", "ready") or current_parent.get("superseded_by") or
-                            current_parent.get("nonce") != parent.get("nonce") or current_parent["snapshots"] != parent["snapshots"]):
+                            any(current_parent.get(k) for k in ('job_id', 'submit_attempted', 'managed_child', 'bound_invocation', 'studio_workflow_binding', 'migration_origin')) or
+                            current_parent.get("nonce") != parent.get("nonce") or current_parent["snapshots"] != parent["snapshots"] or
+                            input_patch is not None and current_parent.get('parameters', {}) != parent.get('parameters', {})):
                         raise PermissionError("The revision parent changed or was submitted; reload its current run")
                     parent = current_parent
+                if native_source:
+                    # Recheck policy, mapping and original bytes at publication, not just while staging.
+                    self._guard_workspace_write(p, p['remote_root'])
+                    if self._native_revision_source(parent, local_inputs, remote_inputs, input_patch) != native_source:
+                        raise RunRevisionConflict('The native revision source changed')
+                    native_revision.verified_bytes(native_source[1], native_source[0]['size'], native_source[0]['sha256'])
+                    current_project, current_profile = self.allowed(run['project_id'], run['cluster_id'])
+                    if queue_walltime(current_project, current_profile, user_seconds, r.get('queue_target_id')) != (seconds, walltime_source, site_limit):
+                        raise RunRevisionConflict('The original native revision walltime policy changed')
+                    if selected_target is not None:
+                        self.validate_queue_snapshot(run, current_project, current_profile)
                 for snapshot in snapshots:
                     (directory / "simulation" / snapshot["name"]).chmod(0o444)
+                    if input_patch is not None and snapshot['name'] == input_patch['name']:
+                        native_revision.verified_bytes(directory/'simulation'/snapshot['name'], snapshot['size'], snapshot['sha256'])
+                if module_patch:
+                    self._verify_module_control(run, input_patch['run_in'])
                 atomic_json(directory/"run.json", run)
                 if parent:
                     parent = updated_run_state(parent, {"superseded_by": identifier})
@@ -1261,19 +1366,21 @@ print('__STUDIO_JSON__'+json.dumps(out))
             if not persisted: shutil.rmtree(directory)
             raise
 
-    def input_file(self, identifier, name):
+    def input_file(self, identifier, name, *, revision_advice=False):
         run = self.raw(identifier)
         self.allowed(run["project_id"], run["cluster_id"])
         self.service.input_name(name)
-        asset = next((a for a in run["snapshots"] if a["name"] == name), None)
+        matched = [item for item in run['snapshots'] if item['name'] == name]
+        asset = matched[0] if len(matched) == 1 else None
         if asset is None:
             raise ValueError("Select an input recorded in this run snapshot")
         root = Path(run["directory"])/"simulation"
         file = contained(root/name, [root])
-        if (root/name).is_symlink():
+        if root.is_symlink() or (root/name).is_symlink() or (root/name).absolute() != file:
             raise ValueError("Immutable input snapshot changed")
         data = _preview_asset(file, asset, "Immutable input snapshot changed")
-        result = {"name":name, "editable":False, "sha256":asset["sha256"], "size":asset["size"], "source_kind":asset.get("source_kind", "local")}
+        result = {"run_id":run['id'], "action_revision":wire_run_revision(run.get('action_revision', 0)),
+                  "name":name, "editable":False, "sha256":asset["sha256"], "size":asset["size"], "source_kind":asset.get("source_kind", "local")}
         if data is None:
             return {**result, "preview_available":False, "reason":"Input exceeds the 2 MiB text preview bound"}
         try:
@@ -1284,7 +1391,42 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 raise UnicodeError("binary")
         except UnicodeError:
             return {**result, "preview_available":False, "binary":True, "reason":"Binary input has no text preview"}
-        return {**result, "preview_available":True, "binary":False, "text":text}
+        current = self.raw(identifier)
+        self.allowed(current['project_id'], current['cluster_id'])
+        if (current.get('nonce'), current.get('action_revision'), current['snapshots']) != (run.get('nonce'), run.get('action_revision'), run['snapshots']):
+            raise RunRevisionConflict('The original cluster input observation changed')
+        advice = {}
+        # The attachment's write advice also depends on current project/queue
+        # authorization. Compute it with the final record check below.
+        if revision_advice and name != module_config.NAME and native_revision.eligible(current, asset):
+            local, remote = self._revision_input_maps(current)
+            try:
+                self._native_revision_source(current, local, remote, {'name':name, 'sha256':asset['sha256']})
+                schema = native_revision.parser_schema(current)
+                if schema is not None:
+                    advice['revision_edit_schema'] = schema
+                if schema == native_revision.SCHEMA:
+                    advice['revision_source_pin'] = native_revision.parser_registration(current)['revision']
+                    if native_revision.nep_details_proven(current):
+                        advice['revision_nep_detail_parser'] = native_revision.NEP_DETAIL_PARSER
+            except (OSError, ValueError, PermissionError):
+                pass  # The immutable original remains readable; this operand cannot be revised.
+        with self.store.lock:
+            latest = self.raw(identifier)
+            self.allowed(latest['project_id'], latest['cluster_id'])
+            if (latest.get('nonce'), latest.get('action_revision'), latest['snapshots']) != (current.get('nonce'), current.get('action_revision'), current['snapshots']):
+                raise RunRevisionConflict('The original cluster input observation changed')
+            if revision_advice and name == module_config.NAME and native_revision.eligible(latest, asset):
+                try:
+                    local, remote = self._revision_input_maps(latest)
+                    _, source, _, control = self._native_revision_source(latest, local, remote, {'name':name, 'sha256':asset['sha256']})
+                    native_revision.verified_bytes(source, asset['size'], asset['sha256'])
+                    line, old, *_ = module_config.setting(text)
+                    advice['module_config_revision'] = {'schema':module_config.SCHEMA, 'source_pin':native_revision.PIN,
+                                                        'run_in':control, 'line':line, 'old':old}
+                except (OSError, ValueError, PermissionError):
+                    pass  # Retain the already authorized immutable preview, not write advice.
+        return {**result, "preview_available":True, "binary":False, "text":text, **advice}
 
     def raw(self, identifier):
         return self.store.get("cluster-run", identifier)
@@ -1350,11 +1492,88 @@ print('__STUDIO_JSON__'+json.dumps(out))
             self.save(current,status="ready",validation={"status":"passed","scope":"local immutable inputs and scheduler resource contract only; scientific checks run on execution node"})
         return self.run(identifier)
 
+    def _verify_module_control(self, run, expected, *, roots=None):
+        local, remote = self._revision_input_maps(run)
+        assets = [asset for asset in run['snapshots'] if asset['name'] == 'run.in']
+        if (len(assets) != 1 or 'run.in' not in local or 'run.in' in remote or
+                assets[0].get('source_kind', 'local') != 'local'):
+            raise RunRevisionConflict('Original OPES run.in is not a unique local attachment')
+        asset = assets[0]
+        source = self._native_snapshot_path(run, 'run.in')
+        if roots is not None:
+            native_revision.verify_shared_source(asset, local['run.in'], roots)
+        if expected is not None and expected['sha256'] != asset['sha256']:
+            raise RunRevisionConflict('The original OPES run.in digest changed')
+        data = native_revision.verified_bytes(source, asset['size'], asset['sha256'])
+        if roots is None:
+            return  # Child readback: the same digest implies the same directive bytes.
+        reference = native_revision.module_reference(data, asset['sha256'])
+        if expected is not None and reference != expected:
+            raise RunRevisionConflict('The original OPES run.in reference changed')
+        return reference
+
+    def _native_snapshot_path(self, run, name):
+        simulation = Path(run['directory']) / 'simulation'
+        source = simulation / name
+        if (simulation.is_symlink() or source.is_symlink() or
+                simulation.resolve() != (self.service.root.resolve()/'cluster-runs'/run['id']/'simulation') or
+                contained(source, [simulation]).parent != simulation.resolve()):
+            raise RunRevisionConflict('The original native input changed')
+        return source.resolve()
+
+    def _native_revision_source(self, parent, local, remote, patch):
+        # The only destination is generated by _prepare; neither the bound
+        # snapshot path nor its original shared source is opened for writing.
+        name = patch['name']
+        assets = [asset for asset in parent['snapshots'] if asset['name'] == name]
+        original_local, _ = self._revision_input_maps(parent)
+        if (len(assets) != 1 or name not in original_local or name in remote or
+                local.get(name) != original_local[name] or assets[0]['sha256'] != patch['sha256']):
+            raise RunRevisionConflict('The native revision source does not match the original input')
+        asset = assets[0]
+        # A matching operation may look up the one child after superseding its parent.
+        if not native_revision.eligible({**parent, 'superseded_by':None}, asset):
+            raise PermissionError('This input is not eligible for a private native revision')
+        project, profile = self.allowed(parent['project_id'], parent['cluster_id'])
+        if parent['engine'] not in project['policy']['engines'] or profile['version'] != parent['cluster_snapshot']['version']:
+            raise PermissionError('The original native input permission or profile changed')
+        self._guard_workspace_write(parent['cluster_snapshot'], parent['remote_directory'])
+        self.validate_queue_snapshot(parent, project, profile)
+        schema = native_revision.parser_schema(parent)
+        if (schema is None or patch.get('schema', native_revision.LEGACY_SCHEMA) > schema or
+                (name == module_config.NAME and schema != native_revision.SCHEMA)):
+            raise ValueError('Original execution parser is not registered for this native revision')
+        original_env = parent['cluster_snapshot']['environment']
+        target = parent.get('queue_target_snapshot')
+        selected = target or profile
+        if (original_env != selected['environment'] or
+                parent['cluster_snapshot'].get('activation') != selected.get('activation')):
+            raise ValueError('Original native execution environment changed')
+        source = self._native_snapshot_path(parent, name)
+        roots = project['policy']['input_roots'] + [str(self.service.root/'projects'/project['id']/'inputs')]
+        origin = native_revision.verify_shared_source(asset, original_local[name], roots)
+        if name == module_config.NAME:
+            control = self._verify_module_control(parent, patch.get('run_in'), roots=roots)
+            return asset, source, origin, control
+        return asset, source, origin
+
     def revise(self, identifier, changes, *, expected_revision=None):
         with self.prepare_lock:
             parent = self.raw(identifier)
-            if parent.get("managed_child") or parent.get("bound_invocation"):
-                raise PermissionError("Use the owning schedule to edit this operation")
+            if any(parent.get(key) for key in ('managed_child', 'bound_invocation', 'studio_workflow_binding', 'migration_origin')):
+                raise PermissionError("Use the owning workflow or schedule to edit this operation")
+            if not isinstance(changes, dict):
+                raise ValueError('Explicit revision fields required')
+            changes = dict(changes)
+            patch = None
+            if 'input_patch' in changes:
+                patch = native_revision.parse_patch(changes.pop('input_patch'))
+                if not has_observed_run_revision(expected_revision) or 'idempotency_key' not in changes:
+                    raise ValueError('Native revision requires the observed revision and an idempotency key')
+                if any(key in changes for key in ('engine', 'directory_name')):
+                    raise ValueError('Native revision retains its original engine and output scope')
+                if patch.get('kind') == module_config.KIND and set(changes) != {'idempotency_key'}:
+                    raise ValueError('OPES configuration revision changes only the selected native value')
             allowed = ("name", "engine", "max_seconds", "resources", "inputs", "remote_inputs", "directory_name", "parameters")
             if any(key not in allowed and key != "idempotency_key" for key in changes):
                 raise ValueError("Unsupported revision field")
@@ -1362,9 +1581,12 @@ print('__STUDIO_JSON__'+json.dumps(out))
             if "user_max_seconds" in parent:
                 spec["max_seconds"] = parent["user_max_seconds"]
             spec["inputs"], spec["remote_inputs"] = self._revision_input_maps(parent)
+            if 'preset_overlay_config' in parent and spec['engine'] == changes.get('engine', spec['engine']):
+                # Retain the configured adapter; a parameter revision is not a tool replacement.
+                spec['preset_overlay'] = parent['preset_overlay_config']
             spec.update(changes)
             spec.setdefault("idempotency_key", secrets.token_hex(16))
-            return self._prepare(spec, parent=parent, expected_revision=expected_revision)
+            return self._prepare(spec, parent=parent, expected_revision=expected_revision, input_patch=patch)
 
     def archive(self, r):
         if r.get("managed_child"):
@@ -1454,6 +1676,8 @@ except Exception as e:
             require_run_revision(r, expected_revision)
             if r["status"] not in ("draft","ready"):
                 raise ValueError("Only an unsubmitted input snapshot can be submitted")
+            if isinstance(r.get('studio_workflow_binding'), dict) and r['studio_workflow_binding'].get('schema_version') in (1, 2) and not roadmap_bound(r):
+                raise PermissionError('This frozen workflow record is not an independent submission')
             if roadmap_bound(r):
                 from studio_worker.workspace.roadmap_cluster import assert_bound_submission
                 assert_bound_submission(self.service, r, _roadmap_context)

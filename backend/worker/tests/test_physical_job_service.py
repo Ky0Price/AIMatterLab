@@ -7,6 +7,7 @@ from pathlib import Path
 import pwd
 import socket
 import sqlite3
+import stat
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -21,8 +22,8 @@ from studio_worker.workspace.migrated_jobs import MigratedJobs
 from studio_worker.workspace.resource_workspace import guard_workspace_write
 from studio_worker.workspace.service_retirement import clean_retired_registration
 from studio_worker.workspace.service_authority import (
-    MIGRATION_DB_AUTHORITY, claim_workspace_owner, migrated_workspace_sources, migration_hash, physical_service_root,
-    read_workspace_owner, verified_retired_service, workspace_owner,
+    MIGRATION_DB_AUTHORITY, OWNER_FILE, claim_workspace_owner, migrated_workspace_sources, migration_hash,
+    physical_service_root, read_workspace_owner, verified_retired_service, workspace_owner,
 )
 from studio_worker.workspace.service_discovery import digest, discover
 
@@ -95,12 +96,61 @@ class PhysicalJobServiceTests(unittest.TestCase):
         with sqlite3.connect(old / 'worker.sqlite') as db, self.assertRaises(sqlite3.OperationalError):
             db.execute("INSERT INTO objects VALUES ('late','retry','{}')")
 
-    def test_alias_owner_publication_resolves_the_physical_directory_before_fsync(self):
-        alias = self.home / 'first-alias'
+    def test_alias_can_publish_the_first_owner_and_canonical_path_reuses_it(self):
+        alias = self.home / 'alias'
         alias.symlink_to(self.a, target_is_directory=True)
-        observed = self.probe(alias)
-        owner = workspace_owner(observed['namespace'], observed['root'], self.identity)
-        self.assertEqual(claim_workspace_owner(alias, owner), claim_workspace_owner(self.a, owner))
+        scope = self.probe(self.a)
+        owner = workspace_owner(scope['namespace'], scope['root'], self.identity)
+        self.assertIsNone(read_workspace_owner(self.a))
+        receipt = claim_workspace_owner(alias, owner)
+        self.assertEqual(receipt, {**owner, 'state': 'reserved'})
+        marker = self.a / OWNER_FILE
+        before = marker.stat()
+        self.assertEqual(stat.S_IMODE(before.st_mode) & 0o077, 0)
+        self.assertEqual(claim_workspace_owner(self.a, owner), receipt)
+        self.assertTrue(os.path.samestat(before, marker.stat()))
+        self.assertEqual(read_workspace_owner(self.a), receipt)
+        endpoint = {'runtimeId': self.runtime, 'port': 23456}
+        self.assertEqual(claim_workspace_owner(alias, owner, registered=True, endpoint=endpoint),
+                         {**owner, 'state': 'registered', 'endpoint': endpoint})
+        self.assertEqual(read_workspace_owner(self.a)['endpoint'], endpoint)
+        self.assertEqual(list(self.a.glob(OWNER_FILE + '*')), [marker])
+
+    def test_claim_rejects_another_workspace_and_preserves_the_original_owner(self):
+        scope = self.probe(self.a)
+        owner = workspace_owner(scope['namespace'], scope['root'], self.identity)
+        alias = self.home / 'alias'
+        alias.symlink_to(self.b, target_is_directory=True)
+        with self.assertRaisesRegex(PermissionError, 'another physical directory'):
+            claim_workspace_owner(alias, owner)
+        self.assertEqual(list(self.b.glob(OWNER_FILE + '*')), [])
+        self.assertIsNone(read_workspace_owner(self.a))
+
+        receipt = claim_workspace_owner(self.a, owner)
+        marker = self.a / OWNER_FILE
+        before, contents = marker.stat(), marker.read_bytes()
+        other = workspace_owner(scope['namespace'], scope['root'], {**self.identity, 'hostname': 'other-login'})
+        with self.assertRaisesRegex(PermissionError, 'Another job service owns'):
+            claim_workspace_owner(self.a, other, registered=True)
+        self.assertEqual(read_workspace_owner(self.a), receipt)
+        self.assertEqual(marker.read_bytes(), contents)
+        self.assertTrue(os.path.samestat(before, marker.stat()))
+        self.assertEqual(list(self.a.glob(OWNER_FILE + '*')), [marker])
+
+    def test_claim_refuses_a_linked_owner_receipt(self):
+        scope = self.probe(self.a)
+        owner = workspace_owner(scope['namespace'], scope['root'], self.identity)
+        original = self.b / OWNER_FILE
+        contents = json.dumps({**owner, 'state': 'reserved'}).encode()
+        original.write_bytes(contents)
+        original.chmod(0o600)
+        marker = self.a / OWNER_FILE
+        marker.symlink_to(original)
+        with self.assertRaises(OSError):
+            claim_workspace_owner(self.a, owner)
+        self.assertTrue(marker.is_symlink())
+        self.assertEqual(original.read_bytes(), contents)
+        self.assertEqual(list(self.a.glob(OWNER_FILE + '*')), [marker])
 
     def test_alias_claims_cross_node_and_wrong_workspace_write(self):
         alias = self.home / 'alias'

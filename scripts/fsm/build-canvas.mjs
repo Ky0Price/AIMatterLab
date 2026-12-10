@@ -15,6 +15,7 @@ import {pruneRetiredLocalCompute,reviseResources} from './revise-resources.mjs';
 import {reviseOriginalWorkerUpdate} from './revise-original-worker-update.mjs';
 import {reviseMagus,resolveMagusOperationLabels} from './revise-magus.mjs';
 import {reviseTerminalDock} from './revise-terminal-dock.mjs';
+import {reviseHistoricalToolWorkflows} from './revise-historical-tool-workflows.mjs';
 import {projectUserInterfaceGuide,serializeUserInterfaceGuide} from './user-interface-guide.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -89,6 +90,7 @@ reviseResources(graph);
 reviseCustomization(graph);
 reviseOriginalWorkerUpdate(graph);
 reviseTerminalDock(graph);
+reviseHistoricalToolWorkflows(graph);
 pruneRetiredLocalCompute(graph);
 reviseMagus(graph);
 // A renamed action can coincide with an existing edge. Retain all distinct

@@ -1,17 +1,32 @@
-// Shared harness for isolated shell and RunDetail renderer regressions.
+// Shared harness for isolated renderer regressions.
 import {browserFixtureScript} from './browser-fixture.mjs';
 import {loadPlaywright} from './playwright.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {startFixtureServer} from './renderer-fixture-server.mjs';
-const {chromium}=await loadPlaywright({explainMissing:true});
+
+export async function withFirstRendererError(page,run){
+ let reject,firstError;
+ const failure=new Promise((_,fail)=>{reject=fail;});
+ const onError=error=>{if(!firstError){firstError=error;reject(error);}};
+ page.on('pageerror',onError);
+ try{
+  const result=await Promise.race([failure,Promise.resolve().then(run)]);
+  if(firstError)throw firstError;
+  return result;
+ }catch(error){throw firstError??error;}
+ finally{page.off('pageerror',onError);}
+}
 
 export async function rendererRegression({out,scope,workspace=false}){
+ const {chromium}=await loadPlaywright({explainMissing:true});
  await fs.mkdir(out,{recursive:true});
  await fs.writeFile(path.join(out,'harness.html'),`<html><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';import '/frontend/app/style.css';import '/frontend/features/workflows/task-flow.css';import {ConfirmProvider} from '/frontend/ui/ConfirmDialog.tsx';import {ToastProvider} from '/frontend/ui/Toast.tsx';
-window.React=React;window.testRoot=createRoot(document.getElementById('root'));
-window.renderWithProviders=view=>window.testRoot.render(React.createElement(ToastProvider,null,React.createElement(ConfirmProvider,null,view)));
+window.React=React;
+const root=createRoot(document.getElementById('root'));
+window.renderWithProviders=view=>root.render(React.createElement(ToastProvider,null,React.createElement(ConfirmProvider,null,view)));
+window.testRoot={render:window.renderWithProviders,unmount:()=>root.unmount()};
 const components={
  App:'/frontend/app/App.tsx',
  AgentTaskPage:'/frontend/features/workflows/AgentTaskPage.tsx',
@@ -20,7 +35,7 @@ const components={
 window.renderTest=async(name,props={})=>{
  const module=await import(/* @vite-ignore */ components[name]);
  const view=React.createElement(module.default||module[name],props);
- if(name==='App')window.testRoot.render(view);else window.renderWithProviders(view);
+ if(name==='App')root.render(view);else window.renderWithProviders(view);
 };
 </script></body></html>`);
  const harnessPath=path.join(out,'harness.html');
@@ -33,8 +48,7 @@ window.renderTest=async(name,props={})=>{
   throw error;
  });
  const results=[];
- async function fixture(){
-  const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
+ async function prepareFixture(page){
   page.setDefaultTimeout(5000);await page.addInitScript({content:browserFixtureScript(String.raw`
    if(method==='scientific.skills')return {schema_version:1,functions:[{id:'md.pydyn',title:'PyDyn MD',phase:'authoring',engines:['pydyn.md'],tools:[],status:'implemented_adapter_missing_project_skill',sources:['studio'],permission:'allowed',source_status:'registered'},{id:'analysis.wtmetad',title:'WTMetaD',phase:'analysis',engines:['pygas.reweight'],tools:[],status:'implemented',sources:['pygas'],permission:(test.settings.pygasSkillProviders||[]).includes(data.provider)?'allowed':'permission_required',source_status:'registered'}],sharing:{...test.settings.scientificSkillProviders||{},pygas:test.settings.pygasSkillProviders||[]},source_scope:'Only public allowlisted skills'};
     if(method==='conversation.list')return test.conversations||[];if(workspace&&method==='conversation.groups')return test.chatGroups||[];if(method==='task.list')return test.task?[test.task]:[];
@@ -78,19 +92,24 @@ window.renderTest=async(name,props={})=>{
     }
   `,workspace)});
   await page.goto(url,{timeout:30000});
-  await page.waitForFunction(()=>window.renderTest);
-  return {page,context};
+  await page.waitForFunction(()=>typeof window.renderTest==='function');
  }
  async function check(name,fn){
   if(process.env.STUDIO_FRONTEND_FILTER&&!new RegExp(process.env.STUDIO_FRONTEND_FILTER).test(name))return;
-  const {page,context}=await fixture();
+  let context,page;
   try{
-   await fn(page);
+   context=await browser.newContext({viewport:{width:1440,height:1000}});
+   page=await context.newPage();
+   await withFirstRendererError(page,async()=>{await prepareFixture(page);await fn(page);});
    results.push({name,status:'passed'});
   }catch(error){
-   results.push({name,status:'failed',error:String(workspace?(error?.stack||error):error)});
-   await page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
-  }finally{await context.close();}
+   const failure={name,status:'failed',error:String(error?.stack||error)};
+   results.push(failure);
+   if(page&&!page.isClosed()){
+    try{await page.screenshot({path:path.join(out,name+'.png'),fullPage:true});}
+    catch(captureError){failure.screenshotError=String(captureError);}
+   }
+  }finally{await context?.close();}
  }
  async function finish(){
   await fs.writeFile(path.join(out,'results.json'),JSON.stringify({scope,results},null,2));

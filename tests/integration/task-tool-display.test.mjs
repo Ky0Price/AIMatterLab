@@ -7,6 +7,7 @@ import {registerWorkspaceTaskRoutes} from '../../backend/main/workspace/routes.m
 import {createToolPackageRegistry} from '../../backend/main/tools/package-registry.mjs';
 import {createToolGroupRecords} from '../../backend/main/tools/groups.mjs';
 import {reviewFingerprint} from '../../backend/main/workspace/review-authority.mjs';
+import {readTaskToolDisplay} from '../../backend/main/workspace/task-tool-display.mjs';
 import {validateToolPackage} from '../../contracts/tools/tool-package.mjs';
 import {normalizeSteps,workflowMissing} from '../../contracts/workflows/task-fields.mjs';
 import {displayTaskModules,workflowMissingTargets} from '../../frontend/features/workflows/task-module-fields.mjs';
@@ -42,13 +43,14 @@ function fixtures(){
  return {catalog,records,registered,groups,read,handlers};
 }
 
-function present(f,steps,parameters,roadmap){
- const task=f.records.create({planningMode:true,provider:'codex',threadId:'display-chat',workflowVersion:2,request:'Display example'});
+function present(f,steps,parameters,roadmap,workflowVersion=2){
+ const task=f.records.create({planningMode:true,provider:'codex',threadId:'display-chat',workflowVersion,request:'Display example'});
  f.records.prepareTurnState('codex',{threadId:'display-chat',studioTaskId:task.id,input:[]});
  const scope={provider:'codex',threadId:'display-chat',taskId:task.id,sessionId:'display-session'};
  const tool=createConversationDraftTool({records:f.records,assertScope:()=>f.records.read(task.id)});
  const args={task_id:task.id,name:'Display example',steps,parameters,missing_fields:[],...roadmap&&{roadmap}};
- const save=value=>tool.call(value,scope);
+ // V1 receives provider task-parameters results; present_task is V2-only.
+ const save=value=>workflowVersion===1?f.records.presentDraft(scope.provider,scope.threadId,value):tool.call(value,scope);
  save(args);
  return {task:f.records.read(task.id),save,args};
 }
@@ -60,8 +62,8 @@ test('declared task fields survive production present_task and UI projection wit
  const {task,save,args}=present(f,steps,parameters),before=reviewFingerprint(task),initial=moduleFields(modules(task)[0].fields);
  const ready={status:'ready',parameterRevision:task.parameterRevision};
  f.records.save({...task,review:ready});
- assert.deepEqual(keys(initial.primary),['temperature_K','seed']);
- assert.deepEqual(keys(initial.advanced),['steps']);
+ assert.deepEqual(keys(initial.primary),['temperature_K','steps']);
+ assert.deepEqual(keys(initial.advanced),['seed']);
  const next=structuredClone(args);next.steps[0].fields[0].display=display(99);
  next.steps[0].fields[1].display=display(98,true);
  save(next);
@@ -78,10 +80,16 @@ test('declared task fields survive production present_task and UI projection wit
  }
 });
 
-test('registered external display is read from the exact frozen function, overrides only legacy hints and never inserts fields or defaults',()=>{
+test('registered external display is read from the exact frozen function, overrides task hints and never inserts fields or defaults',()=>{
  const f=fixtures(),ref={package_id:f.registered.package_id,package_version:packageVersion,function_id:f.registered.manifest.functions[0].id};
- const steps=[{id:'manual',title:'External form',tool:'private.'+ref.package_id,tool_function:ref,fields:[draftField('count','integer',{advanced:false}),draftField('width','integer',{required:false}),draftField('threshold')]}];
- const {task,save,args}=present(f,steps,{count:3});
+ const steps=[{id:'manual',title:'External form',tool:'private.'+ref.package_id,tool_function:ref,fields:[draftField('count','integer',{advanced:false,display:display(100)}),draftField('width','integer',{required:false}),draftField('threshold')]}];
+ const {task,save,args}=present(f,steps,{count:3},undefined,1);
+ assert.equal(task.workflowVersion,1);
+ const newestRef={...ref,package_version:'d'.repeat(64)};
+ const otherFixture=fixtures();
+ const other=present(otherFixture,[{...steps[0],tool_function:newestRef}],{count:3},undefined,1).task;
+ assert.equal(otherFixture.read(other.id).steps[0].fields[0].display.priority,99);
+ assert.deepEqual(modules(other,otherFixture.read(other.id))[0].fields[0].display,display(99));
  const receipt=f.read(task.id);
  assert.equal(receipt.updatedAt,task.updatedAt);
  assert.deepEqual(receipt.steps,[{stepId:'manual',fields:[{key:'count',display:display(10,true)},{key:'width',display:display(90)}]}]);
@@ -97,7 +105,12 @@ test('registered external display is read from the exact frozen function, overri
  assert.equal(stale.parameterRevision,task.parameterRevision);
  assert.equal(reviewFingerprint(stale),reviewFingerprint(task));
  assert.deepEqual(f.read(task.id).steps,[]);
- assert.deepEqual(keys(moduleFields(modules(stale)[0].fields).primary),['count','threshold','width']); // No registered hint: optional fields fill unused preview slots last.
+ assert.deepEqual(keys(moduleFields(modules(stale)[0].fields).primary),['count','threshold','width']); // No exact provider hint: retain the task hint.
+ assert.deepEqual(modules(stale)[0].fields[0].display,display(100));
+ save({...args,steps:[{...steps[0],tool_function:{...ref,function_id:'unbound-function'}}]});
+ const wrongFunction=f.records.read(task.id);
+ assert.deepEqual(f.read(task.id).steps,[]);
+ assert.deepEqual(modules(wrongFunction,f.read(task.id))[0].fields[0].display,display(100));
  const edited=f.handlers.get('task.edit')({id:task.id,changes:{count:4}});
  assert.equal(edited.parameters.count,4);
  assert.equal(edited.parameterRevision,task.parameterRevision+1);
@@ -112,14 +125,17 @@ test('frozen tool group projects exact nested parameter and initial port metadat
  const steps=[{id:'first',title:'First',fields:[draftField('batch.first.count'),draftField('source','file'),draftField('other.count'),draftField('result','text'),draftField('batch.first.literal.count')]},{id:'second',title:'Second',fields:[draftField('batch.second.count','integer',{display:display(89)})]}];
  const parameters={batch:{first:{count:1,literal:{count:4}},second:{count:2}},other:{count:5},source:'/owned/source.txt',result:'job output placeholder'};
  const {task}=present(f,steps,parameters,graph),receipt=f.read(task.id),[first,second]=modules(task,receipt);
+ assert.equal(task.workflowVersion,2);
  assert.deepEqual(receipt.steps.map(step=>step.fields.map(field=>field.key)),[['batch.first.count','source'],['batch.second.count']]);
  assert.equal(first.fields.find(field=>field.key==='batch.first.count').display.advanced,true);
  assert.equal(first.fields.find(field=>field.key==='source').display.advanced,false);
  assert.equal(first.fields.find(field=>field.key==='other.count').display,undefined);
  assert.equal(first.fields.find(field=>field.key==='result').display,undefined);
  assert.equal(first.fields.find(field=>field.key==='batch.first.literal.count').display,undefined);
- assert.deepEqual(second.fields[0].display,display(89));
+ assert.deepEqual(second.fields[0].display,display(10,true));
+ assert.deepEqual(task.steps[1].fields[0].display,display(89));
  assert.equal(task.parameters.batch.first.count,1);
+ assert.deepEqual(f.records.read(task.id),task);
 
  // An exact port and an exact parameter can still refer to the same form field;
  // do not guess which recommendation to apply when that happens.
@@ -127,6 +143,51 @@ test('frozen tool group projects exact nested parameter and initial port metadat
  ambiguous.resources[0].field='batch.first.count';
  const changed=present(f,steps,parameters,ambiguous).task;
  assert.deepEqual(f.read(changed.id).steps,[{stepId:'second',fields:[{key:'batch.second.count',display:display(10,true)}]}]);
+});
+
+test('a frozen external function using the gpumd.md spelling never borrows the first-party temperature tier',()=>{
+ const groupRef={id:'temperature-sweep',version:'c'.repeat(64)};
+ const manifest=toolDefinition(),feature=manifest.functions[0];
+ feature.engine='gpumd.md';
+ // The current package schema requires display on any declared parameter.
+ // This valid frozen function declares only custom; temperature_K belongs to the task form.
+ feature.parameters=[{id:'custom',type:'integer',description:'Custom',required:true,display:display(42,true,'Provider marks this as secondary')}];
+ const ref={package_id:manifest.id,package_version:packageVersion,function_id:feature.id};
+ const record={immutable:true,package_id:manifest.id,package_version:packageVersion,manifest:validateToolPackage(manifest)};
+ const binding={id:'scan',tool_id:manifest.id,package_version:packageVersion,function_id:feature.id};
+ const graph={schema_version:1,tool_group:groupRef,inputs:[],outputs:[],resources:[],steps:[
+  {id:'scan',tool:'gpumd.md',label:'External scan',parameter_field:'stage',inputs:[],outputs:[]},
+ ]};
+ const task={roadmap:graph,parameters:{stage:{temperature_K:300,custom:1}},steps:[{id:'scan',title:'External scan',tool:'gpumd.md',fields:[draftField('stage.temperature_K','number'),draftField('stage.custom')]}]};
+ const groups={read(value){assert.deepEqual(value,groupRef);return {...value,definition_text:'frozen registration',definition:{steps:[binding]}};}};
+ const reads=[],packages={read(value){reads.push(value);return record;}};
+ const exact=readTaskToolDisplay(task,groups,packages);
+ assert.deepEqual(reads,[{package_id:ref.package_id,package_version:ref.package_version}]);
+ assert.deepEqual(exact,[{stepId:'scan',fields:[{key:'stage.custom',display:display(42,true,'Provider marks this as secondary')}]}]);
+ assert.equal(modules(task,{steps:exact})[0].fields[0].display,undefined);
+ assert.deepEqual(modules(task,{steps:exact})[0].fields[1].display,display(42,true,'Provider marks this as secondary'));
+ const attempted=structuredClone(task);attempted.steps[0].tool_function=ref;
+ for(const [draft,registry,registryPackages] of [
+  [attempted,undefined,packages],
+  [attempted,{read(){throw Error('not authorized');}},packages],
+  [{...attempted,roadmap:{...graph,tool_group:{id:groupRef.id}}},groups,packages],
+  [attempted,{read:()=>({...groupRef,definition_text:'frozen',definition:{steps:[]}})},packages],
+  [task,{read:()=>({...groupRef,definition_text:'frozen',definition:{steps:[binding,binding]}})},packages],
+  [task,{read:()=>({...groupRef,definition_text:'frozen',definition:{steps:[{...binding,package_version:undefined}]}})},packages],
+  [task,{read:()=>({...groupRef,definition_text:'frozen',definition:{steps:[{...binding,function_id:undefined}]}})},packages],
+  [task,{read:()=>({...groupRef,definition_text:'frozen',definition:{steps:[{...binding,function_id:'missing'}]}})},packages],
+  [attempted,groups,{read:()=>({...record,package_version:'d'.repeat(64)})}],
+  [{...attempted,steps:[{...attempted.steps[0],tool_function:{...ref,function_id:'other'}}]},groups,packages],
+ ]){
+  const exact=readTaskToolDisplay(draft,registry,registryPackages);
+  assert.deepEqual(exact,[]);
+  assert.equal(modules(draft,{steps:exact})[0].fields[0].display,undefined);
+ }
+ const unregistered={...task,roadmap:{...graph,tool_group:undefined}};
+ assert.equal(modules(unregistered)[0].fields[0].display.priority,98);
+ assert.equal(modules({...unregistered,steps:attempted.steps})[0].fields[0].display,undefined);
+ const advised=structuredClone(task);advised.steps[0].fields[0].display=display(31,true);
+ assert.deepEqual(modules(advised)[0].fields[0].display,display(31,true));
 });
 
 test('legacy fallback keeps every field editable without ordering by a generic spelling',()=>{

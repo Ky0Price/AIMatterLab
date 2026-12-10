@@ -90,13 +90,28 @@ def freeze_file(asset, target):
         temp.unlink(missing_ok=True)
 
 
-def step_parameters(step, parameters):
+def step_parameters(step, parameters, resources=None, initial=None, protected=()):
     if "parameter_field" in step:
-        value = field(parameters, step["parameter_field"])
+        prefix = step["parameter_field"]
+        value = field(parameters, prefix)
     else:
+        prefix = None
         value = legacy_parameters(step['tool'], parameters)
     if not isinstance(value,dict):
         raise ValueError("Unsupported invocation parameters on "+step["id"])
+    if prefix and step.get("tool") in TOOLS and resources and initial:
+        inputs = {item.get("resource") for item in step.get("inputs", ()) if item.get("resource") in initial}
+        bound_keys = set()
+        for rid in inputs:
+            resource = resources.get(rid) or {}
+            path = resource.get("field")
+            if resource.get("file_name") or not isinstance(path, str) or not path.startswith(prefix + "."):
+                continue
+            subkey = path[len(prefix) + 1:]
+            if subkey and "." not in subkey and subkey not in protected:
+                bound_keys.add(subkey)
+        if bound_keys:
+            return {key: item for key, item in value.items() if key not in bound_keys}
     return value
 
 
@@ -107,8 +122,11 @@ def compile_graph(service, data, *, discover=False):
     token(data["task_id"])
     if not isinstance(data["name"],str) or not isinstance(data["original_request"],str) or not isinstance(data["parameters"],dict):
         raise ValueError("Original workflow intent and parameter binding required")
-    graph, target = data["roadmap"], data["target"]
-    validate_roadmap(graph,field_key)
+    authored_graph, target = data["roadmap"], data["target"]
+    validate_roadmap(authored_graph,field_key)
+    # Validate the authored references, but freeze only the scientific graph.
+    # Do not strip in place: the same draft may still be used for display.
+    graph = {key: value for key, value in authored_graph.items() if key != 'display_groups'}
     remote = 'cluster_id' in target
     if remote:
         exact(target,('project_id','cluster_id','resources','conversation','gpu','max_seconds'))
@@ -190,8 +208,8 @@ def compile_graph(service, data, *, discover=False):
             continue
         engine = source["tool"]
         group_node = groups.get(source['id'])
-        parameters = step_parameters(source, data['parameters'])
         bound_parameters = (group_node or {}).get('parameters', {})
+        parameters = step_parameters(source, data['parameters'], resources, initial, protected=bound_parameters)
         if any(key in parameters and parameters[key] != value for key, value in bound_parameters.items()):
             raise ValueError('Parameters differ from the frozen tool group')
         parameters = {**parameters, **bound_parameters}

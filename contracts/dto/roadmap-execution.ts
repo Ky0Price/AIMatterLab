@@ -39,9 +39,15 @@ export interface RoadmapNodeReceipt {
  outputs?:Record<string,RoadmapPortObservation>;consumption?:{status:'passed'|'failed'|'unobserved';error?:string};
  consumed?:{port:string;resource?:string;sha256:string;bytes_read:number;samples:number;producer?:Producer|null}[];
 }
+export interface RoadmapHistoryOrigin {sourceId:string;generation?:string;kind:'local'|'cluster'}
+export interface RoadmapHistory {rows:RoadmapExecution[];unavailable:boolean}
+export interface RoadmapHistoryRun {taskId:string;executionId:string;snapshotSha256:string;stepId:string;runId:string;origin:RoadmapHistoryOrigin}
+/** A return from a job supplies an exact selector; it does not convey read authority. */
+export type RoadmapHistoryFocus=Omit<RoadmapHistoryRun,'origin'> & {origin:Omit<RoadmapHistoryOrigin,'kind'>};
+export interface RoadmapHistoryRequest {taskId:string;history:true;focus?:RoadmapHistoryFocus}
 export interface RoadmapExecution {
  id:string;task_id:string;snapshot_sha256:string;status:string;confirmed_at:number;
  tracking?:import('./runs').RunTrackingEvidence['tracking'];
- directory?:string;project_policy_sha256?:string;nodes:Record<string,RoadmapNodeReceipt>;
+ history_origin?:RoadmapHistoryOrigin;directory?:string;project_policy_sha256?:string;nodes:Record<string,RoadmapNodeReceipt>;
  goals:{resource:string;label:string;status:string;artifact:RoadmapAsset|null;checks:{requirement:string;status:string;observed?:unknown}[]}[];
 }

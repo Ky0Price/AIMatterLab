@@ -1,54 +1,172 @@
-// Explicit isolated Electron acceptance of the real C21 offline panel and navigation gates.
-// No workspace/run binding, worker reply, IPC result or provider state is fabricated.
+// Production offline check of the workspace and tool-group disclosure on a saved draft.
+// The isolated SQLite input is a fixture, not ordinary new-flow authoring or a run binding.
 import {desktopRoot} from './desktop-launch.mjs';
 import {finishNativeToolCheck,nativeCheckMain,prepareNativeConversationCheck,runNativeToolCheck} from './native-conversation-check.mjs';
+import {helperUrl,helperSha256,seedOfflineToolDraft} from './native-tool-check-helpers.mjs';
+
+const notRun=['ordinary conversation first-save / graph authoring','connected workspace and active configuration','native positive historical run-to-step location and status','provider/model, service, job or scientific execution','physical input and packaged executable'];
 
 export function prepareNativeToolWorkflowCheck({repoRoot=desktopRoot,...options}){
- return finishNativeToolCheck(prepareNativeConversationCheck({repoRoot,...options}),nativeWorkflowHarness,
-  harnessSha256=>({scope:'Actual Electron C21 offline workbench panel, real draft persistence, readonly lookup failure and disabled execution gates',harnessSha256,not_run:['connected workspace and active configuration','native prepared-step review and execution','native run-to-existing-step focus','model/compute/scientific execution','physical keyboard/pointer input','packaged executable']}));
+ const prepared=prepareNativeConversationCheck({repoRoot,...options});
+ const draftFixture=seedOfflineToolDraft(prepared.config.profile,{name:'Native offline workflow draft'});
+ const config={...prepared.config,draftFixture,helperUrl,helperSha256,notRun};
+ return finishNativeToolCheck(prepared,nativeWorkflowHarness,harnessSha256=>({
+  scope:'Existing saved draft → Workspace and tool groups, offline workspace controls without legacy C21 cards, persisted return and read-only lookup rejection',
+  fixture:{...draftFixture,kind:'preseeded saved conversation draft; no live turn, worker source, workspace, graph or execution'},
+  helperSha256,harnessSha256,not_run:notRun,
+ }),{config});
 }
 
-function nativeWorkflowHarness(config){
- const receipt={schema_version:1,status:'running',version:config.version,scope:'Real Electron production renderer/preload/main with DOM-triggered navigation. Offline task/workspace gates only; no mocked IPC/worker/provider result or manufactured workspace/run binding.',checks:[],ipc:[],network:[],errors:[],not_run:['connected workspace/active configuration','native prepared-step confirmation and execution','native return-to-existing-step focus','model/compute/scientific execution','physical keyboard/pointer input','packaged executable']};
- const {save,finish,watch,evaluate,until,record,renderer:rendererEvidence}=nativeOfflineLifecycle(
-  {app,session,process,fs,assert,createHash},config,receipt,{timeout:'Native workflow gate check timed out',network:'Native offline check refuses external network',window:'Unexpected additional native window',finishedAt:true},
- );
- assert.equal(process.env.STUDIO_PROFILE_DIR,config.profile);for(const folder of [config.profile,config.sessionData,config.appData]){assert(!fs.existsSync(folder),'A fresh isolated profile is required');fs.mkdirSync(folder);}app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
- const readonlyWorkflows=new Set(['studio:tools.workflows.context','studio:tools.workflows.list','studio:tools.workflows.locateRun','studio:tools.workflows.read','studio:tools.workflows.status']);
- const allowed=new Set([...config.startupObservations,'state','conversation.list','conversation.groups','conversation.select','task.list','task.create','task.read','workflow.list','worker.restore','compute.resource.status','worker.status','scientific.skills','skills.catalog','tools.packages.list','tools.configurations.list','tools.configurations.context','worker.request'].map(name=>'studio:'+name));
- const register=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,handler)=>register(channel,async(event,value)=>{
-  const row={channel,startedAt:Date.now(),keys:value&&typeof value==='object'?Object.keys(value):[]};receipt.ipc.push(row);
-  try{
-   assert(allowed.has(channel)||readonlyWorkflows.has(channel),'Forbidden native IPC: '+channel);
-   if(channel==='studio:diagnostics.performance')assert(['renderer-interactive','workspace-observed'].includes(value?.phase));
-   if(channel==='studio:conversation.select')assert.deepEqual(value,{new:true},'No real conversation binding is manufactured');
-   if(channel==='studio:worker.restore')assert.deepEqual(value,{scope:'global'});
-   if(channel==='studio:worker.request')assert(value?.method==='GET'&&['/api/projects','/api/environments'].includes(value.target),'No worker mutation is allowed');
-   const result=await handler(event,value);row.completedAt=Date.now();
-   if(channel==='studio:worker.status')row.observation={status:result.status};
-   if(channel==='studio:worker.restore'){assert.equal(result.status,'disconnected');row.observation={status:result.status,reason:result.reason};}
-   if(channel==='studio:task.create')row.task={id:result.id,workflowVersion:result.workflowVersion,review:result.review?.status,workspaceChoice:result.workspaceChoice};
-   return result;
-  }catch(error){row.error=String(error.message||error);if(channel==='studio:tools.workflows.locateRun'||channel==='studio:worker.request'&&value?.method==='GET'&&['/api/projects','/api/environments'].includes(value.target)){row.expectedOfflineFailure=true;throw error;}finish(error);throw error;}
- });
- watch(check);
- const panel=()=>evaluate(`(()=>{const node=document.querySelector('[data-testid="tool-workflows-panel"]');return {shell:!!document.querySelector('.shell'),node:typeof window.require,process:typeof window.process,bridge:typeof window.studio?.invoke,visible:!!node?.getClientRects().length,text:node?.textContent||'',controls:node?[...node.querySelectorAll('button,input,select')].map(value=>({text:value.textContent.trim(),disabled:value.matches(':disabled,[aria-disabled=true]')})):[],workspace:document.querySelector('[data-testid="workspace-saved-choice"]')?.textContent||'',section:localStorage.getItem('studio.section')};})()`);
- const click=selector=>clickNativeToolControl(evaluate,selector);
- async function returnToTask(taskId){await evaluate(`(()=>{localStorage.setItem('studio.section',${JSON.stringify('agent-task:')}+${JSON.stringify(taskId)});setTimeout(()=>location.reload(),0);return true;})()`);await until('current task workspace disclosure',()=>evaluate(`localStorage.getItem('studio.section')===${JSON.stringify('agent-task:'+taskId)}&&!!document.querySelector('[data-testid="workflow-workspace-entry"] summary')?.getClientRects().length`));await evaluate(`(()=>{const entry=document.querySelector('[data-testid="workflow-workspace-entry"]');if(!entry.open)entry.querySelector('summary').click();})()`);return until('actual offline workflow panel',async()=>{const value=await panel();return value.visible&&value.section==='agent-task:'+taskId&&value;});}
- async function check(owner){
-  const renderer=rendererEvidence(owner);
-  await until('production renderer',async()=>{const value=await panel();return value.shell&&value.node==='undefined'&&value.process==='undefined'&&value.bridge==='function';});record('actual secure dev renderer and production preload/main load in a fresh private profile',{renderer});
-  const task=await evaluate(`window.studio.invoke('task.create',{provider:'codex',planningMode:true,workflowVersion:2,request:'Native offline C21 panel gate draft; do not execute'})`);assert.equal(task.workflowVersion,2);assert.equal(task.review.status,'not_run');assert.equal(task.workspaceChoice,'pending');assert(!task.workspace?.id);assert(!task.threadId);receipt.taskId=task.id;record('real TaskRecords create persists an unbound workflow draft without a workspace or run',{task_id:task.id,review:'not_run',workspaceChoice:'pending'});
-  const first=await returnToTask(task.id);assert(/工作区工具组流程|Workspace tool group workflow/.test(first.text));assert(first.text.includes('先选择已保存的工作区'));assert(first.controls.length>0);assert(first.controls.every(control=>control.disabled));assert(!first.text.includes('已准备原任务输入'));record('actual AgentTaskPage and WorkspacePanel compose the C21 panel with all workflow controls disabled',{controls:first.controls,workspace:first.workspace});
-  const before=receipt.ipc.length;await evaluate(`(()=>{const button=[...document.querySelectorAll('[data-testid="tool-workflows-panel"] button')].find(value=>['刷新流程目录','Refresh workflow directory'].includes(value.textContent.trim()));if(!button?.matches(':disabled,[aria-disabled=true]'))throw Error('Offline gate missing');button.click();return true;})()`);await new Promise(resolve=>setTimeout(resolve,200));assert(!receipt.ipc.slice(before).some(row=>row.channel.startsWith('studio:tools.workflows.')));record('disabled offline workflow refresh produces no workflow IPC');
-  await openNativeSkillLibrary(click,until,evaluate);await until('actual resource workbench',()=>evaluate(`!!document.querySelector('[data-testid="skills-workbench"]')?.getClientRects().length`));const restored=await returnToTask(task.id);assert(restored.controls.every(control=>control.disabled));const retained=await evaluate(`window.studio.invoke('task.read',{id:${JSON.stringify(task.id)}})`);assert.equal(retained.review.status,'not_run');assert.equal(retained.workspaceChoice,'pending');assert(!retained.workspace?.id);assert(!retained.deployment);record('real resource navigation and persisted return keep the draft and execution gates unchanged');
-  const observation=await evaluate(`window.studio.invoke('worker.status',{})`);assert.equal(observation.status,'disconnected');const missing=await evaluate(`window.studio.invoke('tools.workflows.locateRun',{run_id:'native-offline-missing-run'}).then(()=>({unexpected:true}),error=>({error:String(error.message||error)}))`);assert(!missing.unexpected);assert(missing.error);record('actual readonly locateRun rejects disconnected lookup without inventing a step focus',{workerStatus:observation.status,rejection:missing.error});
-  assert(!receipt.ipc.some(row=>/tools\.workflows\.(create|retryCreate|prepareStep|executeStep)|tools\.configurations\.(plan|execute|activate)|agent\.rpc|agent\.connect/.test(row.channel)));assert.equal(receipt.ipc.filter(row=>row.channel==='studio:tools.workflows.locateRun').length,1);assert.equal(receipt.ipc.filter(row=>readonlyWorkflows.has(row.channel)&&row.channel!=='studio:tools.workflows.locateRun').length,0);assert.equal(receipt.network.length,0);assert.equal(receipt.errors.length,0);assert(receipt.ipc.every(row=>!row.error||row.expectedOfflineFailure));
- }
- save();return import(config.mainUrl).catch(finish);
+async function nativeWorkflowHarness(config){
+ const fixture=config.draftFixture;
+ const receipt={schema_version:1,status:'running',version:config.version,scope:'Production React/preload/main and isolated SQLite. Offline existing draft and workspace input controls without legacy C21 cards; no live provider, workspace or run fixture.',fixture,checks:[],ipc:[],network:[],errors:[],not_run:config.notRun};
+ const lifecycle=nativeOfflineLifecycle({app,session,process,fs,assert,createHash},config,receipt,{timeout:'Native workflow gate check timed out',network:'Native offline check refuses network',window:'Unexpected additional native window',finishedAt:true});
+ const {save,finish,watch,evaluate,until,record,renderer:rendererEvidence}=lifecycle;
+ save();
+ try{
+  assert.equal(createHash('sha256').update(fs.readFileSync(new URL(config.helperUrl))).digest('hex'),config.helperSha256);
+  const {setupNativeToolProfile,assertOfflineDraft,assertNoOfflineServiceRecords,observeNativeToolIpc,nativeToolUi}=await import(config.helperUrl);
+  setupNativeToolProfile(app,config);
+  const before=assertOfflineDraft(config.profile,fixture);
+  assertNoOfflineServiceRecords(config.profile);
+  const {click,clickDisabled,skipSetup,command,showWorkspacePane,reload}=nativeToolUi(lifecycle,receipt);
+  const of=(method,start=0)=>receipt.ipc.slice(start).filter(row=>row.channel==='studio:'+method);
+  const workflowCalls=()=>receipt.ipc.filter(row=>row.channel.startsWith('studio:tools.workflows.'));
+  const workspaceCalls=()=>receipt.ipc.filter(row=>row.channel.startsWith('studio:workspace.'));
+  const unowned='Run binding does not match the original confirmed workflow reference and service';
+  // Negative selector only: this profile deliberately owns no original run or index.
+  const lookup={run_id:'native-offline-missing-run',kind:'local',origin:{sourceId:'a'.repeat(64)},binding:{schema_version:1,workflow_id:'missing-workflow',execution_id:'missing-execution',step_id:'missing-step',snapshot_sha256:'b'.repeat(64),group_id:'missing-group',group_version:'c'.repeat(64),configuration_id:'missing-configuration',execution_skill_id:'missing-skill',execution_skill_sha256:'d'.repeat(64)}};
+  let selectingFixture=false,lookingUp=false;
+  observeNativeToolIpc(ipcMain,config,receipt,finish,{
+   extra:['conversation.select','conversation.history.page','scientific.skills','skills.catalog','tools.packages.list',
+    'tools.configurations.list','tools.configurations.context','tools.workflows.locateRun'],
+   before(method,value,row){
+    if(method==='conversation.select'){assert(selectingFixture);assert.deepEqual(value,{id:fixture.conversationId});}
+    if(method==='conversation.history.page')assert.deepEqual(value,{conversationId:fixture.conversationId});
+    if(method==='tools.workflows.locateRun'){
+     assert(lookingUp&&workflowCalls().length===1,'Only the final explicit read-only probe is allowed');
+     assert.deepEqual(value,lookup);row.request=value;
+    }
+   },
+   after(method,value,result,row){
+    if(method==='conversation.select'){
+     assert.equal(result.id,fixture.conversationId);assert.equal(result.taskId,fixture.taskId);
+     assert.equal(result.task.id,fixture.taskId);assert.equal(result.task.parameterRevision,fixture.parameterRevision);
+     row.observation={conversationId:result.id,taskId:result.taskId,parameterRevision:result.task.parameterRevision};
+    }
+    if(method==='conversation.history.page'){
+     assert.equal(result.conversation.id,fixture.conversationId);assert.deepEqual(result.turns,[]);
+     row.observation={conversationId:result.conversation.id,turnCount:0};
+    }
+    if(method==='tools.workflows.locateRun')assert.fail('A disconnected lookup unexpectedly returned a step');
+   },
+   expectedRejection:(method,error)=>method==='tools.workflows.locateRun'&&error.message===unowned,
+  });
+  watch(check);
+  const entry='[data-testid="agent-task-page"] [data-testid="workflow-workspace-entry"]';
+  const workspaceSelector=`${entry} [data-testid="workspace-choice"]`;
+  const entryLabels=['工作区与工具组','Workspace and tool groups'];
+  const choiceLabels=['选择工作区','Choose workspace'];
+  const keepDraftLabels=['沿用草稿目录','Keep draft directory'];
+  // Check the whole DOM, including hidden pages and collapsed disclosures. The
+  // legacy subcontrols also fail the check if moved outside the old panel wrapper.
+  const legacySelectors=['[data-testid="tool-workflows-panel"]','.tool-flow-create','[data-testid="tool-workflow-creation"]',
+   '.tool-flow-builder','[data-testid="tool-group-draft"]','[data-testid^="tool-step-prepare-"]','[data-testid^="tool-step-execute-"]',
+   '[data-testid="tool-workflow-execution"]','[data-testid="tool-step-review"]',
+   'select[aria-label="工具组执行快照"]','select[aria-label="Tool group execution snapshot"]','[data-testid="workflow-run-history"]'];
+  const legacyLabels=['工作区工具组流程','Workspace tool group workflow','新建工具组流程','New tool group workflow',
+   '创建此冻结版本的流程目录','Create the workflow directory for this frozen version','编译有序 CPU 组定义','Compile the ordered CPU group definition',
+   '准备此步骤输入',"Prepare this step's inputs",'审阅并确认执行此步骤','Review and confirm executing this step',
+   '本步骤实际执行回执','Actual execution receipt for this step','读取明确的历史组版本','Read the explicitly selected historical group version'];
+  const workstation=()=>evaluate(`(()=>{
+   const visible=node=>!!node?.getClientRects().length&&getComputedStyle(node).visibility==='visible'&&!node.closest('[hidden],[inert]');
+   const text=node=>visible(node)?node.textContent.trim():null;
+   const page=[...document.querySelectorAll('[data-testid="agent-task-page"]')].find(visible);
+   const entry=page?.querySelector('details[data-testid="workflow-workspace-entry"]');
+   const workspace=entry?.querySelector('[data-testid="workspace-choice"]');
+   const choiceSummary=workspace&&[...workspace.querySelectorAll('details > summary[data-control="disclosure"]')]
+    .find(node=>${JSON.stringify(choiceLabels)}.includes(text(node)));
+   const keepDraft=workspace&&[...workspace.querySelectorAll('button')].filter(node=>${JSON.stringify(keepDraftLabels)}.includes(text(node)));
+   return {name:text(page?.querySelector('[data-testid="workflow-pinned-heading"] h1')),
+    offline:visible(page?.querySelector('[data-testid="workflow-offline"]')),entryOpen:!!entry?.open,
+    entry:text(entry?.querySelector(':scope > summary[data-control="disclosure"]')),
+    title:text(workspace?.querySelector('h3')),choiceDisclosure:text(choiceSummary),choiceOpen:!!choiceSummary?.parentElement.open,
+    choice:text(workspace?.querySelector('[data-testid="workspace-saved-choice"]')),
+    list:text(workspace?.querySelector('[data-testid="workspace-list-state"]')),
+    writeButtons:keepDraft?.map(button=>({label:text(button),disabled:button.matches(':disabled')}))||[],
+    legacyNodes:${JSON.stringify(legacySelectors)}.filter(selector=>document.querySelector(selector)),
+    legacyControls:[...document.querySelectorAll('button,summary,h3,h4,h5')].map(node=>node.textContent.trim())
+     .filter(label=>${JSON.stringify(legacyLabels)}.includes(label))};
+  })()`);
+  async function openWorkspace({firstOpen=false}={}){
+   await showWorkspacePane();
+   const starting=await until('visible original draft heading, offline status and Workspace and tool groups disclosure',async()=>{
+    const view=await workstation();return view.name===fixture.name&&view.offline&&entryLabels.includes(view.entry)&&view;
+   });
+   if(firstOpen)assert.equal(starting.entryOpen,false,'The initial workspace disclosure must be opened by the real summary click');
+   if(!starting.entryOpen)await click(`${entry}:not([open]) > summary[data-control="disclosure"]`,entryLabels);
+   const value=await until('expanded Workspace and tool groups with normal workspace controls',async()=>{
+    const view=await workstation();return view.name===fixture.name&&view.offline&&view.entryOpen&&view.title&&view.list&&view.writeButtons.length&&view;
+   });
+   assert(['工作区与文件','Workspace and files'].includes(value.title));
+   assert(choiceLabels.includes(value.choiceDisclosure)&&value.choiceOpen,'The workspace choices disclosure must expose its normal controls');
+   assert(['工作区尚未选择','Workspace not selected'].includes(value.choice));
+   assert(['工作区列表待刷新','Workspace list awaiting refresh'].includes(value.list));
+   assert.equal(value.writeButtons.length,1);
+   assert.equal(value.writeButtons[0].disabled,true,'Keep draft directory must be natively disabled while offline');
+   assert.deepEqual(value.legacyNodes,[],'Legacy C21 controls or run history are present in the DOM (even if hidden)');
+   assert.deepEqual(value.legacyControls,[],'Legacy C21 control labels are present in the DOM (even if hidden)');
+   return value;
+  }
+  async function check(owner){
+   const renderer=rendererEvidence(owner);await skipSetup();
+   record('Secure production renderer; real Skip setup in the isolated fixture profile',{renderer,ordinaryFirstSave:false});
+   selectingFixture=true;
+   await command([fixture.name]);
+   const selected=await until('main acknowledges selection of the original draft',()=>of('conversation.select').find(row=>row.observation));
+   const first=await openWorkspace({firstOpen:true});
+   assert.equal(of('conversation.select').length,1);assert.equal(selected.observation.taskId,fixture.taskId);
+   const restore=await until('real offline restoration for selected task',()=>of('worker.restore').find(row=>row.observation?.taskId===fixture.taskId));
+   record('Open the fixture and expand Workspace and tool groups; offline workspace controls remain, legacy C21 DOM does not',{taskId:fixture.taskId,selectionIpcId:selected.id,restoreIpcId:restore.id,...first});
+   assert.deepEqual(workflowCalls(),[]);assert.deepEqual(workspaceCalls(),[]);
+   await clickDisabled(`${workspaceSelector} button:disabled`,keepDraftLabels);
+   // Move to the real resource route and back to drain UI work after the disabled click.
+   await command(['技能库','Skill library','Skills library','Skills','Skill Library']);
+   await until('visible skills workbench',()=>evaluate(`!!document.querySelector('[data-testid="skills-workbench"]')?.getClientRects().length`));
+   assert.deepEqual(workflowCalls(),[]);assert.deepEqual(workspaceCalls(),[]);
+   await command(['工作区','Workspace']);
+   await click(`.continue-work button.home-row:is([aria-label=${JSON.stringify('打开当前计算流程 · '+fixture.name)}],[aria-label=${JSON.stringify('Open current workflow · '+fixture.name)}])`);
+   await openWorkspace();
+   assertOfflineDraft(config.profile,fixture,before);
+   assert.deepEqual(workflowCalls(),[]);assert.deepEqual(workspaceCalls(),[]);
+   record('Disabled Keep draft directory sends no workspace or workflow IPC; skills and Workspace → Continue working return to the same offline task',{taskId:fixture.taskId,disabledControl:first.writeButtons[0].label,workspaceIpc:0,workflowIpc:0});
+   const reloadStart=receipt.ipc.length;
+   await reload(owner);
+   const restored=await until('reload reselects the same saved conversation from main',()=>of('conversation.select',reloadStart).find(row=>row.observation?.taskId===fixture.taskId));
+   await openWorkspace();
+   const retained=await evaluate(`window.studio.invoke('task.read',{id:${JSON.stringify(fixture.taskId)}})`);
+   assert.deepEqual(retained,before);assertOfflineDraft(config.profile,fixture,before);
+   assert.equal(of('conversation.select').length,2);
+   assert.deepEqual(workflowCalls(),[]);assert.deepEqual(workspaceCalls(),[]);
+   record('Renderer reload and fresh typed read preserve the original SQLite draft and offline gates',{taskId:retained.id,parameterRevision:retained.parameterRevision,selectionIpcId:restored.id,workspaceChoice:retained.workspaceChoice,review:retained.review.status});
+   const status=await evaluate(`window.studio.invoke('worker.status')`);assert.equal(status.status,'disconnected');
+   const beforeLookup=await workstation();
+   // There is deliberately no created run row and thus no user-facing run-link
+   // to click. This separately exercises only the existing typed lookup contract.
+   lookingUp=true;
+   const error=await evaluate(`window.studio.invoke('tools.workflows.locateRun',${JSON.stringify(lookup)}).then(()=>null,error=>String(error.message||error))`);
+   lookingUp=false;
+   assert.equal(workflowCalls().length,1);const [locate]=workflowCalls();
+   assert(locate.expectedOfflineFailure&&error?.includes(unowned));
+   assert.deepEqual(await workstation(),beforeLookup);assert.deepEqual(workspaceCalls(),[]);
+   assertOfflineDraft(config.profile,fixture,before);assertNoOfflineServiceRecords(config.profile);
+   assert.equal(receipt.network.length,0);assert.equal(receipt.errors.length,0);
+   assert(receipt.ipc.every(row=>!row.error||row.expectedOfflineFailure));
+   record('Explicit typed read-only run lookup fails offline without focusing or creating a run',{ipcId:locate.id,workerStatus:status.status,rejection:locate.error,workflowMutations:0});
+  }
+  return import(config.mainUrl).catch(finish);
+ }catch(error){finish(error);}
 }
 
-export function runNativeToolWorkflowCheck(options){
- return runNativeToolCheck(prepareNativeToolWorkflowCheck,options);
-}
+export function runNativeToolWorkflowCheck(options){return runNativeToolCheck(prepareNativeToolWorkflowCheck,options);}
 await nativeCheckMain(import.meta.url,runNativeToolWorkflowCheck);

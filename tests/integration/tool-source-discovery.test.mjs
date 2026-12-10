@@ -148,22 +148,83 @@ test('ordinary chat can read shipped tool guidance then fill an evidence gap fro
 });
 
 test('release MD and TorchNEP guidance remains readable when mixed pyGAS routes require sharing',async t=>{
- const bundledRoot=fileURLToPath(new URL('../../agent/builtin-skills/',import.meta.url));
- const scientificSkills=new ScientificSkills({map,bundledRoot,sources:()=>[],settings:()=>({})});
- const restricted=await scientificSkills.call('read_scientific_skill',{function_id:'sampling.gpumd'},{provider:'deepseek'});
- assert.equal(restricted.status,'permission_required');
- const {call}=await startConversationMcp(t,{scientificSkills});
- for(const [function_id,document_id] of [
-  ['md.pydyn','studio-md-workflow/references/pydyn.json'],
-  ['md.gpumd','studio-md-workflow/references/gpumd.json'],
- ]){
+ const bundledRoot=new URL('../../agent/builtin-skills/',import.meta.url);
+ const studioRoot=fileURLToPath(new URL('../../',import.meta.url));
+ const roots={studio:studioRoot,'studio-worker':path.join(studioRoot,'backend/worker')};
+ const scientificSkills=new ScientificSkills({map,bundledRoot:fileURLToPath(bundledRoot),studioRoot,workerSource:roots['studio-worker'],
+  sources:()=>roots.gpumd?[{id:'gpumd',root:roots.gpumd}]:[],settings:()=>({})});
+ const {call,request}=await startConversationMcp(t,{scientificSkills});
+ const documentId=engine=>`studio-md-workflow/references/${engine}.json`;
+ const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+ for(const engine of ['pydyn','gpumd']){
+  const function_id='md.'+engine,document_id=documentId(engine);
   const md=await call('read_scientific_skill',{function_id});
   assert.equal(md.status,'passed',md.reason);
   assert.match(md.text,/Reload the serialized bias on the actual target/);
   assert.match(md.text,/explicit .*\.pt2.* selects AOTI. Incompatible loads fail without fallback/);
   assert.ok(md.document_ids.includes(document_id));
-  const reference=await call('read_scientific_skill',{function_id,document_id});
-  assert.equal(reference.status,'passed',reference.reason);
+  assert.deepEqual(md.attachments.map(item=>item.name),['studio-md-workflow/SKILL.md']);
+  const otherDocument=documentId(engine==='gpumd'?'pydyn':'gpumd');
+  assert.ok(!md.document_ids.includes(otherDocument));
+  await assert.rejects(
+   scientificSkills.call('read_scientific_skill',{function_id,document_id:otherDocument},{provider:'deepseek'}),
+   {message:'Choose an exact document_id advertised for this function_id'},
+  );
+
+  const body=await readFile(new URL(document_id,bundledRoot));
+  const pins=JSON.parse(body.toString('utf8')).source_receipt.local_files;
+  const checkFocused=async()=>{
+   const envelope=await request('tools/call',{name:'read_scientific_skill',arguments:{function_id,document_id}});
+   const reference=JSON.parse(envelope.content[0].text);
+   assert.equal(reference.status,'passed',reference.reason);
+   assert.equal(reference.function_id,function_id);
+   assert.equal(reference.document_id,document_id);
+   assert.equal(reference.scope,'Bounded public guidance only; target runtime and scientific validation not_run.');
+   assert.equal(reference.bytes,body.length);
+   assert.deepEqual(Buffer.from(reference.text,'utf8'),body);
+   assert.equal(reference.attachments.length,1);
+   const {source_evidence,...identity}=reference.attachments[0];
+   assert.deepEqual(identity,{name:document_id,source:'studio',skill:'studio-md-workflow',bytes:body.length,sha256:sha256(body)});
+
+   const observations=await Promise.all(pins.map(async({source_id,path:relative,sha256:expected_sha256})=>{
+    if(!roots[source_id])return {source_id,path:relative,status:'unregistered'};
+    const bytes=await readFile(path.join(roots[source_id],relative)).catch(error=>{
+     if(error.code!=='ENOENT')throw error;
+     return null;
+    });
+    if(bytes===null)return {source_id,path:relative,status:'blocked'};
+    const actual_sha256=sha256(bytes);
+    return {source_id,path:relative,status:actual_sha256===expected_sha256?'matched':'stale',expected_sha256,actual_sha256};
+   }));
+   assert.equal(source_evidence.status,'reference_only');
+   assert.deepEqual(source_evidence.files,observations);
+   if(engine==='gpumd'){
+    // Keep headroom in the actual MCP envelope, even with two hashes per source.
+    const bytes=Buffer.byteLength(JSON.stringify(envelope),'utf8');
+    assert.ok(bytes<=22*1024,`${document_id}: MCP result is ${bytes} bytes (expected 2 KiB headroom)`);
+   }
+  };
+  await checkFocused();
+  if(engine==='gpumd'){
+   const {mkdir,realpath,rm}=await import('node:fs/promises');
+   const root=await mkdtemp(path.join(await realpath(os.tmpdir()),'aimlab-gpumd-receipt-'));
+   t.after(()=>rm(root,{recursive:true,force:true}));
+   roots.gpumd=root;
+   // Check one missing GPUMD file, then the full evidence envelope.
+   for(const pin of pins.filter(pin=>pin.source_id==='gpumd')){
+    const file=path.join(root,pin.path);
+    await mkdir(path.dirname(file),{recursive:true});
+    await writeFile(file,'Nonmatching public source fixture: '+pin.path+'\n');
+    await checkFocused();
+   }
+  }
+ }
+ for(const engine of ['pydyn','gpumd']){
+  const function_id='sampling.'+engine;
+  for(const args of [{function_id},{function_id,document_id:documentId(engine)}]){
+   const denied=await scientificSkills.call('read_scientific_skill',args,{provider:'deepseek'});
+   assert.deepEqual(denied,{status:'permission_required',function_id,attachments:[]});
+  }
  }
  const trainer=await call('read_scientific_skill',{
   function_id:'training.torchnep',document_id:'studio-training-workflow/references/torchnep.json',

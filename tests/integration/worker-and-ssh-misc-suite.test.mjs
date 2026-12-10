@@ -241,7 +241,8 @@ test('Node runner preserves child failure instead of reporting a selected suite 
 test('worker inventory is read-only and scoped pattern selects only AIMatterLab tests before spawning',t=>{
  const f=fixture(t),calls=[],messages=[],child={},options={cwd:f.cwd,platform:'linux',env:{},preflight:()=>({status:'allowed'}),spawnTarget:(...args)=>{calls.push(args);return child;},write:value=>messages.push(value)};
  assert.equal(runWorkerTests({...options,args:['--list']}).exitCode,0);assert.equal(calls.length,0);
- assert.deepEqual(messages[0].files,['test_worker_a.py']);assert.equal(runWorkerTests({...options,args:['--pattern=test_worker_*.py']}).child,child);assert(calls[0][1].includes('test_worker_*.py'));
+ assert.deepEqual(messages[0].files,['test_worker_a.py']);assert.equal(runWorkerTests({...options,args:['--pattern=test_worker_*.py']}).child,child);
+ assert.deepEqual(calls[0][1],[fileURLToPath(new URL('../../scripts/worker-unittest.py',import.meta.url)),'-s',path.join(f.cwd,'backend/worker/tests'),'-p','test_worker_*.py','-v','--','test_worker_a.py']);
  for(const pattern of ['test_missing.py','../../engine/test_tool.py'])assert.equal(runWorkerTests({...options,args:['--pattern='+pattern]}).exitCode,2);
  assert.equal(calls.length,1);
 });
@@ -346,14 +347,121 @@ const test = __node_test;
 const deferred = _imp_4_deferred;
 const run={id:'r',project_id:'p',environment_id:'e',directory:'/owned/r',engine:'gpumd.md',status:'draft',name:'review',gpu:0,max_seconds:60,parameters:{},validation:{status:'not_run'},command:[],inputs:{},created_at:1};
 const collect=h=>h.calls.filter(c=>c.target==='/api/run/collect');
-test('review pins progress across parent cancellation and same-event double click submits only the revised run once',async()=>{
- const gate=deferred(),replaced=[],revised={...run,id:'revision'},h=harness({component:'RunReview',props:{run,onReplace:r=>replaced.push(r)},request:async target=>target.endsWith('/revise')?revised:target.endsWith('/submit')?gate.promise:{...revised,status:'queued'}});await h.flush();const button=h.button('确认并执行');button.props.onClick();button.props.onClick();await h.flush();h.render({run:{...run,status:'cancelled',superseded_by:'revision'}});await h.flush();assert(h.text().includes('正在核对输入并提交…'));assert(h.nodes().find(n=>n.props?.['data-testid']==='execute-reviewed').props.disabled);assert.equal(h.calls.filter(c=>c.target.endsWith('/revise')).length,1);gate.resolve({...revised,status:'queued',validation:{status:'not_run'}});await h.flush();assert.deepEqual(h.calls.filter(c=>c.target.endsWith('/submit')).map(c=>c.data.run_id),['revision']);assert.equal(replaced.at(-1).id,'revision');h.unmount();
+const sourceId='a'.repeat(64),draftScope=JSON.stringify(['worker-source',sourceId]);
+const parent={...run,action_revision:7,updated_at:1},revised={...run,id:'revision',name:'Original reviewed child',revision_of:run.id,directory:'/owned/revision',action_revision:0,created_at:2,updated_at:2};
+const retired={...parent,status:'cancelled',superseded_by:revised.id,action_revision:8,updated_at:2};
+const reviewTrace=h=>h.calls.map(c=>[c.target,c.data.run_id,c.data.expected_revision,c.expectedSourceId]);
+const reviseCall=['/api/run/revise',parent.id,7,sourceId],submitCall=['/api/run/submit',revised.id,0,sourceId];
+for(const parentFirst of [false,true])test('review pins progress across parent cancellation and same-event double click submits only the revised run once'+(parentFirst?' (parent observation arrives before revise receipt)':''),async t=>{
+ const saving=deferred(),submitting=deferred(),replaced=[];
+ const h=harness({component:'RunReview',props:{run:parent,draftScope,onReplace:r=>replaced.push(r)},request:target=>{
+  if(target==='/api/run/revise')return saving.promise;
+  assert.equal(target,'/api/run/submit');return submitting.promise;
+ }});t.after(h.unmount);
+ await h.flush();const button=h.button('确认并执行');button.props.onClick();button.props.onClick();await h.flush();
+ assert.deepEqual(reviewTrace(h),[reviseCall]);
+ if(parentFirst){
+  h.render({run:retired});await h.flush();assert.deepEqual(reviewTrace(h),[reviseCall]);
+  const savingButton=h.nodes().find(n=>n.props?.['data-testid']==='execute-reviewed');
+  assert(savingButton?.props.disabled);assert.match(h.text(savingButton),/保存审阅后的输入/);
+ }
+ saving.resolve(revised);await h.flush();
+ if(!parentFirst){h.render({run:retired});await h.flush();}
+ const active=h.nodes().find(n=>n.props?.['data-testid']==='execute-reviewed');
+ assert(active?.props.disabled);assert.match(h.text(active),/正在核对输入并提交…/);
+ assert(!h.nodes().some(n=>n.props?.run?.id===parent.id),'the retired parent must not replace the pending UI');
+ button.props.onClick();active.props.onClick();await h.flush();
+ assert.deepEqual(reviewTrace(h),[reviseCall,submitCall]);
+ const receipt={...revised,status:'queued',action_revision:1,updated_at:3,submit_attempted:true};
+ submitting.resolve(receipt);await h.flush();button.props.onClick();await h.flush();
+ assert.deepEqual(replaced,[receipt]);assert.deepEqual(reviewTrace(h),[reviseCall,submitCall]);
+  assert.deepEqual(h.nodes().find(n=>n.props?.run?.id===revised.id)?.props.run,receipt);
+  assert.doesNotMatch(h.text(),/执行反馈中断/);
+  assert(!h.nodes().some(n=>h.text(n.props?.action)==='核对原记录'));
 });
 test('leaving review while revising never starts submit or overwrites the new owner',async()=>{
- const gate=deferred(),replaced=[],h=harness({component:'RunReview',props:{run,onReplace:r=>replaced.push(r)},request:async target=>target.endsWith('/revise')?gate.promise:{...run,id:'revision',status:'queued'}});await h.flush();h.click('确认并执行');await h.flush();h.unmount();gate.resolve({...run,id:'revision',status:'ready',validation:{status:'passed'}});await h.flush();assert(!h.calls.some(c=>c.target.endsWith('/submit')));assert.equal(h.lateWrites(),0);assert.equal(replaced.length,0);
+ const gate=deferred(),replaced=[],h=harness({component:'RunReview',props:{run:parent,draftScope,onReplace:r=>replaced.push(r)},request:async target=>{assert.equal(target,'/api/run/revise');return gate.promise;}});
+ await h.flush();h.click('确认并执行');await h.flush();h.unmount();gate.resolve(revised);await h.flush();
+ assert.deepEqual(reviewTrace(h),[reviseCall]);assert.equal(h.lateWrites(),0);assert.deepEqual(replaced,[]);
 });
-test('unknown submit transport keeps the revised identity available without another revision or submission',async()=>{
- const h=harness({component:'RunReview',props:{run},request:async target=>{if(target.endsWith('/revise'))return{...run,id:'revision'};throw Error('observation unavailable');}});await h.flush();h.click('确认并执行');await h.flush();assert(h.text().includes('保留原修订任务'));assert(h.nodes().some(n=>n.props?.run?.id==='revision'));assert.equal(h.calls.filter(c=>c.target.endsWith('/submit')).length,1);assert.equal(h.calls.filter(c=>c.target.endsWith('/revise')).length,1);h.unmount();
+for(const [name,change,reply] of [
+ ['different service with a reused run ID',h=>h.render({draftScope:JSON.stringify(['worker-source','b'.repeat(64)])}),revised],
+ ['new connection epoch',h=>h.emit(),revised],
+ ['disconnected source',h=>h.render({connected:false}),revised],
+ ['parent action revision changed',h=>h.render({run:{...parent,action_revision:8}}),revised],
+  ['parent directory changed',h=>h.render({run:{...parent,directory:'/different/r'}}),revised],
+  ['parent project changed',h=>h.render({run:{...parent,project_id:'different'}}),revised],
+ ['cancelled parent without a child',h=>h.render({run:{...retired,superseded_by:undefined}}),revised],
+ ['parent replaced by a different child',h=>h.render({run:{...retired,superseded_by:'sibling'}}),revised],
+ ['foreign project in revise receipt',()=>{},{...revised,project_id:'other'}],
+ ['foreign lineage in revise receipt',()=>{},{...revised,revision_of:'other'}],
+  ['missing child lineage after parent retirement',h=>h.render({run:retired}),{...revised,revision_of:undefined}],
+  ['parent directory reused in a versioned revise receipt',()=>{},{...revised,directory:parent.directory}],
+])test('review never submits a pending revision on '+name,async t=>{
+ const gate=deferred(),replaced=[];
+ const h=harness({component:'RunReview',props:{run:parent,draftScope,onReplace:r=>replaced.push(r)},request:target=>{assert.equal(target,'/api/run/revise');return gate.promise;}});t.after(h.unmount);
+ await h.flush();h.click('确认并执行');await h.flush();assert.deepEqual(reviewTrace(h),[reviseCall]);
+ change(h);await h.flush();gate.resolve(reply);await h.flush();
+ assert.deepEqual(reviewTrace(h),[reviseCall]);assert.deepEqual(replaced,[]);
+ assert(!h.text().includes('保留原修订任务'));
+});
+test('review preserves a definitive child rejection instead of reporting a successful run or resubmitting',async t=>{
+ const message='Fixture inputs rejected',rejected={...revised,updated_at:3,execution_check:{status:'failed',required:true,message,checked_at:3}},replaced=[];
+ const h=harness({component:'RunReview',props:{run:parent,draftScope,onReplace:r=>replaced.push(r)},request:async target=>{
+  if(target==='/api/run/revise')return revised;
+  if(target==='/api/run/submit')throw Error(message);
+  assert.equal(target,'/api/run/status');return rejected;
+ }});t.after(h.unmount);
+ await h.flush();const execute=h.button('确认并执行').props.onClick;execute();await h.flush();
+ h.render({run:retired});await h.flush();execute();await h.flush();
+ assert.deepEqual(h.errors,[`Error: ${message}`]);assert.deepEqual(replaced,[]);
+ const detail=h.nodes().find(n=>n.props?.run?.id===revised.id);
+ assert.deepEqual(detail?.props.run,rejected);assert.equal(detail?.props.readOnly,false);
+ assert.match(h.text(),/本次执行未提交/);assert.match(h.text(),/Fixture inputs rejected/);
+ assert.doesNotMatch(h.text(),/执行反馈中断/);
+ assert(!h.nodes().some(n=>n.props?.['data-testid']==='execute-reviewed'||h.text(n.props?.action)==='核对原记录'));
+ assert.deepEqual(reviewTrace(h),[reviseCall,submitCall,['/api/run/status',revised.id,undefined,sourceId]]);
+});
+test('unknown submit transport keeps the revised identity available without another revision or submission',async t=>{
+ const submitting=deferred(),replaced=[],unknown={...revised,status:'unknown',action_revision:2,updated_at:4,submit_attempted:true};let reads=0;
+ const h=harness({component:'RunReview',props:{run:parent,draftScope,onReplace:r=>replaced.push(r)},request:async target=>{
+  if(target==='/api/run/revise')return revised;
+  if(target==='/api/run/submit')return submitting.promise;
+  assert.equal(target,'/api/run/status');return ++reads===2?unknown:revised;
+ }});t.after(h.unmount);
+ await h.flush();const execute=h.button('确认并执行');execute.props.onClick();await h.flush();assert.deepEqual(reviewTrace(h),[reviseCall,submitCall]);
+ h.render({run:retired});await h.flush();submitting.reject(Error('submission response lost'));await h.flush();
+ const detail=()=>h.nodes().find(n=>n.props?.run?.id===revised.id);
+ const check=()=>{
+  assert.match(h.text(),/执行反馈中断；保留原修订任务/);
+  assert(!h.nodes().some(n=>n.props?.['data-testid']==='execute-reviewed'));
+  const action=h.nodes().find(n=>h.text(n.props?.action)==='核对原记录')?.props.action;
+  assert(action&&!action.props.disabled);return action.props.onClick;
+ };
+ assert.deepEqual(detail()?.props.run,revised);assert.equal(detail()?.props.readOnly,true,'automatic draft read must not re-enable submission');
+ const reconcile=check();reconcile();reconcile();execute.props.onClick();await h.flush();
+ assert.deepEqual(detail()?.props.run,unknown);assert.equal(detail()?.props.readOnly,false,'actual unknown keeps the existing stop/reconcile controls');assert.deepEqual(replaced,[]);
+ const readCall=['/api/run/status',revised.id,undefined,sourceId];
+ assert.deepEqual(reviewTrace(h),[reviseCall,submitCall,readCall,readCall]);
+ check()();await h.flush();assert.deepEqual(detail()?.props.run,unknown,'a delayed draft cannot replace an observed unknown');
+ h.render({run:revised});await h.flush();check();assert.deepEqual(detail()?.props.run,unknown);
+ assert.deepEqual(replaced,[]);assert.deepEqual(reviewTrace(h),[reviseCall,submitCall,readCall,readCall,readCall]);
+});
+test('reading a queued child after a lost response completes the original handoff once',async t=>{
+ const observation=deferred(),replaced=[],queued={...revised,status:'queued',action_revision:1,updated_at:3,submit_attempted:true};let reads=0;
+ const h=harness({component:'RunReview',props:{run:parent,draftScope,onReplace:r=>replaced.push(r)},request:async target=>{
+  if(target==='/api/run/revise')return revised;
+  if(target==='/api/run/submit')throw Error('submission response lost');
+  assert.equal(target,'/api/run/status');return ++reads===1?revised:observation.promise;
+ }});t.after(h.unmount);
+ await h.flush();const execute=h.button('确认并执行').props.onClick;execute();await h.flush();
+ const check=h.nodes().find(n=>h.text(n.props?.action)==='核对原记录').props.action.props.onClick;
+ check();check();h.render({run:retired});await h.flush();
+ observation.resolve(queued);await h.flush();execute();check();await h.flush();
+ assert.deepEqual(replaced,[queued]);assert.doesNotMatch(h.text(),/执行反馈中断/);
+ assert.deepEqual(h.nodes().find(n=>n.props?.run?.id===revised.id)?.props.run,queued);
+ const readCall=['/api/run/status',revised.id,undefined,sourceId];
+ assert.deepEqual(reviewTrace(h),[reviseCall,submitCall,readCall,readCall]);
 });
 test('completed run refreshes an already-open empty artifact observation once',async()=>{
  let n=0;const h=harness({props:{run:{...run,status:'running'}},request:async()=>({run:'r',artifacts:n++?[{name:'final.out',size:20}]:[]})});await h.flush();h.click('结果');await h.flush();assert(h.text().includes('当前结果目录为空'));h.render({run:{...run,status:'succeeded'}});await h.flush();assert(h.text().includes('final.out'));h.render({run:{...run,status:'succeeded',updated_at:99}});await h.flush();assert.equal(collect(h).length,2);h.unmount();

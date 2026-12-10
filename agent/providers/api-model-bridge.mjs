@@ -59,7 +59,7 @@ export class ApiModelBridge extends DshBridge{
     maxTokens:Math.min(selected.model.maxTokens||8192,32768),capabilities:{userQuestions:this.interactiveQuestions}},
    timeoutMessage:'模型运行组件隔离检查超时',isolationError:'服务商配置已变化或模型隔离检查失败',
    isCurrent:()=>this.profiles.identity(selected.profile.id)===identity,
-   onReady:()=>{this.launchIdentity=identity;this.launchProfileId=selected.profile.id;this.effort=effort;},
+   onReady:()=>{this.launchIdentity=identity;this.launchDirectionProfile=identity;this.launchProfileId=selected.profile.id;this.effort=effort;},
    formatError:message=>this.cleanValue(message),reportMalformed:true,stderrMessage:'DSH API adapter diagnostic (private contents withheld)'
   });
  }
@@ -84,7 +84,11 @@ export class ApiModelBridge extends DshBridge{
   const assertCurrent=()=>{this.assertBinding(session);if(this.profiles.identity(selected.profile.id)!==identity)throw Error('服务商配置已变化，请重新连接');};
   return {session,selected,assertCurrent};
  }
- prepareTurnModel(params){
+ directionProfileIdentity(){
+   const id=this.launchProfileId;
+   return id&&this.selection?.profile.id===id&&this.profiles.identity(id)===this.launchIdentity?this.launchIdentity:null;
+  }
+  prepareTurnModel(params){
   const {selected,assertCurrent}=this.boundModel(params);this.choose(selected.key);
   return ()=>{assertCurrent();if(this.model!==selected.key)throw Error('模型配置已变化，请重新发送；本次内容未发送');};
  }

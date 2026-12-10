@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "scope": "Read-only display contract for built-in adapter calls, not an execution schema or a package lookup. A separately bound immutable tool function does not acquire these rules by sharing an engine name.",
+  "engines": {
+    "nep.train": {"view": "nep-train", "source": "nep.in", "revision": "bd719b98f1608e25477c63238c1f42d9a63d3bd1"},
+    "nep.eval": {"view": "nep-eval", "source": "nep.in", "revision": "bd719b98f1608e25477c63238c1f42d9a63d3bd1"},
+    "gpumd.md": {"view": "gpumd", "source": "run.in", "revision": "bd719b98f1608e25477c63238c1f42d9a63d3bd1"},
+    "gpumd.sampling": {"view": "gpumd", "source": "run.in", "revision": "bd719b98f1608e25477c63238c1f42d9a63d3bd1"},
+    "pydyn.md": {"view": "pydyn", "source": "run.py", "revision": "2ac69157856a994520eb6e8e03500e98bd3a5abc"},
+    "pydyn.sampling": {"view": "pydyn", "source": "run.py", "revision": "2ac69157856a994520eb6e8e03500e98bd3a5abc"}
+  },
+  "evidence": {
+    "nep": ["agent/builtin-skills/studio-training-workflow/references/native_nep.json"],
+    "gpumd": ["agent/builtin-skills/studio-md-workflow/references/gpumd.json", "agent/builtin-skills/studio-md-workflow/references/gpumd-native-input.json", "agent/builtin-skills/studio-md-workflow/references/gpumd-native-output.json"],
+    "pydyn": ["agent/builtin-skills/studio-md-workflow/references/pydyn.json"]
+  },
+  "views": {
+    "nep-train": {
+      "model": {
+        "elements": {"keys": ["type", "training.type", "training.config.type", "elements", "training.elements", "training.config.elements"], "priority": 100},
+        "cutoff": {"keys": ["cutoff", "training.cutoff", "training.config.cutoff"], "priority": 98, "unit": "Å"},
+        "basis": {"keys": ["basis_size", "training.basis_size", "training.config.basis_size"], "priority": 96},
+        "neuron": {"keys": ["neuron", "training.neuron", "training.config.neuron"], "priority": 94}
+      },
+      "train": {
+        "training-index": {"keys": ["train_file", "training.train_file"], "priority": 92, "role": "training"},
+        "monitoring-index": {"keys": ["validation_file", "test_file", "training.validation_file", "training.test_file"], "priority": 20, "advanced": true, "role": "monitoring"},
+        "loss-weights": {"keys": [], "priority": 90, "slots": {
+          "energy": ["lambda_e", "training.lambda_e", "training.config.lambda_e", "loss_weights.energy"],
+          "force": ["lambda_f", "training.lambda_f", "training.config.lambda_f", "loss_weights.force"],
+          "virial": ["lambda_v", "training.lambda_v", "training.config.lambda_v", "loss_weights.virial"]
+        }},
+        "batch": {"keys": ["batch", "training.batch", "training.config.batch"], "priority": 88},
+        "generation": {"keys": ["generation", "training.generation", "training.config.generation"], "priority": 86}
+      }
+    },
+    "nep-eval": {
+      "model": {"potential": {"keys": ["model_file"], "priority": 100}},
+      "eval": {"evaluation-index": {"keys": ["dataset_file", "evaluation.dataset_file"], "priority": 95, "role": "evaluation"}}
+    },
+    "gpumd": {
+      "stat": {
+        "ensemble": {"keys": ["ensemble", "dynamics.ensemble", "md.ensemble"], "priority": 100},
+        "temperature": {"keys": ["temperature", "temperature_K", "dynamics.temperature", "dynamics.temperature_K", "md.temperature_K"], "priority": 98, "unit": "K"},
+        "pressure": {"keys": ["pressure_GPa", "dynamics.pressure_GPa", "md.pressure_GPa"], "priority": 96, "unit": "GPa"},
+        "velocity-initialization": {"keys": ["velocity_temperature_K", "dynamics.velocity_temperature_K"], "priority": 20, "advanced": true, "unit": "K"}
+      },
+      "simul": {
+        "potential": {"keys": ["potential_file", "potential_files", "dynamics.potential_file"], "priority": 94},
+        "time-step": {"keys": ["time_step_fs", "dynamics.dt_fs", "dynamics.time_step_fs", "md.time_step_fs"], "priority": 92, "unit": "fs"},
+        "run-steps": {"keys": ["steps", "dynamics.steps", "md.steps"], "priority": 90, "unit": "step"},
+        "trajectory": {"keys": ["dump_exyz", "dynamics.dump_exyz", "trajectory.interval_steps"], "priority": 88, "unit": "step/frame"}
+      },
+      "module": {"module": {"keys": [], "priority": 86}}
+    },
+    "pydyn": {
+      "stat": {
+        "ensemble": {"keys": ["ensemble", "dynamics.ensemble"], "priority": 100},
+        "temperature": {"keys": ["temperature_K", "dynamics.temperature_K", "target_temp", "dynamics.target_temp"], "priority": 98, "unit": "K"},
+        "pressure": {"keys": ["pressure_GPa", "dynamics.pressure_GPa"], "priority": 96, "unit": "GPa"},
+        "velocity-initialization": {"keys": ["velocity_temperature_K", "dynamics.velocity_temperature_K"], "priority": 20, "advanced": true, "unit": "K"}
+      },
+      "simul": {
+        "potential": {"keys": ["potential_file", "potential_files", "dynamics.potential_file"], "priority": 94},
+        "time-step": {"keys": ["time_step_fs", "dynamics.dt_fs", "dt", "dynamics.dt", "dt_ps", "dynamics.dt_ps", "time_step_ps", "dynamics.time_step_ps"], "priority": 92, "fieldUnits": {"time_step_fs": "fs", "dynamics.dt_fs": "fs", "dt": "ps", "dynamics.dt": "ps", "dt_ps": "ps", "dynamics.dt_ps": "ps", "time_step_ps": "ps", "dynamics.time_step_ps": "ps"}},
+        "run-steps": {"keys": ["steps", "dynamics.steps"], "priority": 90, "unit": "step"},
+        "trajectory": {"keys": ["trajectory.interval_steps"], "priority": 88, "unit": "step/frame"}
+      },
+      "module": {"module": {"keys": [], "priority": 86}}
+    }
+  }
+}

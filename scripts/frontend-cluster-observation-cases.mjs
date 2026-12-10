@@ -23,30 +23,109 @@ async function configureFixture(page){
 
 export async function frontendClusterObservationCases({check,out}){
  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-cluster-edit-confirm-and-submit',async page=>{
-  await page.evaluate(()=>{
+  const sourceId='c'.repeat(64),parentId='fixture-review',childId='fixture-review-child';
+  const originalName='示例集群草稿',revisedName='示例集群草稿 · 新修订';
+  await page.evaluate(({sourceId,parentId,childId,originalName})=>{
    const f=window.__test,gate=name=>new Promise(resolve=>f[name]=resolve);
    let initial=true;
-   f.job={...f.run,id:'fixture-review',kind:'cluster-run',name:'示例集群草稿',cluster_id:'fixture-cluster',cluster:{scheduler:'slurm'},resources:{cpus:1},script:'# fixture snapshot',job_id:null,snapshots:[],scientific_validation:{status:'not_run'}};
-   f.responses={
-    '/api/cluster/observation':async()=>{if(initial){initial=false;await gate('initialRead');}return f.job;},
-    '/api/cluster/submit':async()=>{await gate('submit');return f.job={...f.job,status:'queued',job_id:'42'};},
-    '/api/cluster/status':async()=>{await gate('status');return f.job;},
-    '/api/cluster/log':()=>{throw Error('fixture log unavailable');}
+   const asset={name:'run.py',source:'/fixture/original/run.py',source_kind:'local',sha256:'a'.repeat(64),size:13};
+   f.clusterParent={...f.run,id:parentId,kind:'cluster-run',name:originalName,status:'ready',action_revision:7,cluster_id:'fixture-cluster',
+    cluster:{scheduler:'slurm'},resources:{cpus:1},script:'# fixture snapshot',job_id:null,snapshots:[asset],
+    inputs:{[asset.name]:asset.source},scientific_validation:{status:'not_run'}};
+   const record=({method,data,expectedSourceId})=>{
+    if(method!=='POST'||expectedSourceId!==sourceId)throw Error('Unexpected fixture work source');
+    if(data.run_id===parentId)return f.clusterParent;
+    if(data.run_id===childId&&f.clusterChild)return f.clusterChild;
+    throw Error('Unexpected fixture run');
    };
-   return window.renderTest('ClusterRunPage',{id:f.job.id,onAgent(){},onError(){}});
-  });
+   f.responses={
+    '/api/cluster/observation':async request=>{if(initial){initial=false;await gate('initialRead');}return record(request);},
+    '/api/cluster/input':request=>{
+     const owner=record(request),snapshot=owner.snapshots.find(item=>item.name===request.data.name);
+     if(!snapshot)throw Error('Unexpected input snapshot');
+     return {...snapshot,run_id:owner.id,action_revision:owner.action_revision,editable:false,preview_available:false};
+    },
+    '/api/cluster/revise':async request=>{
+     const parent=record(request),{changes,expected_revision}=request.data;
+     if(parent.id!==parentId||expected_revision!==parent.action_revision||parent.superseded_by)throw Error('Unexpected revision parent');
+     await gate('revise');
+     f.clusterChild={...parent,...changes,id:childId,revision_of:parentId,directory:'/fixture/cluster/'+childId,status:'ready',action_revision:0,
+      snapshots:parent.snapshots.map(snapshot=>({...snapshot})),script:'# fixture revised snapshot'};
+     f.clusterParent={...parent,superseded_by:childId,action_revision:8};
+     return f.clusterChild;
+    },
+    '/api/cluster/submit':async request=>{
+     const child=record(request);
+     if(child.id!==childId||request.data.expected_revision!==child.action_revision||child.job_id)throw Error('Unexpected submission target');
+     await gate('submit');return f.clusterChild={...child,status:'queued',action_revision:1,job_id:'42',submit_attempted:true};
+    },
+    '/api/cluster/status':async request=>{await gate('status');return record(request);},
+    '/api/cluster/log':request=>{record(request);throw Error('fixture log unavailable');}
+   };
+   return window.renderTest('ClusterRunPage',{id:parentId,sourceId,onAgent(){},onError(error){throw error;}});
+  },{sourceId,parentId,childId,originalName});
   const edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action}),wait=name=>page.waitForFunction(name=>!!window.__test[name],name),finish=name=>page.evaluate(name=>window.__test[name](),name);
-  const edit=page.getByRole('checkbox',{name:'修改参数并创建新快照'}),submit=page.getByRole('button',{name:'审阅完成，提交到集群'});
+  const review=page.getByTestId('cluster-review'),name=review.getByRole('textbox',{name:'作业名称',exact:true});
+  const button=label=>review.getByRole('button',{name:label,exact:true});
+  const save=button('保存修订并预览脚本'),discard=button('放弃未保存修订'),submit=button('审阅完成，提交到集群');
+  const script=review.locator('.batch-script'),originalHeading=review.getByRole('heading',{name:originalName,exact:true});
   await wait('initialRead');
-  await edge('ops.clusterRun.loading','ops.clusterRun','原记录读取成功',async()=>{await finish('initialRead');await edit.waitFor();});
-  await edge('ops.clusterRun','ops.clusterRun.editor','修改参数并创建新快照',async()=>{await edit.check();await page.getByRole('button',{name:'保存修订并预览脚本'}).waitFor();});
-  await edge('ops.clusterRun.editor','ops.clusterRun','取消勾选修改参数并创建新快照',async()=>{await edit.uncheck();await page.getByRole('button',{name:'保存修订并预览脚本'}).waitFor({state:'detached'});});
-  await edge('ops.clusterRun','ops.clusterRun.submitConfirm','审阅完成，提交到集群',async()=>{await submit.click();await page.getByTestId('confirm-cluster-run-submit').waitFor();});
-  await edge('ops.clusterRun.submitConfirm','ops.clusterRun.pending','提交作业',async()=>{await page.getByTestId('confirm-cluster-run-submit').click();await wait('submit');});
-  await edge('ops.clusterRun.pending','ops.clusterRun','提交回执',async()=>{await finish('submit');await page.getByText('Job ID · 42',{exact:true}).waitFor();});
-  await edge('ops.clusterRun','ops.clusterRun.inspect','核对作业与日志',async()=>{await page.getByRole('button',{name:'核对作业与日志'}).click();await wait('status');});
-  await edge('ops.clusterRun.inspect','ops.clusterRun.logError','日志异常',async()=>{await finish('status');await page.getByRole('heading',{name:'日志连接暂不可用'}).waitFor();});
-  assert.equal(await readCount(page,'/api/cluster/submit'),1);
+  await edge('ops.clusterRun.loading','ops.clusterRun','原记录读取成功',async()=>{
+   await finish('initialRead');await name.waitFor();
+   assert.equal(await name.inputValue(),originalName);assert.equal(await name.isEnabled(),true);
+   assert.equal(await save.isDisabled(),true);assert.equal(await submit.isEnabled(),true);
+  });
+  const edit=async()=>{
+   await name.fill(revisedName);await discard.waitFor();
+   assert.equal(await name.inputValue(),revisedName);assert.equal(await save.isEnabled(),true);assert.equal(await submit.isDisabled(),true);
+   assert.equal(await originalHeading.isVisible(),true);assert.equal(await script.innerText(),'# fixture snapshot');
+  };
+  await edge('ops.clusterRun','ops.clusterRun.editor','编辑作业名称',edit);
+  await edge('ops.clusterRun.editor','ops.clusterRun','放弃未保存修订',async()=>{
+   await discard.click();await discard.waitFor({state:'detached'});
+   assert.equal(await name.inputValue(),originalName);assert.equal(await save.isDisabled(),true);assert.equal(await submit.isEnabled(),true);
+  });
+  assert.equal(await readCount(page,'/api/cluster/revise'),0);assert.equal(await readCount(page,'/api/cluster/submit'),0);
+  await edit();
+  await edge('ops.clusterRun.editor','ops.clusterRun.pending','保存修订并预览脚本',async()=>{
+   await save.click();await wait('revise');await review.getByText('正在保存修订…',{exact:true}).waitFor();
+   assert.equal(await submit.isDisabled(),true);
+  });
+  await edge('ops.clusterRun.pending','ops.clusterRun','修订产生新快照',async()=>{
+   await finish('revise');await review.getByRole('heading',{name:revisedName,exact:true}).waitFor();
+   await submit.and(review.locator('button:enabled')).waitFor();
+   assert.equal(await script.innerText(),'# fixture revised snapshot');assert.equal(await save.isDisabled(),true);
+   assert.equal(await discard.count(),0);await review.getByText('Job ID · 未提交',{exact:true}).waitFor();
+  });
+  const saved=await page.evaluate(()=>{
+   const f=window.__test,reads=f.calls.filter(call=>call.data?.target==='/api/cluster/observation').map(call=>call.data);
+   const revisions=f.calls.filter(call=>call.data?.target==='/api/cluster/revise').map(call=>call.data);
+   return {reads,revisions,parent:f.clusterParent,child:f.clusterChild};
+  });
+  assert.equal(saved.revisions.length,1);
+  const [revision]=saved.revisions;
+  assert.deepEqual([revision.expectedSourceId,revision.data.run_id,revision.data.expected_revision,revision.data.changes.name],[sourceId,parentId,7,revisedName]);
+  assert.match(revision.data.changes.idempotency_key,/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  assert(saved.reads.some(call=>call.expectedSourceId===sourceId&&call.data.run_id===childId));
+  assert.deepEqual([saved.parent.name,saved.parent.script,saved.parent.superseded_by,saved.child.id,saved.child.revision_of],
+   [originalName,'# fixture snapshot',childId,childId,parentId]);
+  assert.notEqual(saved.child.directory,saved.parent.directory);
+  assert.deepEqual(saved.child.snapshots,saved.parent.snapshots,'the unchanged input retains its original source and hash');
+  assert.equal(await readCount(page,'/api/cluster/submit'),0);
+  await edge('ops.clusterRun','ops.clusterRun.submitConfirm','审阅完成，提交到集群',async()=>{
+   await submit.click();await page.getByTestId('confirm-cluster-run-submit').waitFor();
+   await page.getByRole('dialog',{name:'提交到集群',exact:true}).getByText(revisedName+' · fixture-cluster',{exact:true}).waitFor();
+  });
+  assert.equal(await readCount(page,'/api/cluster/submit'),0);
+  await edge('ops.clusterRun.submitConfirm','ops.clusterRun.pending','提交作业',async()=>{
+   await page.getByTestId('confirm-cluster-run-submit').click();await wait('submit');
+   await review.getByText('正在提交到集群…',{exact:true}).waitFor();
+  });
+  await edge('ops.clusterRun.pending','ops.clusterRun','提交回执',async()=>{await finish('submit');await review.getByText('Job ID · 42',{exact:true}).waitFor();});
+  await edge('ops.clusterRun','ops.clusterRun.inspect','核对作业与日志',async()=>{await button('核对作业与日志').click();await wait('status');});
+  await edge('ops.clusterRun.inspect','ops.clusterRun.logError','日志异常',async()=>{await finish('status');await review.getByRole('heading',{name:'日志连接暂不可用',exact:true}).waitFor();});
+  const submissions=await page.evaluate(()=>window.__test.calls.filter(call=>call.data?.target==='/api/cluster/submit').map(call=>call.data));
+  assert.deepEqual(submissions,[{method:'POST',target:'/api/cluster/submit',data:{run_id:childId,expected_revision:0},expectedSourceId:sourceId}]);
  });
  await check('cluster-submit-definite-rejection-allows-new-confirmation',async page=>{
   const sourceId='e'.repeat(64),jobId='fixture-submit-receipt';

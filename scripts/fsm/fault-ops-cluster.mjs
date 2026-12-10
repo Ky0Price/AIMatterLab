@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {button,calls,expand,finish,gate} from './fault-ops-support.mjs';
+import {captureTransition} from './capture.mjs';
 
 const workerCalls=async(page,method,target)=>(await calls(page,'worker.request')).filter(row=>row.data.method===method&&row.data.target===target).map(row=>row.data.data);
 
@@ -272,10 +273,10 @@ export async function faultOpsCluster({check,edge}){
   const stale=review.locator('[data-testid="cluster-observation-status"][data-stale="true"]');
   await stale.waitFor();await jobTitle.waitFor();
   const guide=page.getByTestId('ssh-connection-guide');
-  await edge(page,'c-36023bb661303e0aef',async()=>{
+  await captureTransition(page,{from:'ops.clusterRun.stale',to:'ops.auth.loading',button:'核对原作业连接',action:async()=>{
    await button(review,'核对原作业连接').click();await gate(page,'privatePlan');
    await guide.getByTestId('loading-feedback').getByText('核对已保存连接…',{exact:true}).waitFor();
-  });
+  }});
   assert.deepEqual((await calls(page,'ssh.auth.plan')).map(row=>row.data),[{
    kind:'original-run',runId:'persisted-cluster-run',taskId:'bound-cluster-flow',owner:{provider:'codex',threadId:'original-job-chat',taskId:'bound-cluster-flow'},
   }]);

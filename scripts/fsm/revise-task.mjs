@@ -1,5 +1,199 @@
 import {readSource} from './portable-canvas.mjs';
 
+function reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskPage}) {
+  const task='work.task',roadmap='work.roadmap',compact='work.roadmap_compact',node='work.roadmap_node';
+  const first='work.task_primary',second='work.task_secondary',group='work.task_group',members='work.task_group_members';
+  const saving='work.task_saving',uncertain='work.task_native_unconfirmed';
+  const fieldForm='frontend/ui/ParameterFields.tsx',scientific='frontend/ui/ScientificParameterEditor.tsx';
+  const editor='frontend/features/workflows/WorkflowInvocationEditor.tsx',native='frontend/features/workflows/useWorkflowNativeParameters.ts';
+  const diagram=marker=>anchor('frontend/features/workflows/WorkflowRoadmap.tsx',marker),page=marker=>anchor(taskPage,marker);
+  const diagramRoot=diagram('data-testid="workflow-roadmap"'),cards=page('className="visual-step-heading"');
+  const graphForm=page('data-testid="roadmap-invocation-editor"'),groupForm=anchor(editor,'className="invocation-group-primary"');
+  const unmatched='work.task_invocation_unmatched';
+  const graphFields=page('graphInvocation?<WorkflowInvocationEditor'),listFields=page('<WorkflowInvocationEditor invocation={invocations.get(step.id)!}');
+  const tierMenu=anchor(scientific,"className={groupClassName??'advanced-field-group'}"),memberMenu=anchor(editor,'className="invocation-group-members"');
+  const choose=diagram('function choose(key:'),diagramClose=diagram("aria-label={t('关闭节点详情')}");
+  const chooseInvocation=page('function chooseGraph('),groupButton=diagram('data-roadmap-group={display.id}');
+  const noInvocationFields=page("invocationText('没有可唯一关联的调用字段");
+  const writeStatus=page('data-testid="workflow-parameter-status"'),scalarSave=page('function patch(');
+  const closeGraph=page('data-testid="close-roadmap-invocation"'),closeListGroup=page('if(listGroup)restoreFocus(listGroup.trigger);setListGroup(undefined);');
+
+  revise(roadmap,{label:'计算流程图',see:'图上保留各个工具调用。长图可在蓝色产物检查点分行，后续行引用同一产物或所需初始输入；这些是依赖说明，不是作业回执。',
+    can:'选择工具节点或语义组查看调用参数。初始输入、端口、目标产物和蓝色检查点打开只读详情。可缩放、平移或调整高度。',src:diagramRoot});
+  variant(roadmap,compact,'紧凑流程图','图的高度缩小，节点和组仍可操作。','可选择同样的节点或组，也可放大图。',diagramRoot);
+  revise(node,{label:'流程图节点详情',see:'输入、目标、端口或产物检查点的来源与要求；蓝色检查点显示生产步骤与使用端口。步骤节点旁可见工具信息。',
+    can:'只读核对来源或关闭详情。标为待确认的输入或目标可向原会话草稿加入确认文字；只有可编辑的工具步骤提供依赖与组件编辑。',src:diagram('className="roadmap-detail-heading"')});
+  dropCases((c,e)=>['流程图节点 / 查看流程图','收起计算流程图','展开计算流程图','点击节点','定位参数','在对话中确认','关闭节点详情'].includes(e.button)&&[task,roadmap,compact,node].includes(c.fromVariant));
+  for(const [to,mode] of [[roadmap,'放大'],[compact,'紧凑']])link(task,to,'auto','显示计算流程图',
+    '打开已有节点的流程；按视口或上次选择显示'+mode+'视图。','图在模块列表上方；不编辑或执行。',diagramRoot);
+  const size=diagram('data-testid="roadmap-size-toggle"'),resize=diagram('data-testid="roadmap-resize"');
+  link(roadmap,compact,'input','收起计算流程图','当前图是放大视图。','减少图占用的高度，保留节点和组。',size);
+  link(compact,roadmap,'input','展开计算流程图','当前图是紧凑视图。','放大同一张图。',size);
+  link(roadmap,roadmap,'input','调整流程图高度','展开视图的分隔条可拖动，也可用方向键、Shift 加方向键或 Home / End。','在允许范围内调整高度，不改变图或参数。',resize);
+  link(roadmap,roadmap,'input','双击重置流程图高度','展开视图的分隔条可操作。','恢复初始高度。',resize);
+  for(const edge of state(roadmap).edges.filter(e=>['缩放／适应画布／平移','流程图范围','待明确'].includes(e.button))){
+    const original=edge.cases.filter(c=>c.fromVariant===roadmap);
+    for(const c of original)link(compact,c.toVariant===roadmap?compact:c.toVariant,edge.kind,edge.button,c.when,c.gain,c.src,c.otherSources);
+  }
+
+  variant(task,first,'调用一级参数','图下就近打开调用区，或在模块列表展开同一调用。两处共用字段、草稿和原生来源。',
+    '直接编辑可写的一级参数，并可打开二级参数；来源不明或只读的值不能当成可写字段。',anchor(editor,'export function WorkflowInvocationEditor('));
+  variant(task,second,'调用二级参数','显示其余声明、实际原生来源及调用端口（如有）。',
+    '核对端口、出处与原文；只修改有权限且已核对为可写的字段。收起不会保存或提交。',tierMenu);
+  variant(task,group,'语义组一级参数','图和模块列表打开同一语义组；各成员的字段、原生条目、来源与注记仍按独立调用列出。',
+    '编辑已确认的独立字段，查看只读来源或展开二级区；分组不合并步骤、输入或作业。',groupForm);
+  variant(task,members,'语义组二级参数','显示各成员自己的调用、参数与端口。','逐成员核对来源和参数，可收起成员明细。',memberMenu);
+  variant(task,unmatched,'调用字段尚未关联','显示工具步骤和未能匹配字段的提示。','核对实际模块和来源，或关闭调用区；不猜测字段。',noInvocationFields);
+  for(const from of [roadmap,compact,node,first,second,group,members,unmatched]){
+    link(from,first,'nav','点击节点','点击可关联调用的工具节点，或聚焦后按 Enter / Space；不是冻结工具组，也不是再次激活同一节点以关闭。',
+      '在图下打开调用区；同一调用的列表编辑收起。',choose,[graphForm,graphFields]);
+    link(from,unmatched,'nav','点击节点','在当前草稿图中选择尚未展开的工具节点，但没有唯一可关联的调用。',
+      '显示节点信息和未能关联的提示，不猜测可编辑字段。',choose,[noInvocationFields]);
+    link(from,node,'nav','点击节点','选择尚未展开的初始输入、目标产物、端口、行内引用、蓝色检查点或冻结工具组的只读工具节点。',
+      '打开只读详情，核对来源、格式及生产和使用端口；不改写参数、依赖或运行状态。',choose,
+      [diagram('const selected:DetailNode|undefined='),anchor('frontend/features/workflows/RoadmapGraphic.tsx','data-resource-key={resource}')]);
+    link(from,group,'nav','选择图中语义组','图显示语义组，用户激活尚未在图中打开的组名。','在图下打开该组的调用参数，关闭列表里的组详情。',groupButton,[graphForm,groupForm]);
+  }
+  for(const [ids,button,control] of [[[first,second,unmatched],'点击节点',choose],[[group,members],'选择图中语义组',groupButton]]){
+    for(const from of ids)link(from,task,'nav',button,'再次激活图上当前打开的同一调用或组。','收起图下调用区，焦点返回原节点或组名；草稿保留。',control,[chooseInvocation]);
+  }
+  for(const [to,mode] of [[roadmap,'放大'],[compact,'紧凑']]){
+    link(node,to,'close','关闭节点详情','当前是'+mode+'图，详情已打开；点击关闭或在画布按 Escape。',
+      '只收起图内详情，不修改草稿。',diagramClose,[diagram("if(e.key==='Escape'){onSource()")]);
+    link(node,to,'nav','点击节点','当前是'+mode+'图，再次选择同一已展开的只读节点。',
+      '收起只读详情，不修改草稿。',choose);
+  }
+  link(unmatched,task,'close','关闭调用参数','图下显示调用字段未关联。','关闭调用区、将焦点还给原工具节点，不修改参数。',closeGraph);
+  const structure='work.roadmap_edit',structureEdit=diagram("t('编辑步骤依赖与组件')");
+  const stepEditor=marker=>anchor('frontend/features/workflows/RoadmapStepEditor.tsx',marker);
+  const closeStructure=diagram('function closeEditor(');
+  const structureForm=stepEditor('className="roadmap-step-editor"');
+  revise(structure,{see:'工具步骤的先决步骤与同次调用组件；与调用参数分开编辑。',can:'保存步骤或取消。保存不提交作业。',src:structureForm});
+  dropCases((c,e)=>([node,first,second,unmatched].includes(c.fromVariant)&&e.button==='编辑步骤依赖与组件')||
+    (c.fromVariant===structure&&['取消','保存步骤'].includes(e.button)));
+  for(const from of [node,first,second,unmatched])link(from,structure,'action','编辑步骤依赖与组件',
+    '图中选中工具步骤，原流程草稿可编辑；不是冻结组，没有保存、导航或其他编辑锁。',
+    '打开该节点的依赖与组件编辑器，区别于调用参数编辑。',structureEdit,[structureForm]);
+  link(structure,node,'close','取消','已打开结构编辑器，尚无在途保存。',
+    '不保存结构变更，恢复图内工具详情和节点焦点。',stepEditor("t('取消')"),[closeStructure]);
+  link(structure,node,'action','保存步骤','结构修改有效，原草稿可写，服务确认保存。',
+    '刷新同一草稿，恢复工具详情和节点焦点；不提交作业。',stepEditor("t('保存步骤')"),[closeStructure]);
+  link(structure,node,'action','保存步骤','未修改依赖或组件且可使用保存按钮。',
+    '关闭编辑器，不写入草稿。',stepEditor('if(!dependenciesChanged&&!componentsChanged)'),[closeStructure]);
+  link(structure,structure,'action','保存步骤','结构校验、保存或刷新失败。',
+    '保留编辑器并显示原因，不宣称改动已核对。',stepEditor('}catch(error){setError('));
+  link(node,'chat.composer.draft','nav','在对话中确认','原图把此输入或目标标为待确认，原会话可核对。',
+    '在原会话准备确认文字；由用户决定是否发送，不更改草稿值或提交作业。',diagram("t('在对话中确认')"),[anchor('frontend/app/App.tsx','function askAgent(')]);
+
+  dropCases((c,e)=>[task,'work.task_inputs_needed'].includes(c.fromVariant)&&['展开步骤 / 编辑参数','修改参数','编辑参数'].includes(e.button));
+  const listGroup=page('data-module-group={group.id}'),openListCard=page('if(sameGraph||inOpenGroup)closeGraph()');
+  for(const from of [task,'work.task_inputs_needed',first,second,group,members,unmatched]){
+    link(from,first,'input','展开模块卡','激活折叠的模块标题；也可从图中同一调用切换到列表。','展示同一调用的一级参数和可用的二级入口；收起同一调用的图下编辑区。',cards,[openListCard,listFields]);
+    link(from,group,'nav','选择列表中的语义组','模块列表显示该组，用户激活尚未在列表打开的组名。','打开该组的一级参数和来源，关闭图中调用区。',listGroup,[groupForm]);
+  }
+  for(const from of [group,members])link(from,task,'nav','选择列表中的语义组','再次激活列表中当前打开的组名。',
+    '收起列表组详情，不清除该组的草稿。',listGroup,[page('setListGroup(listGroup?.id===group.id?undefined:')]);
+  link(first,second,'input','二级参数','该调用有其他字段、原生说明或端口。','展开二级资料，不修改参数。',tierMenu,[anchor(editor,'function InvocationPorts(')]);
+  link(second,first,'close','收起二级参数','单个调用的二级区已展开。','仅收起此区，不清除草稿。',tierMenu);
+  link(group,members,'input','二级参数','展开「二级参数 · 独立调用及端口」。','显示各成员自己的参数、来源与端口。',memberMenu);
+  link(members,group,'close','收起二级参数','成员明细已展开。','保留该组一级条目，不保存或提交。',memberMenu);
+  const nativeSave=anchor(scientific,'data-testid="native-operand-save"');
+  const guardedNativeSave=anchor(native,'async function onSave(');
+  const scientificBlocked=anchor(scientific,'export function scientificBlockedFields(');
+  const retryNative=anchor(editor,'onClick={()=>native.retry(scope)}'),discardNative=anchor(editor,'onClick={()=>native.discard(scope)}');
+  for(const from of [first,second,group,members]){
+    link(from,saving,'input','修改字段','当前字段已声明且可写，任务和来源不变，无不相容写入或执行锁。',
+      '在原草稿按顺序保存该字段，不提交作业。',scalarSave,[writeStatus,scientificBlocked]);
+    link(from,saving,'action','保存此操作数','任务和来源、修订及操作数确切匹配，已确认可写，无其他在途写入或尚未核对的原生修改。',
+      '只保存一个操作数，回读草稿及实际来源后才确认保存；不运行科学检查。',nativeSave,[guardedNativeSave,writeStatus]);
+    link(from,from,'action','重试读取','当前调用显示原生来源读取失败、忙或执行锁尚未核对，且没有待核对的写入。',
+      '只读核对本调用原来源；没有可靠回执、锁未解除或范围变化时仍不写。',retryNative);
+    link(from,from,'action','丢弃旧来源的未保存值','保留的操作数缓冲不属于当前有效原生来源。',
+      '仅清除该调用的旧缓冲，不覆盖新来源。',discardNative);
+    link(from,task,'close','关闭调用参数','图下的调用区已打开；点击关闭或在区内按 Escape。',
+      '关闭详情、将焦点还给原入口；不把旧来源缓冲带到另一来源。',closeGraph);
+    if(from===group||from===members)link(from,task,'close','关闭调用参数','打开的是列表语义组；点击关闭或在区内按 Escape。',
+      '收起所选组并返回原组入口。',closeListGroup);
+  }
+  for(const from of [first,second])link(from,task,'close','收起模块卡','从列表打开的模块卡仍展开。','收起此卡，返回一级预览。',cards);
+  link(group,group,'action','预览批量修改','明确选择了至少两个不同成员的兼容、独立可写标量字段，且新值有效。',
+    '只列出确切的成员和字段；原生条目、共用字段和未核对来源不批量写入。',anchor(editor,"text('预览批量修改'"));
+  const batchSave=anchor(editor,'data-testid="invocation-batch-save"');
+  link(group,saving,'action','确认并保存所列字段','已预览且选择、声明、值、原任务修订和写入范围仍匹配。',
+    '只保存所列字段，不发起计算。',batchSave,[page('async function applyBatch(')]);
+  link(group,group,'action','确认并保存所列字段','保存前的只读核对发现原草稿或所选字段已变化。',
+    '完成 0 项，不尝试所列字段；核对后才可重新预览。',batchSave,[page('草稿已变化：已完成 0 项')]);
+
+  revise(task,{see:'流程图与模块列表共享两级调用参数。列表卡折叠时预览一级参数；选择图中工具或语义组后在图下展开。',
+    can:'编辑原字段、定位缺项或查看实际文件；复核是独立的可选操作，运行和历史核对各有入口。',src:page('className="workflow-modules"')});
+  revise('work.task_inputs_needed',{see:'模块标出缺项或待确认事项；无法确认的输入来源不作推断。',
+    can:'定位到实际字段，或展开步骤核对文件用途及参数。',src:page('function locateMissing(')});
+  revise(saving,{see:'同一草稿正在保存字段或原生操作数，以原回执为准。',
+    can:'普通字段可以继续编辑，按输入顺序保存；原生或批量操作占用写入通道时等待回执。旧回执只确认当时发出的修改。',src:writeStatus});
+  const saveError='work.task_save_error',retryFields=page('onClick={()=>void retrySave()}');
+  revise(saveError,{see:'普通字段尚未保存；原草稿保留本机修改。切到另一来源时只提示返回原来源核对。',
+    can:'只有回到原草稿与来源，才能重试保存待存字段；原生修改待核对时使用只读回查。',src:writeStatus});
+  dropCases((c,e)=>(c.fromVariant===saveError&&e.button==='重试保存')||
+    (c.fromVariant===saving&&e.kind==='auto'&&[task,saveError].includes(c.toVariant)));
+  const retrySave=page('async function retrySave(');
+  link(saveError,saving,'action','重试保存','普通字段保存失败；仍在同一原来源，按钮可用且没有其它写入。',
+    '保存原草稿中的待存字段，不自动回放原生写入或提交作业。',retryFields,[retrySave]);
+  link(saveError,task,'action','重试保存','原来源收到这一次待存字段的保存回执，已无后续待存值。',
+    '更新同一草稿的共享值，撤下未保存提示；不提交作业。',retryFields,[retrySave,writeStatus]);
+  link(saving,task,'auto','普通字段保存完成','原草稿回执已确认本次字段编辑；没有后续待存字段。',
+    '以原回执更新共享草稿，不把编辑后的参数视为已运行。',page('rememberEditReceipt(saved);'),[writeStatus]);
+  link(saving,saveError,'auto','普通字段尚未保存','当前草稿收不到字段保存回执，仍有本机待存字段。',
+    '保留原来源的待存字段并显示提示，不将它们发往另一来源。',page('const foreignPending='),[writeStatus]);
+  variant(task,uncertain,'原生修改待核对','保存回执丢失、冲突或实际来源尚未回读；未自动重试。',
+    '只回读当前草稿与原来源，不重写或执行；旧来源输入不能套用到新来源。',writeStatus);
+  link(saving,uncertain,'auto','原生修改待核对','原生保存回执丢失、过期或冲突，或保存应答还没有匹配的实际回读。',
+    '保留待核对记录；原生写入和执行不能据此继续，不自动重复写。',anchor(native,"model.pending=pending;model.outcomes.set(id,acknowledged?'acknowledged_unread'"),[writeStatus]);
+  const nativeReadback=anchor(native,"const status=exact?'saved'");
+  const sourceMismatch=anchor(native,"model.outcomes.set(stepId,'readback_mismatch')");
+  link(saving,task,'auto','原生修改未保存','原服务明确返回只读、能力不支持或其他未保存状态，不是待核对的应答。',
+    '展示原返回状态并在同源重读实际输入，不将应答当成成功，不自动再次写入。',anchor(native,'model.outcomes.set(id,status);'),[writeStatus]);
+  for(const [to,when,outcome] of [
+    [task,'同一草稿及实际来源可读；保存回执与来源匹配、读回更新的修订，或只核对到当前版本而没有保存回执。','只有回执与来源吻合才显示已保存；其余只展示实际版本，不代替写入回执。'],
+    [uncertain,'原来源仍不可读，或修订未更新且回读与待核对的保存记录不匹配。','保留待核对，本次不重新发送修改。'],
+  ])link(uncertain,to,'action','回读当前草稿与来源',when,outcome,page('data-testid="recheck-native-draft"'),
+    [anchor(editor,'data-testid="recheck-invocation-native"'),anchor(native,'async function recheck('),to===task?nativeReadback:sourceMismatch]);
+  link(saving,task,'auto','读回已保存的原生修改','回读同一草稿与实际来源，原修订及保存回执已核对。',
+    '刷新共用参数与来源；切换图或列表时仍读取同一草稿，不派发作业。',nativeReadback,[writeStatus]);
+  link(first,first,'input','步骤条件与说明','该步骤有说明或可选条件。','展开或收起说明，不改条件。',page("summary={t('步骤条件与说明')}"));
+  dropCases((c,e)=>state(c.fromVariant)?.id===task&&[
+    '点击关键参数 / 定位缺项 / 模块缺项','定位缺项 / 点关键参数','定位缺项 / 点推荐参数','推荐参数 / 定位模块缺项',
+    '预览文件','完整路径','已手动修改',
+  ].includes(e.button));
+  const locateField=page('function locateField('),locateMissing=page("onClick={()=>locateMissing()}>{t('定位缺项')"),fieldPreview=page('data-testid="module-field-preview"');
+  for(const from of [task,'work.task_inputs_needed']){
+    for(const [label,when,control] of [
+      ['点击一级参数预览','模块卡折叠，点击显示字段和值的预览条目。',fieldPreview],
+      ['定位模块缺项','模块标记待补充，选择该模块的缺项入口。',page("aria-label={t('定位模块缺项')")],
+      ['定位缺项','当前列表上方有缺项，点击「定位缺项」。',locateMissing],
+    ])for(const [to,tier] of [[first,'一级'],[second,'二级']])link(from,to,'nav',label,when+' 目标字段的实际控件在'+tier+'区。',
+      '定位模块与字段，按需展开二级参数；只读字段仍只读。',control,[locateField]);
+    link(from,from,'nav','定位缺项','没有可定位的字段，但流程仍有待确认事项。',
+      '展开并定位「待确认事项」，不替用户选择或填值。',locateMissing,[page('function locateRequirements(')]);
+  }
+  const file='work.task_file',previewFile=anchor(fieldForm,"aria-label={t('预览实际文件')"),fileRead=page('async function previewFile(');
+  const filePanel=page('data-testid="task-input-preview"'),retryPreview=page('onClick={()=>void previewFile(filePreview.path)}');
+  const nativeText=anchor(scientific,'className="scientific-source-preview"');
+  const fullPath=anchor(fieldForm,"summary={t('完整路径')}"),fieldNotes=anchor(fieldForm,'className="parameter-notes"');
+  revise(file,{see:'按实际文件展示路径、哈希、大小及可读文本。读取中或失败有明确提示。',can:'关闭或按原路径重新读取；可选取实际文本证据加入普通会话草稿。读取不代表验证通过。',src:filePanel});
+  dropCases((c,e)=>c.fromVariant===file&&['重新读取','关闭预览'].includes(e.button));
+  for(const from of [first,second,group,members]){
+    link(from,file,'action','预览实际文件','文件行显示可用的预览按钮，参数没有待保存修改，原任务仍可见。',
+      '按该字段路径读取文本或文件身份；二进制只显示元数据，范围变化时丢弃旧结果。',previewFile,[fileRead]);
+    link(from,from,'input','完整路径','展开的字段有文件条目。','展开对应路径；来源和执行输入清单只读，只有可写文件字段可更改路径。',fullPath);
+    link(from,from,'input','已手动修改','当前字段有手动编辑说明。','查看字段标识及来源说明。',fieldNotes);
+  }
+  for(const from of [first,second,members])link(from,from,'action','预览实际文件',
+    '条目的原生来源已读回，路径与当前调用的已核对来源相同，界面提供预览。',
+    '就近显示只读行和完整原文，不发起保存，不把原文当作执行或验证回执。',nativeText,[anchor(scientific,'source&&origin.path===source.path?()=>setPreview')]);
+  link(file,file,'action','重新读取','原文件预览读取失败，原任务仍可见且作业服务可访问。','只读重查原文件；不改参数或执行草稿。',retryPreview,[fileRead]);
+  link(file,task,'close','关闭预览','文件预览已打开。','只收起文件预览；不改动模块展开状态或草稿。',filePanel);
+}
+
 // Reconcile the dated inventory with the controls in this source checkout.
 export function reviseTask(graph) {
   const files = {
@@ -61,12 +255,12 @@ export function reviseTask(graph) {
     Object.assign(owner.variants.find(v => v.id === id), details);
     if (owner.id === id) Object.assign(owner, details);
   }
-  function link(from, to, kind, button, when, gain, source) {
+  function link(from, to, kind, button, when, gain, source, otherSources = []) {
     const owner = state(from), target = state(to).id;
     let edge = owner.edges.find(e => e.to === target && e.kind === kind && e.button === button);
     if (!edge) {edge = {to:target,kind,button,cases:[]};owner.edges.push(edge);}
     if (edge.cases.some(c => c.fromVariant === from && c.toVariant === to && c.when === when)) return;
-    edge.cases.push({fromVariant:from,toVariant:to,when,gain,src:source,order:owner.edges.indexOf(edge)});
+    edge.cases.push({fromVariant:from,toVariant:to,when,gain,src:source,order:owner.edges.indexOf(edge),...(otherSources.length&&{otherSources})});
   }
   function rename(owner, oldLabel, button, source) {
     for (const edge of state(owner).edges.filter(e => e.button === oldLabel)) {
@@ -175,22 +369,39 @@ export function reviseTask(graph) {
   }
 
   const toolActivity='chat.message.tools',originalRun='打开原作业';
-  const openOriginal=app("await openJob(record,'chat')");
+  const originalControl=anchor('frontend/features/conversations/ChatMessage.tsx','data-testid="agent-open-original-run"');
+  const observeOriginal=agent("'compute.managed.observeToolRun',request");
+  const openOriginal=app('async function openChatOriginalRun('),readIndexed=app('async function openIndexedRun(');
+  const pinnedReadOnly=app('const pinnedReadOnly='),reviewableRun=runReview('const reviewable=!history&&!workflowBound&&unsubmitted');
+  const archiveCandidate=app('const archiveCandidates=exact?[]:allJobs.filter(job=>'),migratedRecord=app('const migrated=!exact&&archiveOf(record,id,location)');
   const originalObserved=agent('updateObservedSubmission(activity,receipt)');
-  const originalConfirmed='原作业标识、服务来源和当前会话权限均已核对。';
+  const originalConfirmed='已在原会话核对作业引用、项目权限和同源记录。';
   revise(toolActivity,{see:'工具回执区分查询未开始、命令尚未发送和派发结果待核对。清单查询失败时可查看原配置回执。恢复普通会话后仍能查看原提交记录。',
     can:'展开详情或按原来源核对作业。已完成的历史结果保留；本地作业由原作业服务确认，集群作业号由调度器回执确认。',
     src:anchor('frontend/features/conversations/ConversationMessages.tsx','function ToolGroup(')});
   link(latest,toolActivity,'auto','显示原会话的作业提交','当前会话已核对原服务、作业归属及可见的提交记录。',
     '显示原尝试和实际回执，提供原作业读入口。',agent('items:page.recoveredSubmissions'));
-  link(toolActivity,'work.run','nav',originalRun,originalConfirmed+' 当前为本地作业，且是运行详情或当前范围仅可读取。',
-    '依据原作业服务回执更新提交卡，打开原本地作业详情。',openOriginal);
-  link(toolActivity,'work.review','nav',originalRun,originalConfirmed+' 当前为可写的本地草稿或已就绪记录，且未绑定工具组。',
-    '打开原本地作业的「审阅计算参数」。',runReview('data-testid="task-review"'));
-  link(toolActivity,toolActivity,'nav',originalRun,'原记录、原会话归属、当前项目许可或所属计算服务未能核对。',
-    '保留原尝试和当前会话，显示报错编号和原因。可恢复原服务许可后重试读取。',agent("markOperationError('chat.open-original-run'"));
-  link(toolActivity,toolActivity,'nav',originalRun,'原服务已返回回执，当前作业详情索引尚不可用。',
-    '工具卡保留刚取得的回执，显示详情读取的报错编号。刷新原作业记录后可再打开。',app("onRecordError(error,'chat.open-original-run')"));
+  dropCases((entry,edge)=>entry.fromVariant===toolActivity&&edge.button===originalRun);
+  link(toolActivity,'work.run','nav',originalRun,originalConfirmed+' 本地记录为历史、已启动、被流程绑定或当前对原服务只读。',
+    '打开原本地作业详情。一次读取不会提交作业，也不会把待核对的提交标为成功。',originalControl,[observeOriginal,openOriginal,pinnedReadOnly,reviewableRun]);
+  link(toolActivity,'work.review','nav',originalRun,originalConfirmed+' 本地记录仍是无启动凭据、未被替换且未绑定流程的独立草稿，原服务当前可写。',
+    '进入原草稿的「审阅计算参数」；不发起提交或重放原尝试。',originalControl,[observeOriginal,openOriginal,pinnedReadOnly,reviewableRun]);
+  link(toolActivity,'ops.clusterRun','nav',originalRun,originalConfirmed+' 引用指向原集群作业。',
+    '打开原集群作业；修订与提交仍按原状态和权限守卫。',originalControl,[observeOriginal,openOriginal,readIndexed]);
+  const observedReplacement=app('const exact=(!differentSource||observed?.id===id)');
+  const originalReadOnly=app('readOnly:!!migrated||differentSource');
+  for(const [to,kind] of [['work.run','本地'],['ops.clusterRun','集群']]){
+    const readOnlyOutcome='打开匹配的'+kind+'作业记录，只读；不使用其他同号作业，不修改或重提。';
+    link(toolActivity,to,'nav',originalRun,'原会话的结构化引用已在 Agent 核对兼容替换，运行 ID 相同，当前索引匹配项目和实际来源。',
+      readOnlyOutcome,originalControl,[observeOriginal,observedReplacement,originalReadOnly]);
+    link(toolActivity,to,'nav',originalRun,'原会话的结构化引用已定位唯一接管归档；当前索引、归档原服务与项目一致。',
+      readOnlyOutcome,originalControl,[observeOriginal,archiveCandidate,migratedRecord,originalReadOnly]);
+  }
+  link(toolActivity,'ops.clusterRun','nav',originalRun,'旧认证回执没有独立提交引用；作业是当前原会话中已登记的集群记录。',
+    '打开已核对的原作业，或仅显示恢复原服务的提示；不以另一来源的同号作业替代。',originalControl,[openOriginal,app('async function openWorkflowRun(')]);
+  link(toolActivity,toolActivity,'nav',originalRun,'原会话、原服务、项目许可或匹配的作业记录未能核对，且请求仍有效。',
+    '保留原尝试和会话，显示报错编号。按原来源恢复后可重试读取；不重发。',originalControl,
+    [agent("markOperationError('chat.open-original-run'"),app('}catch{if(current())onRecordError(unavailable(),operation);')]);
   link(toolActivity,toolActivity,'auto','更新原提交回执','原服务已确认本地作业的提交，或集群回执含已核对的调度作业号。',
     '工具卡显示已提交，保留相应的来源。',originalObserved);
 
@@ -198,66 +409,41 @@ export function reviseTask(graph) {
   rename(draft,'选示例／引用或外部建议','已有草稿时选择示例或加入外部建议',src('agent',1318));
   for(const e of state(draft).edges.filter(e=>e.button==='选择空白示例')) for(const c of e.cases)c.when='空草稿且显示示例提示';
   for (const edge of state(latest).edges.filter(e=>e.button==='回到最新记录')) for(const c of edge.cases)c.src=src('agent',1304);
-  const diagramFile='frontend/features/workflows/WorkflowRoadmap.tsx';
-  const diagram=needle=>anchor(diagramFile,needle);
-  const diagramRoot=diagram('data-testid="workflow-roadmap"');
-  revise('work.roadmap',{label:'计算流程图',see:'同一画布按真实输入、工具调用、顺序前提及产物连线。分支与汇合不会改变实际执行依赖。',can:'在紧凑或放大视图选择节点，缩放、平移或调整高度。',src:diagramRoot});
-  const compactDiagram='work.roadmap_compact';
-  variant('work.roadmap',compactDiagram,'紧凑流程图','流程图缩小了高度，保留节点、连线和操作。','继续查看节点或放大画布。',diagramRoot);
-  dropCases((c,e)=>['流程图节点 / 查看流程图','收起计算流程图','展开计算流程图'].includes(e.button)&&['work.task','work.roadmap','work.roadmap_node'].includes(c.fromVariant));
-  link('work.task','work.roadmap','nav','计算流程图','打开已有流程；图位于参数卡上方。','查看实际草稿的图，不改动参数或执行状态。',diagramRoot);
-  link('work.roadmap',compactDiagram,'input','收起计算流程图','当前图处于放大状态。','减少流程图占用高度，保留完整可交互视图。',diagram('收起计算流程图'));
-  link(compactDiagram,'work.roadmap','input','展开计算流程图','当前是紧凑视图。','放大同一流程图，可继续查看同一批节点。',diagram('展开计算流程图'));
-  const resizeSource=diagram('data-testid="roadmap-resize"');
-  link('work.roadmap','work.roadmap','input','调整流程图高度','展开视图的分隔条可拖动；聚焦后可用方向键、Shift 加方向键或 Home / End。','在允许范围内调整图的高度，节点、依赖和参数保持不变。',resizeSource);
-  link('work.roadmap','work.roadmap','input','双击重置流程图高度','展开视图的分隔条可操作。','恢复默认高度，不清除节点或参数。',resizeSource);
-  const viewportActions=new Set(['点击节点','缩放／适应画布／平移','流程图范围','待明确']);
-  for(const edge of state('work.roadmap').edges.filter(edge=>viewportActions.has(edge.button))){
-    for(const c of [...edge.cases].filter(c=>c.fromVariant==='work.roadmap'))edge.cases.push({...c,fromVariant:compactDiagram,toVariant:c.toVariant==='work.roadmap'?compactDiagram:c.toVariant});
+  reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskPage:files.task});
+  const artifacts=anchor(files.task,'className="flow-artifacts"'),artifactOpen=app('async function openWorkflowRun(');
+  const artifactGuard=app('function workflowRunOrigin('),recoverArtifact=app('if(task&&!indexed){recover();return;}');
+  const localRecovery='work.run.originalUnavailable';
+  variant('work.run',localRecovery,'原本地作业记录尚待核对',
+    '未取得已核对的记录时，只显示原来源提示。',
+    '原记录归属仍可核对且原服务未退役时，可恢复保存的原 SSH 服务。',app("section.startsWith('task:')&&!runSourceReady&&pinned&&"));
+  const unobservedArtifact=app('function showRecoveryRun(');
+  const artifactSummary=anchor(files.task,'data-testid="workflow-run-history"'),artifactView='work.task_run_observation';
+  revise(artifactView,{label:'任务关联作业摘要',see:'从同一服务读到的实际作业摘要，标出原参数版本及核对到的检查；旧作业不代表当前草稿已运行。',
+    can:'展开「当前版本作业」或「历史作业」；已有非草稿的本地记录可查看内嵌只读详情。',src:artifactSummary});
+  for(const edge of state('work.task').edges) for(const entry of edge.cases.filter(c=>c.toVariant===artifactView&&edge.kind==='auto')){
+    entry.src=anchor(files.task,'const matchesArtifact=(value:');
+    entry.otherSources=[artifactSummary];
   }
-  const parameterForm='frontend/ui/ParameterFields.tsx';
-  const firstTier='work.task_primary',secondTier='work.task_secondary',cards=anchor(files.task,'className="visual-step-heading"'),tierMenu=anchor(parameterForm,'className="advanced-field-group"');
-  variant('work.task',firstTier,'模块一级参数','模块卡展开，展示原字段、单位和当前值。','编辑一级参数，或展开此模块的二级参数。',cards);
-  variant('work.task',secondTier,'模块二级参数','卡内的二级参数菜单已展开。','修改当前值；收起不会清空已保存字段。',tierMenu);
-  dropCases((c,e)=>['work.task','work.task_inputs_needed'].includes(c.fromVariant)&&e.button==='展开步骤 / 编辑参数');
-  for(const from of ['work.task','work.task_inputs_needed'])link(from,firstTier,'input','展开模块卡','点击折叠状态的步骤标题。','显示推荐一级输入及其真实编辑控件。',cards);
-  link(firstTier,secondTier,'input','二级参数','该模块存在其他可编辑字段。','在原卡内展开二级输入，不改变科学参数或授权。',tierMenu);
-  link(secondTier,firstTier,'close','收起二级参数','二级菜单展开。','恢复一级视图，不发起更新或运行。',tierMenu);
-  for(const from of [firstTier,secondTier]){
-    link(from,'work.task_saving','action','修改字段','字段可编辑，用户更改了值。','通过原草稿保存路径更新这一字段。',anchor(files.task,'function patch('));
-    link(from,'work.task','close','收起模块卡','卡片已展开。','返回本模块的一级参数预览。',cards);
+  const embeddedDetail=anchor(files.task,"historyOpened&&!('kind' in run)");
+  link(artifactView,artifactView,'input','当前版本作业 / 历史作业','对应的原作业摘要已经显示。',
+    '展开该作业的身份和检查记录；非草稿本地作业可同时显示内嵌只读详情。',artifactSummary,[embeddedDetail]);
+  // Each row displays the artifact's name, engine or kind, not a fixed action label.
+  const localArtifactAction='模块草稿与输入记录 · 本地作业',clusterArtifactAction='模块草稿与输入记录 · 集群作业';
+  for(const [to,when,outcome] of [
+    ['ops.clusterRun','该条是集群作业。','打开原集群详情；修订或提交仍取决于原权限与作业状态。'],
+    ['work.review','该条是可写的本地独立草稿，尚未提交且无启动凭据、替换或流程绑定。','打开「审阅计算参数」，不自动创建新作业。'],
+    ['work.run','该条是只读历史、已有执行的本地作业或绑定流程的记录。','打开已核对的原详情，保留只读与执行状态守卫。'],
+  ])link('work.task',to,'nav',to==='ops.clusterRun'?clusterArtifactAction:localArtifactAction,
+    '在「模块草稿与输入记录」点击作业行；精确匹配原会话、作业类型、标识、项目与原服务。'+when,
+    outcome,artifacts,[artifactOpen,artifactGuard,pinnedReadOnly]);
+  for(const [label,to,recoveryView] of [[localArtifactAction,'work.run',localRecovery],[clusterArtifactAction,'ops.clusterRun','ops.clusterRun.loading']]) {
+    link('work.task',to,'nav',label,'选定服务先有对应接管归档；读取后再核对索引、原绑定、作业类型、原标识及项目。',
+      '打开导入的原记录，只读；不能仅凭同 ID 改用另一服务。',artifacts,[artifactOpen,archiveCandidate,migratedRecord,app('archiveIdentity(job.run.migration_origin)===archiveIdentity(record.migration_origin)')]);
+    link('work.task',recoveryView,'nav',label,'原作业归属明确但还没有保留的已核对记录；原服务已退役、尚未连接、刚断开，或索引没有该条。',
+      '显示原来源待核对提示，不显示未获准的详情；如可恢复，仅提供恢复原服务。',artifacts,[artifactOpen,recoverArtifact,unobservedArtifact]);
+    link('work.task','work.task','nav',label,'原会话、项目或服务绑定不明，或取得的来源、索引或作业不匹配；请求仍有效。',
+      '保留当前草稿，显示读取提示；不打开其他来源或同号作业。',artifacts,[artifactGuard,readIndexed]);
   }
-  revise('work.task',{
-    see:'流程图下方是每个模块的步骤与参数卡。未展开时预览少数一级参数及其值；展开后可直接编辑，二级参数在卡内另行展开。',
-    can:'按工具声明的顺序核对推荐值、定位缺项、查看文件或编辑原字段；需要复核、配置运行或核对记录时再使用相应操作。',
-    src:anchor(files.task,'const fileView=workflowFileView'),
-  });
-  revise('work.task_inputs_needed',{
-    see:'当前模块标出缺项或待确认事项；未声明展示建议的旧草稿保留原字段和编辑能力。',
-    can:'从缺项定位到实际字段，或展开对应步骤核对文件用途和参数，再补齐输入。',
-    src:anchor(files.task,'function locateMissing('),
-  });
-  const moduleNote=anchor(files.task,"summary={t('步骤条件与说明')}");
-  link(firstTier,firstTier,'input','步骤条件与说明','当前步骤有接入说明或前提条件。','展开或折叠说明，不改变条件或参数。',moduleNote);
-  rename('work.task','点击关键参数 / 定位缺项 / 模块缺项','推荐参数 / 定位模块缺项',anchor(files.task,'function locateField('));
-  rename('work.task','定位缺项 / 点关键参数','定位缺项 / 点推荐参数',anchor(files.task,'function locateMissing('));
-  const formAnchors={
-    '点击关键参数 / 定位缺项 / 模块缺项':anchor(files.task,'function locateField('),
-    '定位缺项 / 点关键参数':anchor(files.task,'function locateField('),
-    '展开步骤 / 编辑参数':anchor(parameterForm,'export function GroupedParameterFields'),
-    '修改参数':anchor(files.task,'function patch('),
-    '编辑参数':anchor(files.task,'function patch('),
-    '预览文件':anchor(parameterForm,'预览实际文件'),
-  };
-  for(const edge of state('work.task').edges){
-    if(Object.hasOwn(formAnchors,edge.button))for(const condition of edge.cases)condition.src=formAnchors[edge.button];
-    if(['修改参数','编辑参数'].includes(edge.button))for(const condition of edge.cases){
-      condition.gain+=' 整体替换参数对象时覆盖之前对子字段的修改，随后编辑的子字段按输入顺序保存。';
-    }
-  }
-  revise('work.task_saving',{can:'可继续编辑当前流程、查看部署设置或等待保存回执。重新打开草稿时恢复待保存的改动，较早的回执只确认当时发出的字段版本。',src:anchor('frontend/features/workflows/draft-outbox.mjs','async flush(save)')});
-  link('work.task','work.task','action','完整路径','展开的步骤有文件条目。','查看该文件的完整路径。执行清单中已经注明用途的条目只读，可到对应字段修改。',anchor(parameterForm,"summary={t('完整路径')}"));
-  link('work.task','work.task','action','已手动修改','当前字段有手动编辑记录，且已展开其步骤。','查看原字段标识和原始说明，保留可读标签及当前值。',anchor(parameterForm,'className="parameter-notes"'));
   for (const [oldLabel,newLabel,marker] of [['按流程图执行','执行整张流程图','<RoadmapExecutionPanel '],['本地人工复核 · 不发送模型','人工核对输入（不发给模型）','data-testid="open-local-review"'],['复核','让 Agent 复核','data-testid="review-workflow"'],['配置部署','配置当前任务运行','data-testid="open-deployment"'],['执行','执行当前任务','data-testid="execute-workflow"']]) rename('work.task',oldLabel,newLabel,anchor(files.task,marker));
   rename('work.local_receipt','配置部署','配置当前任务运行',anchor(files.task,'data-testid="open-deployment"'));
   for(const [label,marker] of [['复核输入','data-testid="workflow-review-entry"'],['部署与运行','data-testid="workflow-run-entry"'],['工作区与工具组','data-testid="workflow-workspace-entry"']]){
@@ -291,14 +477,15 @@ export function reviseTask(graph) {
   link('work.run_logs',preview,'nav','结果','先前产物仍有当前已读文件','显示结果和当前文件。',src('run',269));
   link(preview,'work.run_evaluation','nav','评估','当前运行已读取评估报告','显示缓存的评估结果。',src('run',290));
   link('work.run_logs','work.run_logs','auto','评估读取完成','请求后用户已切回日志且仍是同一运行与服务','保留日志；评估报告可在结果中查看。',src('run',237));
+  const withSentence=(summary,sentence)=>summary.replace(/[。\s]+$/u,'')+'。'+sentence;
   const localRun=state('work.run').variants.find(variant=>variant.id==='work.run');
   const taskRun=state('work.task').variants.find(variant=>variant.id==='work.task');
-  revise('work.run',{see:localRun.see+'。可核实为旧 AOTI 回执时，概览说明独立有限差分未记录；在验证详情中仍可阅读标注的历史回执原文。'});
-  revise('work.task',{see:taskRun.see+'。本地作业摘要在可核实的旧 AOTI 回执上说明独立有限差分未记录。'});
+  revise('work.run',{see:withSentence(localRun.see,'可核实为旧 AOTI 回执时，概览说明独立有限差分未记录；在验证详情中仍可阅读标注的历史回执原文。'),src:anchor(files.run,'className="run-detail"')});
+  revise('work.task',{see:withSentence(taskRun.see,'本地作业摘要在可核实的旧 AOTI 回执上说明独立有限差分未记录。')});
   const localValidationScope=anchor(files.run,'const legacyAotiReceipt=');
   for(const owner of graph.states)for(const edge of owner.edges.filter(edge=>edge.button==='概览')){
     for(const entry of edge.cases.filter(entry=>entry.toVariant==='work.run')){
-      entry.gain+='。呈现实际验证范围，并按旧 AOTI 回执区分摘要与历史原文。';
+      entry.gain=withSentence(entry.gain,'呈现实际验证范围，并按旧 AOTI 回执区分摘要与历史原文。');
       entry.otherSources=[...entry.otherSources??[],localValidationScope];
     }
   }
@@ -324,7 +511,7 @@ export function reviseTask(graph) {
   }
   for (const id of ['ops.clusterRun','work.run','work.review']) {
     const detail=state(id).variants.find(variant=>variant.id===id);
-    revise(id,{see:detail.see+' 已匹配原作业来源且会话归属唯一时，可从标题区返回原会话。'});
+    revise(id,{see:withSentence(detail.see,'已匹配原作业来源且会话归属唯一时，可从标题区返回原会话。')});
     link(id,'chat.select.existing','nav','返回会话','原作业来源已读取且仍匹配，当前详情已核对到唯一可访问的关联会话。',
       '点击标题区「返回会话 · 会话名」，选择对应的原会话。',app('data-testid="detail-origin-conversation"'));
   }
@@ -378,27 +565,120 @@ export function reviseTask(graph) {
   link('chat.history.latest','chat.history.latest','auto','历史分页回执未前进',
     '继续向前读取时，收到相同或本次浏览中已经使用过的游标。',
     '保留当前历史顺序与原分页位置，显示加载失败，允许沿原位置重试。',agent('consumedHistoryCursors.current.has(next.before)'));
-  const reviewUncertain='work.review_uncertain',readOriginalReview=runReview('onClick={()=>void readOriginal(pendingRun.id,setPendingRun)}');
-  revise(reviewUncertain,{see:'执行反馈尚未确认，显示原修订及内嵌运行详情。',can:'用「核对原记录」刷新同一修订及其当前状态。',src:readOriginalReview});
-  dropCases((entry,edge)=>entry.fromVariant===reviewUncertain&&edge.button==='核对原记录'&&entry.toVariant==='work.run');
-  link(reviewUncertain,reviewUncertain,'action','核对原记录','仍可访问原作业服务。',
-    '按同一修订读取状态，刷新当前可见的运行详情。',readOriginalReview);
-  revise('work.deploy_receipt',{src:anchor(files.deploy,'<DeploymentDiagnostics records=')});
-  revise('chat.provider.failed',{see:'服务商连接没有完成，可显示认证入口或连接错误。',can:'按提示连接账号或重试服务商连接。',src:agent('const authError=authenticationError(error)')});
-  for (const edge of state('work.roadmap_snapshot').edges.filter(e=>e.button==='确认并执行整张图')) {
-    for (const entry of edge.cases) {
-      entry.when='快照仍属于当前流程，目标已配置且在线，没有在途操作，并返回当前执行回执。';
-      if(entry.toVariant==='work.roadmap_receipt')entry.gain='显示本次执行回执并保留其它记录。刷新读取当前记录，忽略确认之前发出的迟到响应。';
+  const independent='work.review',reviewUncertain='work.review_uncertain';
+  const readOriginalReview=runReview('onClick={()=>void checkRevision()}');
+  const executeReviewed=runReview('data-testid="execute-reviewed"'),reviseReviewed=runReview("const revised=await runRequest<Run>('revise'");
+  const submitReviewed=runReview("await runRequest<Run>('submit',{run_id:revised.id");
+  const reviewError=runReview('catch(e){if(current()){onError(e);await onRefresh();}}');
+  const retainReviewed=runReview('if(!activeView.current||!isUnsubmitted(revised)||readOnlyRevision(revised))');
+  const observeReviewed=runReview("await runRequest<Run>('status',{run_id:revised.id})");
+  const retainUnknown=runReview("retainRevision({...retained,run:{...revised,status:'unknown'}");
+  const checkReviewedOutcome=runReview('function reviewOutcome(');
+  const acceptReviewedObservation=runReview('function canObserveRevision(');
+  const reviewDraft=runReview('data-testid="run-review-draft"');
+  revise(independent,{see:'只审阅未提交、无执行或历史绑定的独立草稿。显示参数、资源、实际快照及本机草稿冲突或保存状态。已匹配唯一归属时可从标题区返回原会话。',
+    can:'直接编辑字段或核对实际输入，可丢弃本机修改。保存操作数只修改本机草稿；点击「确认并执行」才创建新输入快照并按实际环境检查和提交。',src:runReview('data-testid="task-review"')});
+  const localActions={
+    '名称 / 计算环境 / GPU / 时长 / 科学参数':[runReview('function stageField('),'同一未提交草稿仍可编辑，没有草稿冲突或其他操作。','将输入修改保存在本机审阅草稿，不创建作业。'],
+    '实际输入文件':[runReview('async function open(name:'),'当前文件仍指向同一快照；新版快照还须匹配原服务和实际文件身份。','已核对且可编辑的原文本才打开编辑器；未知、冲突和二进制不能按可写文本呈现。'],
+    '来源路径或可编辑源码':[runReview('async function changeSource('),'草稿可编辑；替换已有手工文本的来源时需明确确认丢弃该文件的编辑。','只暂存下一次修订应使用的输入来源或文件文本。'],
+  };
+  for(const edge of state(independent).edges)for(const entry of edge.cases){
+    if(Object.hasOwn(localActions,edge.button)){
+      const [src,when,gain]=localActions[edge.button];Object.assign(entry,{src,when,gain});
+    }
+    if(edge.button==='确认并执行'){
+      const uncertain=entry.toVariant===reviewUncertain,failed=entry.toVariant===independent;
+      const guard='原独立草稿仍可写、原服务在线，环境、GPU 与时限有效，无冲突或在途操作；用户明确点击。';
+      Object.assign(entry,{src:executeReviewed,otherSources:[reviewableRun,reviseReviewed,failed?reviewError:submitReviewed,...(uncertain?[retainUnknown]:[])],
+        when:guard+(uncertain?' 已取得新修订，但提交结果尚待核对。':failed?' 未取得可接受的新修订。':' 取得同源新修订及已确认的执行回执。'),
+        gain:uncertain?'保留同一新修订，只读核对其状态，不重提。':failed?'保留原审阅草稿并报告当前操作失败；不提交父记录。':'先按原作业生成新输入快照；仅在新修订匹配且仍可见、未提交、可写时提交该新修订。状态以实际回执为准。'});
     }
   }
+  link(independent,'work.run','action','确认并执行',
+    '已得到可核对的新修订，但页面已隐藏，或新修订不是可写的未提交草稿；实际结果不是未知。',
+    '只保留实际新修订。不发起本次提交；可见时查看结果或按实际权限打开审阅版本。',executeReviewed,[reviseReviewed,retainReviewed,checkReviewedOutcome]);
+  link(independent,'work.run','action','确认并执行',
+    '已对同一新修订发出提交请求；原服务明确返回本次预检失败，且没有启动凭据。',
+    '保留该新修订，并显示「本次执行未提交」和诊断；不把它误记为已启动。',executeReviewed,[submitReviewed,checkReviewedOutcome]);
+  const discardReview=runReview('data-testid="discard-run-review-draft"');
+  dropCases((entry,edge)=>entry.fromVariant===independent&&['丢弃本地草稿','丢弃本地草稿 / 撤销'].includes(edge.button));
+  link(independent,independent,'action','丢弃本地草稿','显示本机草稿、冲突或持久化失败，当前未执行写入且没有待核对的修订。',
+    '清除对应本机编辑并回到原快照；不修改原作业。',discardReview,[runReview('function discardDraft(')]);
+  link(independent,independent,'action','撤销','丢弃后仍显示撤销提示，本机草稿仍可恢复。',
+    '只恢复原身份下兼容的本机草稿；若已有新的编辑或失去归属，不替换当前编辑。',runReview("action:{label:t('撤销')"));
+  link(independent,independent,'action','保存此操作数','独立草稿仍可编辑，实际快照、来源及操作数均已核对。',
+    '只保留此操作数的本机草稿，不写原快照，不启动作业。',anchor('frontend/ui/ScientificParameterEditor.tsx','data-testid="native-operand-save"'),
+    [anchor('frontend/features/runs/IndependentScientificReview.tsx','const next=editRunScience('),reviewDraft]);
+  revise(reviewUncertain,{see:'保留同一新修订及内嵌运行详情，未核对前不提供重新提交。',
+    can:'用「核对原记录」只读刷新该修订。仅有 draft 或 ready 不能证明本次未提交。',src:readOriginalReview});
+  dropCases((entry,edge)=>entry.fromVariant===reviewUncertain&&['核对原记录','提交失败后状态回读'].includes(edge.button));
+  const reviewOutcomes=[
+    [reviewUncertain,'原记录仍未知、只有 draft/ready、回执不匹配或未读到。','保留该修订和待核对状态，不重发。'],
+    ['work.run','同源同修订有匹配的执行回执，或明确返回了本次预检失败且没有启动凭据。',
+      '显示实际作业或「本次执行未提交」诊断。若允许再次提交，也只能在该新修订明确操作；不回到父草稿重提。'],
+  ];
+  for(const [to,when,outcome] of reviewOutcomes){
+    link(reviewUncertain,to,'auto','提交失败后状态回读','原提交回执中断，原服务可读。'+when,
+      outcome,observeReviewed,[acceptReviewedObservation,checkReviewedOutcome]);
+    link(reviewUncertain,to,'action','核对原记录','用户在相同原服务读取该修订。'+when,
+      outcome,readOriginalReview,[runReview('async function readOriginal('),acceptReviewedObservation,checkReviewedOutcome]);
+  }
+  revise('work.deploy_receipt',{src:anchor(files.deploy,'<DeploymentDiagnostics records=')});
+  revise('chat.provider.failed',{see:'服务商连接没有完成，可显示认证入口或连接错误。',can:'按提示连接账号或重试服务商连接。',src:agent('const authError=authenticationError(error)')});
   const roadmapPanel='frontend/features/workflows/RoadmapExecutionPanel.tsx';
+  const roadmapConfirm=anchor(roadmapPanel,'data-testid="roadmap-confirm"');
+  const previewScope=anchor(roadmapPanel,'const value=preview?.scope===scope');
+  const nativeConfirm=anchor('desktop/main.mjs',"buttons:en?['Cancel','Freeze and run']");
+  revise('work.roadmap_exec',{label:'执行整张流程图',see:'人工执行入口及原执行记录。只有预览和确认新执行需要已配置的可用目标；读取获准的历史无需重新配置。',
+    can:'按需核对执行快照和目标，或只读刷新回执。已在原会话明确委托整图提交时，不需要另外点击此处。',src:anchor(roadmapPanel,'data-testid="roadmap-execution"')});
+  revise('work.roadmap_snapshot',{can:'人工路径可继续查看、确认或取消；快照所属范围变化后须重新核对。',src:previewScope});
+  const snapshot='work.roadmap_snapshot',receipt='work.roadmap_receipt';
+  const confirmFailure=anchor(roadmapPanel,'setFailure({scope,message:String(');
+  const manualDispatch=anchor('backend/main/workspace/roadmap-execution.mjs','attempts.claimManual(');
+  const manualGuard='选用人工路径，原快照和目标仍匹配、连接可用，无未确认提交或在途操作；原生框选择「冻结并执行」。';
+  dropCases((entry,edge)=>entry.fromVariant===snapshot&&edge.button==='确认并执行整张图');
+  link(snapshot,receipt,'action','确认并执行整张图',manualGuard+' 当前不是预检重试；原服务返回匹配回执。',
+    '显示该执行的摘要并只读刷新，不让旧请求覆盖新回执。收到回执不等于科学结果通过。',roadmapConfirm,[nativeConfirm,manualDispatch]);
+  link(snapshot,snapshot,'close','取消','已经打开原生冻结确认框，用户取消。',
+    '不发送执行请求；可继续查看同一快照。',nativeConfirm,[roadmapConfirm,anchor('backend/main/workspace/roadmap-execution.mjs','if(!await confirm(review,event))return null')]);
+  link(snapshot,receipt,'action','重新检查并提交原草稿',manualGuard+' 原本地预检明确未启动、未提交，且失败回执仍匹配原快照。',
+    '只重新检查此原草稿；此入口不能重提未确认的尝试。',roadmapConfirm,[nativeConfirm,manualDispatch]);
+  const send=agent('const source:ComposerSendSource|undefined=manual');
+  const composer='frontend/features/conversations/Composer.tsx';
+  const sendControl=anchor(composer,'onClick={()=>onSend()}'),sendFromKeyboard=anchor(composer,'if(!event.repeat)onSend(');
+  const delegated=anchor('agent/tools/roadmap-submission.mjs','return controller.submitDelegated(');
+  const interpretOnce=anchor('agent/tools/roadmap-submission.mjs','const claim=catalog.transaction(');
+  const mustNotReplay=anchor('backend/main/workspace/roadmap-attempts.mjs',"const received=row.status==='received'");
+  const sendLabel='发送／Enter',preparing='chat.turn.preparing';
+  for(const edge of state(draft).edges.filter(e=>e.button===sendLabel&&e.kind==='action')){
+    for(const entry of edge.cases.filter(c=>c.fromVariant===draft&&c.toVariant===preparing)){
+      entry.src=sendControl;entry.otherSources=[...new Set([...(entry.otherSources??[]),sendFromKeyboard,send])];
+      entry.gain=withSentence(entry.gain,'明确委托的独立作业仍按原会话与原服务处理，不要求建立流程或先做 Agent 复核；未知只读核对原作业，不重提。');
+    }
+  }
+  link(draft,preparing,'action',sendLabel,
+    '在原普通 Send 中，默认 Agent 实际尝试使用原服务的整图提交工具；仅发送、讨论或保存草稿不触发判读。',
+    '只用支持的原选模型对原人类文字作一次无工具判读。仅明示委托从头建并提交，或提交发送时已有的原图，才按原授权、原修订或本轮首存回执核对快照；无需 Agent 复核或重按人工确认，付费审批不变。拒绝、仅规划或未能核对均不派发；真正含糊只问一次。未知用 read_calculation_workflow_submission 按原 task_id 与 attempt_id 只读核对，不重投。',
+    sendControl,[sendFromKeyboard,send,delegated,interpretOnce,mustNotReplay]);
+  const readOriginalHistory=anchor(roadmapPanel,"request('task.roadmap.list',{taskId,history:true})");
+  link('work.roadmap_exec',receipt,'auto','读取原执行记录',
+    '打开所属会话的执行区，至少有一个仍获准的原服务回执；托管回执不要求前台 worker 或另存部署。',
+    '合并原服务逐一核对的回执；读不到的来源不显示旧详情。此操作不连接、不配置、不执行。',readOriginalHistory);
+  link(receipt,receipt,'auto','原执行记录范围变化',
+    '会话、作业服务绑定或授权代次变化，或者原记录读取失败。',
+    '停止使用旧范围的详情和快照，忽略迟到回执；未核对的来源只显示通用提示。',anchor(roadmapPanel,'const historyScope=useMemo('),[readOriginalHistory]);
   link('work.roadmap_exec','work.roadmap_exec','auto','读取当前集群队列目录',
     '展开集群整图执行面板，目标集群已连接。读取期间编辑同一任务的参数，队列目录仍属于原项目和集群。',
     '读取成功后显示获准的可用队列。失败时显示原因，收起并重新展开执行面板可重新读取。切换项目或集群后只显示新范围的结果。',
     anchor(roadmapPanel,'if(!queueScope)return'));
+  dropCases((entry,edge)=>entry.fromVariant==='work.roadmap_snapshot'&&edge.button==='快照作用域变化');
   link('work.roadmap_snapshot','work.roadmap_exec','auto','快照核对范围变化',
     '任务、草稿、目标或服务连接变化，即使随后回到相同目标。',
-    '隐藏旧快照及确认入口，忽略迟到的预览回执。重新核对当前范围后才能确认。',anchor(roadmapPanel,'const value=preview?.scope===scope'));
+    '隐藏旧快照及确认入口，忽略迟到的预览回执。重新核对当前范围后才能确认。',previewScope);
+  link(snapshot,'work.roadmap_exec','auto','确认请求被拒绝或回执未确认',
+    '当前请求收到拒绝、原服务反馈中断或回执身份不匹配。',
+    '清除预览，显示错误并只读刷新原执行记录。未知尝试不重提；明确未发出则保留草稿。',confirmFailure,[manualDispatch]);
   link('app.updates','app.updates','auto','更新回执晚到',
     '主进程已报告更新的序号，或已有更新的操作请求，较早的传输回复随后失败。',
     '保持已经观察的更新状态；仅当前范围的失败可以改变状态。',anchor('frontend/features/settings/SoftwareUpdate.tsx','if (attempt!==latestAction.current'));
@@ -432,10 +712,10 @@ export function reviseTask(graph) {
     ['frontend/features/workflows/RoadmapExecutionPanel.tsx:139',anchor('frontend/features/workflows/RoadmapExecutionPanel.tsx','data-testid="roadmap-confirm"')],
     [roadmapPanel+':140',refreshRoadmapHistory],
     [roadmapPanel+':145',refreshRoadmapHistory],
-    ['frontend/features/runs/RunReview.tsx:122',runReview("if(current()&&connectedRef.current)try{const observed=")],
+    ['frontend/features/runs/RunReview.tsx:122',observeReviewed],
     ['frontend/features/runs/RunReview.tsx:125',runReview('let submitted:Run;')],
-    ['frontend/features/runs/RunReview.tsx:128',runReview("if(!working&&!['draft','ready'].includes(run.status))")],
-    ['frontend/features/runs/RunReview.tsx:129',runReview("revision={...revised,status:'unknown'}")],
+    ['frontend/features/runs/RunReview.tsx:128',runReview('if(!pendingExecution&&!reviewable)return <RunDetail')],
+    ['frontend/features/runs/RunReview.tsx:129',retainUnknown],
     ['frontend/features/custom-cv/CustomCvTaskController.tsx:33',cv('useEffect(()=>{polls.current={key:scope,count:0};')],
     ['frontend/features/custom-cv/CustomCvTaskController.tsx:34',cv("void load('customCv.status');")],
     ['frontend/features/conversations/useConversationSelection.ts:67',conversationPicker("onSelectionError(restoring?error:markOperationError('conversation.select'")],
@@ -515,7 +795,7 @@ export function reviseTask(graph) {
     link(from,'chat.history.list','close',button,'菜单由会话搜索弹窗中的会话行打开','收起菜单并保留会话搜索弹窗。按 Escape 时焦点回到原会话行的菜单按钮。',sidebarCase.src);
   }
   const cvDraft=state('work.cv_formula').variants.find(v=>v.id==='work.cv_formula');
-  revise('work.cv_formula',{can:cvDraft.can+'。编辑后保留当前任务的未保存草稿；后台状态刷新等待保存或放弃修改。'});
+  revise('work.cv_formula',{can:withSentence(cvDraft.can,'编辑后保留当前任务的未保存草稿；后台状态刷新等待保存或放弃修改。')});
   const workspaceProject=marker=>anchor('frontend/features/workflows/WorkspacePanel.tsx',marker);
   variant('work.workspace','work.workspace.projectMissing','作业服务已连接，草稿项目缺失',
    '当前服务成功返回项目清单，但其中没有草稿引用的项目。来源可核对时显示原连接提示。',

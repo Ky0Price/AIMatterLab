@@ -24,7 +24,7 @@ for(const name of [
  'presetOverlay.read','presetOverlay.edit','presetOverlay.validate','presetOverlay.reset',
  'frontendFsm.read','frontendFsm.edit','frontendFsm.activate',
  'conversation.history.page','conversation.history.directory','conversation.history.locate','conversation.history.detail','conversation.history.inputs','conversation.history.search','conversation.history.archive',
- 'task.toolDisplay','task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.evidence',
+ 'task.toolDisplay','task.nativeParameters.read','task.nativeParameters.save','task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.run','task.roadmap.evidence',
  'compute.profiles.remove',
  'compute.sshService.connect','compute.sshService.reviewUpdate','compute.sshService.status','compute.sshService.disconnect',
  'compute.sshService.scheduler','compute.sshService.registration','compute.sshService.check',
@@ -40,6 +40,62 @@ for(const name of [
 ])methods.add(name);
 
 let pendingComposerPastes=0, composerPaste, keyboardPasteTarget=null;
+
+// The renderer can suggest a source, but cannot attest one. Reserve one exact
+// Send while a trusted input event is being dispatched in this isolated world.
+// The ensuing RPC can await ordinary composer preparation (e.g. thread/start).
+let composerGesture, composerSend;
+function observeComposerSend(event){
+  if(!event.isTrusted)return;
+  composerGesture=undefined;
+  if(!document.hasFocus())return;
+  const keyboard=event.type==='keydown';
+  if(keyboard&&(event.key!=='Enter'||event.repeat||event.shiftKey||event.altKey||event.isComposing||event.keyCode===229))return;
+  const target=event.target.closest?.(keyboard?'textarea[data-composer-paste]':'button[data-composer-send]');
+  if(!target||target.disabled||target.getAttribute('aria-disabled')==='true'||target.closest('[inert]'))return;
+  const input=target.closest('.composer')?.querySelector('textarea[data-composer-paste]');
+  if(!input||input.disabled||input.readOnly||!input.value.trim()||input.value.length>100000||
+     keyboard&&(target!==input||document.activeElement!==input||input.closest('.composer')?.querySelector('[data-follow-up="true"]')))return;
+  let owner;
+  try{owner=JSON.parse(input.dataset.composerPaste);}catch{return;}
+  if(!owner||typeof owner.provider!=='string'||!(owner.threadId===null||typeof owner.threadId==='string'))return;
+  const gesture={owner,text:input.value};composerGesture=gesture;composerSend=undefined;
+  // A microtask can run between native capture and React's bubble listener.
+  setTimeout(()=>{if(composerGesture===gesture)composerGesture=undefined;},0);
+}
+function reserveComposerSend(requestId){
+  const gesture=composerGesture;composerGesture=undefined;
+  if(!gesture||typeof requestId!=='string'||!/^[A-Za-z0-9_-]{8,128}$/.test(requestId))return;
+  composerSend={...gesture,requestId,expires:Date.now()+120000};
+}
+async function composerAgentRpc(data){
+  const pending=composerSend;
+  const rpc=witnessedAgentRpc(data);
+  let forwarded=rpc;
+  if(rpc?.params&&Object.hasOwn(rpc.params,'studioComposerRequestId')){
+    const {studioComposerRequestId:_,...params}=rpc.params;
+    forwarded={...rpc,params};
+  }
+  const delivery=ipcRenderer.invoke('studio:agent.rpc',forwarded);
+  if(!pending||pending.owner.threadId!==null||rpc?.method!=='thread/start')return delivery;
+  const response=await delivery;
+  // A blank draft has no owner thread at click time. Bind only the real
+  // response to that Send's thread creation, not an arbitrary existing thread.
+  if(composerSend===pending&&rpc.provider===pending.owner.provider&&
+     !pending.startedThread&&rpc.params?.studioComposerRequestId===pending.requestId&&typeof response?.thread?.id==='string'&&response.thread.id)
+    pending.startedThread=response.thread.id;
+  return response;
+}
+function witnessedAgentRpc(data){
+  if(!data||typeof data!=='object')return data;
+  const {source,...rpc}=data,params=rpc.params;
+  if(!composerSend||rpc.method!=='turn/start'||params?.studioTurnRequestId!==composerSend.requestId)return rpc;
+  const witness=composerSend;composerSend=undefined;
+  if(source?.kind==='composer-send'&&Object.keys(source).length===1&&Date.now()<=witness.expires&&rpc.provider===witness.owner.provider&&
+     params.threadId===(witness.owner.threadId??witness.startedThread)&&params.reviewMode===false&&params.input?.[0]?.type==='text'&&params.input[0].text===witness.text)
+    return {...rpc,source:{kind:'composer-send'}};
+  return rpc;
+}
 
 function guardComposerPaste(event){
   if (!event.isTrusted || !pendingComposerPastes) return;
@@ -86,6 +142,8 @@ async function nativeComposerPaste(event,input){
 }
 
 if (globalThis.window && window===window.top){
+  window.addEventListener('click',observeComposerSend,true);
+  window.addEventListener('keydown',observeComposerSend,true);
   window.addEventListener('paste',guardComposerPaste,true);
   window.addEventListener('keydown',event=>{
     if (pendingComposerPastes && event.isTrusted &&
@@ -124,9 +182,10 @@ if (globalThis.window && window===window.top) window.addEventListener('contextme
 contextBridge.exposeInMainWorld('studio',{
   conversationHistory:true,
   sourceDev:typeof process!=='undefined'&&process.argv.includes('--aimatterlab-dev-title'),
+  reserveComposerSend,
   invoke:(method,data)=>{
     if(!methods.has(method)) return Promise.reject(new Error('Unsupported method'));
-    return ipcRenderer.invoke('studio:'+method,data);
+    return method==='agent.rpc'?composerAgentRpc(data):ipcRenderer.invoke('studio:'+method,data);
   },
   onEvent:(callback)=>{
     const listener=(_event,data)=>callback(data);

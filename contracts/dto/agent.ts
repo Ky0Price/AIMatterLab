@@ -15,7 +15,9 @@ export interface AgentToolsStatus {
 export type AgentConnectResult=AgentCliRequiredResult|AgentLoginRequiredResult|{tools?:AgentToolsStatus;studioCompatibility?:CodexCompatibility;nativeCodexDefaults?:NativeCodexDefaults};
 export type CancelProviderLoginRequest={provider:'kimi'}|{provider:'codex';loginId:string};
 
-export interface AgentRpcRequest extends AgentConnectRequest {method:string;params?:Record<string,unknown>}
+/** A renderer hint; the isolated preload forwards it only for a witnessed Send. */
+export interface ComposerSendSource {kind:'composer-send'}
+export interface AgentRpcRequest extends AgentConnectRequest {method:string;params?:Record<string,unknown>;source?:ComposerSendSource}
 
 export interface AgentSteerRequest {
  provider:Exclude<AgentProvider,'kimi'>;

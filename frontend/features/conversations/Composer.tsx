@@ -82,7 +82,7 @@ export default function Composer({drafts,inputRef,working,sendDisabledReason,pro
     {steer&&<Button tooltip={steer.title} disabledReason={hasText?steer.title:t('请输入消息后引导。')} data-testid="agent-steer" disabled={!steer.allowed||!hasText} loading={steer.busy} onClick={steer.onSteer}>{t('引导')}</Button>}
     <Button variant={prominent?'primary':'secondary'} tooltip={t('本对话的当前回复完成后发送')} disabledReason={draftBlockedReason||(!followUp.queueAllowed?sendDisabledReason||followUp.hint:undefined)} data-testid="agent-queue" disabled={!followUp.queueAllowed||!canSubmit} onClick={followUp.onQueue}><ListPlus size={15} aria-hidden="true"/>{t('排队')}</Button>
     {followUp.stopControl}
-   </div>:<Button variant={prominent?'primary':'secondary'} className="send" aria-label={tr('发送')} tooltip={tr('发送')} disabledReason={sendDisabledReason||draftBlockedReason}
+   </div>:<Button variant={prominent?'primary':'secondary'} className="send" data-composer-send="true" aria-label={tr('发送')} tooltip={tr('发送')} disabledReason={sendDisabledReason||draftBlockedReason}
     onClick={()=>onSend()} disabled={!!sendDisabledReason||!canSubmit}><ArrowUp size={17} aria-hidden="true"/></Button>}
   </div>
  </>;

@@ -6,7 +6,7 @@ import {fixtureStateHooks,compileFixtureComponent,fixtureControlModule,fixtureDi
 const sources=new Map();
 function compiled(file){if(!sources.has(file))sources.set(file,compileFixtureComponent(fs.readFileSync(file,'utf8')));return sources.get(file);}
 
-export function toolPanelRuntime({file,props,bridge,flushCycles,external}){
+export function toolPanelRuntime({file,props,bridge,flushCycles,external,overrides={}}){
  const hooks=[],effects=[],toasts=[],timers=new Map(),modules=new Map();let cursor=0,dirty=false,tree,disposed=false,timerSequence=0;
  const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const index=cursor++,old=hooks[index];if(!old||!deps||deps.some((value,i)=>!Object.is(value,old.deps?.[i]))){const record={deps,cleanup:old?.cleanup};hooks[index]=record;effects.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
@@ -17,6 +17,7 @@ export function toolPanelRuntime({file,props,bridge,flushCycles,external}){
   file=path.resolve(file);if(modules.has(file))return modules.get(file).exports;const module={exports:{}};modules.set(file,module);
   const jsx=(type,props)=>type===fixtureDisclosure||type===ErrorState?type(props):({type,props});
   const require=name=>{
+   if(Object.hasOwn(overrides,name))return overrides[name];
    if(name.endsWith('/Disclosure'))return {default:fixtureDisclosure};
    if(name.endsWith('/Toast'))return {useToast:()=>toast};
    if(name.endsWith('/States'))return {EmptyState:'div',LoadingState:'span',ErrorState};
@@ -24,7 +25,7 @@ export function toolPanelRuntime({file,props,bridge,flushCycles,external}){
    if(name==='react')return {useState,useRef,useEffect};
    if(name==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'};
    if(name==='lucide-react')return new Proxy({},{get:(_,key)=>key});
-   if(name.endsWith('/i18n')||name==='./i18n')return {t:value=>value};
+   if(name.endsWith('/i18n')||name==='./i18n')return {t:value=>value,getLanguage:()=> 'zh-CN',languageText:(english,value,translation)=>english?translation:value};
    if(name.endsWith('.css'))return {};
    if(name.startsWith('.')){const target=path.resolve(path.dirname(file),name);return load(['.ts','.tsx'].map(ext=>target+ext).find(candidate=>fs.existsSync(candidate))||target);}
    return external(name);

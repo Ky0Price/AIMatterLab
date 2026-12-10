@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {EventEmitter} from 'node:events';
+import {createHash,webcrypto} from 'node:crypto';
+import {sshSourceId,taskForRecordIndex} from '../../backend/main/compute/worker-service-version.mjs';
 import ts from 'typescript';
 import {inspect} from 'node:util';
 import {createSshConnection,sshConnectionReview,sshOwner,installSshPrivacyLifecycle,requireCurrentSshWorker,requiresCurrentSshWorker,sshTaskSource,assertSshSource} from "../../backend/main/compute/ssh-connection.mjs";
@@ -14,6 +16,9 @@ import {memoryStorage} from "../helpers/agent-hooks.mjs";
 import {ObservedRead} from '../../frontend/api/observed-read.mjs';
 import * as environmentDraft from '../../frontend/features/cluster/cluster-environment-draft.ts';
 import * as readiness from '../../frontend/features/cluster/cluster-readiness.ts';
+import * as clusterRunReview from '../../frontend/features/cluster/cluster-run-review.ts';
+import * as runScience from '../../frontend/features/runs/run-scientific-snapshot.mjs';
+import * as taskFields from '../../contracts/workflows/task-fields.mjs';
 import {executionNotStarted} from '../../frontend/features/diagnostics/ui-diagnostics.mjs';
 import {fixtureControlModule,fixtureDisclosure,fixtureNotice,fixtureStateNode,fixtureStates,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
 const operationDiagnostics=loadOperationDiagnostics();
@@ -118,7 +123,7 @@ function clusterHarness({serviceVersion='current',override,runPage=false,selecte
   if(name==='../../api/studio')return {invoke:async(method,data)=>{calls.push({method,target:method,data});const result=override?.('IPC',method,data);if(result!==undefined)return await result;throw Error('No privileged shortcut');}};
   if(name==='../../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../../api/observed-read.mjs')return {ObservedRead:ManualObservedRead};
-  if(name==='../../ui/i18n')return {t:value=>value};
+  if(name==='../../ui/i18n')return {t:value=>value,getLanguage:()=>'zh-CN',languageText:(inEnglish,zh,en)=>inEnglish?en:zh};
   if(name==='../../ui/ConfirmDialog')return {useConfirm:()=>confirm};
   if(name==='../../ui/Toast')return {useToast:()=>({show(){}})};
   if(name==='../../ui/Notice')return {default:fixtureNotice};
@@ -128,6 +133,10 @@ function clusterHarness({serviceVersion='current',override,runPage=false,selecte
   if(name==='./cluster-environment-draft')return environmentDraft;
   if(name==='./cluster-readiness')return readiness;
   if(name==='./cluster-observation')return observation;
+   if(name==='./cluster-run-review')return clusterRunReview;
+   if(name==='../runs/run-scientific-snapshot.mjs')return runScience;
+   if(name.endsWith('/workflows/task-fields.mjs'))return taskFields;
+   if(name==='../../ui/ScientificParameterEditor')return {ScientificParameterEditor:'ScientificParameterEditor',nativeParameterStatus:value=>value,scientificBlockedFields:()=>new Set()};
   if(name.endsWith('/run-operation-receipt.mjs'))return runReceipts;
   if(name.endsWith('/ui-diagnostics.mjs'))return {executionNotStarted};
   return fixtureControlModule(name)??new Proxy({},{get:(_t,key)=>String(key)});
@@ -136,22 +145,24 @@ function clusterHarness({serviceVersion='current',override,runPage=false,selecte
   const source=fs.readFileSync(new URL('../../frontend/features/cluster/'+file,import.meta.url),'utf8');
   const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const module={exports:{}};
-  new Function('require','module','exports','setTimeout',compiled)(require,module,module.exports,(callback,delay)=>setTimeout(callback,delay).unref());
+  new Function('require','module','exports','setTimeout','crypto',compiled)(require,module,module.exports,(callback,delay)=>setTimeout(callback,delay).unref(),webcrypto);
   return module.exports;
  }
  const observation=loadComponent('cluster-observation.tsx');
  const renderComponent=loadComponent(runPage?'ClusterRunPage.tsx':'ClusterPage.tsx').default;
  function render(){cursor=0;dirty=false;tree=renderComponent(props);}
- const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[],text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
+ // Inspect only the two JSX slots that ClusterRunPage supplies to the shared editor.
+ const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children),
+  ...(node.type==='ScientificParameterEditor'?[...all(node.props.details),...all(node.props.nativeStatus)]:[])]:[],text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
  const byId=id=>find(node=>node.props?.['data-testid']===id);
  const button=label=>find(node=>node.type==='button'&&(node.props['aria-label']||text(node))===label);
  const notice=message=>find(node=>node.props?.role&&text(node).includes(message));
  function find(predicate){const value=all(tree).find(predicate);assert(value,'Cluster source node missing');return value;}
- async function flush(){for(let i=0;i<22;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
+ async function flush(until){const limit=until?60:22;for(let i=0;i<limit;i++){while(effects.length)effects.shift()();if(until&&until())return;await new Promise(resolve=>!until||i<16?setImmediate(resolve):setTimeout(resolve,5));if(dirty&&!disposed)render();}}
  async function reveal(){find(node=>node.type==='button'&&node.props?.['data-guide-target']==='cluster-host').props.onClick();await flush();}
  function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();for(const {resolve} of confirmations)resolve(false);}
  render();
- return {readyRun,timers,async poll(){const entries=[...timers];for(const [number,callback] of entries){timers.delete(number);callback();}await flush();},calls,auth,errors,terminal,updates,agents,confirmations,props,find,text,button,notice,byId,reveal,flush,unmount,render};
+ return {readyRun,timers,async poll(){const entries=[...timers];for(const [number,callback] of entries){timers.delete(number);callback();}await flush();},calls,auth,errors,terminal,updates,agents,confirmations,props,find,text,button,notice,byId,hasId:id=>all(tree).some(node=>node.props?.['data-testid']===id),reveal,flush,unmount,render};
 }
 test('actual ClusterPage refuses dirty authentication, restores saved identity, and does not save or grant to authenticate',async()=>{const h=clusterHarness();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,1);assert.deepEqual(h.auth[0].expected,sshConnectionReview(profile));await h.reveal();h.byId('ssh-host').props.onChange({target:{value:'edited.invalid'}});await h.flush();h.button('打开私有认证').props.onClick();await h.flush();assert.equal(h.auth.length,1);assert(h.notice('未保存'));h.button('恢复已保存配置').props.onClick();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,2);assert.equal(h.auth[1].expected.host,profile.host);assert(!h.calls.some(c=>c.target==='/api/clusters'&&c.method==='POST'||c.target==='/api/projects'));assert.equal(h.terminal.length,0);h.unmount();});
 test('saving a registered cluster edits its profile without exposing a project grant',async()=>{
@@ -269,37 +280,122 @@ test('cluster submit worker IPC preserves only an explicit before-dispatch failu
 
 test('ClusterRunPage revises mixed snapshots without treating remote sources as local inputs',async()=>{
  const original={id:'prepared-run',kind:'cluster-run',status:'ready',name:'Mixed inputs',engine:'pydyn.md',project_id:'project',cluster_id:'saved',max_seconds:60,
-  directory:'/fixture-run',validation:{status:'passed'},scientific_validation:{status:'not_run'},cluster:{scheduler:'slurm'},resources:{cpus:1,gpus:0,memory_mb:256},job_id:null,script:'# original',parameters:{},
-  inputs:{'run.py':'/fixture-original/run.py','assets/model.xyz':'/registered/inputs/model.xyz'},remote_inputs:{'assets/model.xyz':'/registered/inputs/model.xyz'},
+  directory:'/fixture-run',action_revision:3,validation:{status:'passed'},scientific_validation:{status:'not_run'},cluster:{scheduler:'slurm'},resources:{cpus:1,gpus:0,memory_mb:256},job_id:null,script:'# original',parameters:{},
+  inputs:{'assets/model.xyz':'/registered/inputs/model.xyz'},remote_inputs:{'assets/model.xyz':'/registered/inputs/model.xyz'},
   snapshots:[{name:'run.py',source:'/fixture-original/run.py',sha256:'a'.repeat(64),size:11},
    {name:'assets/model.xyz',source:'/registered/inputs/model.xyz',sha256:'b'.repeat(64),size:14,source_kind:'remote'}]};
  let observed=original;
- const h=clusterHarness({runPage:true,override:(_method,target,data)=>{
-  if(target==='/api/cluster/observation'&&data.run_id===observed.id)return structuredClone(observed);
+ const sourceId='c'.repeat(64),h=clusterHarness({runPage:true,sourceId,override:(_method,target,data)=>{
+  if(target==='/api/cluster/observation'){
+    assert([original.id,observed.id].includes(data.run_id));
+    return structuredClone(data.run_id===original.id?original:observed);
+   }
   if(target==='/api/cluster/revise'){
-   observed={...observed,...data.changes,id:'revised-run',directory:'/revised-run',status:'draft',script:'# revised'};
+   const {idempotency_key,...changes}=data.changes;
+   observed={...original,...changes,local_inputs:changes.inputs,id:'revised-run',revision_of:original.id,action_revision:0,directory:'/revised-run',status:'draft',script:'# revised'};
    return structuredClone(observed);
   }
  }});
  try{
   await h.flush();
-  h.find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});await h.flush();
-  const editor=h.find(n=>n.type==='textarea'&&n.props['aria-label']==='运行参数');
-  const displayed=JSON.parse(editor.props.value);
+  assert.throws(()=>h.find(n=>n.type==='textarea'&&n.props['aria-label']==='运行参数'));
+  const field=label=>h.find(n=>n.type==='input'&&n.props['aria-label']===label).props;
+  const displayed={inputs:{'run.py':field('文件路径 · run.py').value},remote_inputs:{'assets/model.xyz':field('文件路径 · assets/model.xyz').value}};
   assert.deepEqual(displayed.inputs,{'run.py':'/fixture-run/simulation/run.py'});
   assert.deepEqual(displayed.remote_inputs,original.remote_inputs);
+   assert.equal(h.find(n=>n.props?.['data-cluster-input']==='assets/model.xyz').props['data-source-kind'],'remote');
   assert.match(h.text(h.find(n=>n.props?.className==='page-heading')),/科学检查结果供参考.*执行检查须在计算节点通过/);
-  editor.props.onChange({target:{value:JSON.stringify({...displayed,name:'Revised inputs',max_seconds:45})}});await h.flush();
+  field('作业名称').onChange({currentTarget:{value:'Revised inputs'}});await h.flush();
+   field('时长上限（秒）').onChange({currentTarget:{value:'45'}});await h.flush();
+   field('文件路径 · assets/model.xyz').onChange({currentTarget:{value:'/registered/inputs/replacement.xyz'}});await h.flush();
   h.button('保存修订并预览脚本').props.onClick();await h.flush();
-  assert.deepEqual(h.calls.filter(c=>c.target==='/api/cluster/revise').map(c=>c.data),[{run_id:original.id,changes:{name:'Revised inputs',engine:original.engine,
-   max_seconds:45,resources:original.resources,parameters:{},inputs:displayed.inputs,remote_inputs:original.remote_inputs}}]);
-  assert(h.calls.some(c=>c.target==='/api/cluster/observation'&&c.data.run_id==='revised-run'));
+  const revisions=h.calls.filter(c=>c.target==='/api/cluster/revise');assert.equal(revisions.length,1);
+  const [revision]=revisions,{idempotency_key,...changes}=revision.data.changes;
+  assert.equal(revision.expectedSourceId,sourceId);assert.match(idempotency_key,/^[a-f0-9-]{36}$/);
+  assert.deepEqual({...revision.data,changes},{run_id:original.id,expected_revision:3,changes:{name:'Revised inputs',
+   max_seconds:45,resources:original.resources,parameters:{},inputs:displayed.inputs,remote_inputs:{'assets/model.xyz':'/registered/inputs/replacement.xyz'}}});
+  assert(h.calls.some(c=>c.target==='/api/cluster/observation'&&c.data.run_id==='revised-run'&&c.expectedSourceId===sourceId));
+  assert.equal(field('文件路径 · run.py').value,displayed.inputs['run.py']);
+  assert.equal(field('文件路径 · assets/model.xyz').value,changes.remote_inputs['assets/model.xyz']);
+   assert.equal(h.button('审阅完成，提交到集群').props.disabled,false);
   assert.match(h.text(h.find(n=>n.type==='h1')),/Revised inputs/);
   assert.equal(h.text(h.find(n=>n.props?.className==='batch-script')),'# revised');
-  assert(!h.calls.some(c=>c.target==='/api/cluster/submit'));
+   assert.equal(original.remote_inputs['assets/model.xyz'],'/registered/inputs/model.xyz');
+  assert(!h.calls.some(c=>['/api/cluster/submit','/api/cluster/cancel','/api/cluster/prepare'].includes(c.target)));
   assert.deepEqual(h.errors,[]);
  }finally{h.unmount();}
 });
+test('ClusterRunPage revokes stale submit and revise callbacks when owner or worker changes',async()=>{
+ let ownership={};
+ const h=clusterHarness({runPage:true,sourceId:'f'.repeat(64),override:(_m,target)=>target==='/api/cluster/observation'?{...h.readyRun,...ownership}:undefined});
+ try{
+  await h.flush();
+  const before=h.find(node=>node.type==='input'&&node.props['aria-label']==='作业名称').props.onChange;
+  const submit=h.button('审阅完成，提交到集群').props.onClick;
+  submit();await h.flush();assert.equal(h.confirmations.length,1);
+  ownership={managed_child:{id:'owner'}};
+  h.confirmations[0].resolve(true);await h.flush();
+  assert(!h.calls.some(call=>call.target==='/api/cluster/submit'));
+  await h.poll();
+  assert.throws(()=>h.button('审阅完成，提交到集群'));
+  before({currentTarget:{value:'must not appear'}});await h.flush();
+  assert.throws(()=>h.button('保存修订并预览脚本'));
+  assert.equal(h.find(node=>node.type==='input'&&node.props['aria-label']==='作业名称').props.value,h.readyRun.name);
+  ownership={bound_invocation:{owner:{kind:'conversation'}}};
+  h.props.workerGeneration=1;h.render();await h.flush();
+  assert.equal(h.button('审阅完成，提交到集群').props.disabled,false);
+  assert.throws(()=>h.button('保存修订并预览脚本'));
+  assert(!h.calls.some(call=>['/api/cluster/submit','/api/cluster/revise','/api/cluster/cancel'].includes(call.target)));
+ }finally{h.unmount();}
+});
+
+test('ClusterRunPage stages one verified operand, reads back the immutable child and never submits',async()=>{
+ const sourceId='e'.repeat(64),source='/fixture/nep.in',original='\uFEFFtype 2 1 8 # retained\r\ncutoff 6 4\r\n',next=original.replace('6 4','6 4.5');
+ const asset=(text,location)=>({name:'nep.in',source:location,source_kind:'local',size:Buffer.byteLength(text),sha256:createHash('sha256').update(text).digest('hex')});
+ const a=asset(original,source),b={...asset(next,'/child/simulation/nep.in'),native_revision:{parent_run_id:'prepared-run',parent_sha256:a.sha256,
+  origin:{source:a.source,sha256:a.sha256,size:a.size}}};
+ let parent,child;
+ const h=clusterHarness({runPage:true,sourceId,override:(_method,target,data)=>{
+  if(target==='/api/cluster/observation'){
+   assert(['prepared-run','child'].includes(data.run_id));return structuredClone(data.run_id==='prepared-run'?parent:child);
+  }
+  if(target==='/api/cluster/input'){
+   const isParent=data.run_id==='prepared-run';assert.equal(data.name,'nep.in');
+   return {...(isParent?a:b),run_id:data.run_id,action_revision:isParent?2:0,preview_available:true,editable:false,revision_edit_schema:1,text:isParent?original:next};
+  }
+  if(target==='/api/cluster/revise'){
+   assert.equal(data.expected_revision,2);assert.equal(data.run_id,parent.id);
+   assert.deepEqual(data.changes.input_patch,{name:'nep.in',sha256:a.sha256,line:2,command:'cutoff',operands:[{index:2,old:'4'}],value:'4.5'});
+   return structuredClone(child);
+  }
+ }});
+ parent={...h.readyRun,engine:'nep.train',action_revision:2,inputs:{'nep.in':source},local_inputs:{'nep.in':source},snapshots:[a]};
+ child={...parent,id:'child',revision_of:parent.id,directory:'/child',status:'draft',script:'# revised snapshot',action_revision:0,snapshots:[b]};
+ try{
+  await h.flush();
+  const editor=h.find(node=>node.type==='ScientificParameterEditor').props;
+  assert.equal(editor.native.disabled,false);
+  assert.equal(editor.native.source.sha256,a.sha256);
+  const cutoff=editor.projection.sections.flatMap(section=>section.rows).find(row=>row.raw==='cutoff 6 4');
+  assert.equal(cutoff.advanced,false);
+  const operand=cutoff.slots[1].edit.key;
+  editor.native.onInput(operand,'4.5');await h.flush();
+  const edited=h.find(node=>node.type==='ScientificParameterEditor').props.native;
+  assert.equal(edited.input(operand),'4.5');
+  await edited.onSave(operand,'4.5');await h.flush(()=>h.hasId('cluster-native-staged'));
+  assert(h.byId('cluster-native-staged'));assert(!h.calls.some(call=>call.target==='/api/cluster/revise'));
+  h.button('保存修订并预览脚本').props.onClick();await h.flush(()=>h.hasId('cluster-native-readback'));
+  assert(h.text(h.byId('cluster-native-readback')).includes(b.sha256));
+  assert(h.text(h.find(n=>n.props?.['data-cluster-input']==='nep.in')).includes(`${parent.id} · ${a.sha256} · ${source}`));
+  assert.equal(h.text(h.find(n=>n.props?.className==='batch-script')),'# revised snapshot');
+  assert(h.calls.some(call=>call.target==='/api/cluster/observation'&&call.data.run_id==='child'&&call.expectedSourceId===sourceId));
+  assert.deepEqual(h.calls.filter(call=>call.target==='/api/cluster/input').map(call=>[call.data.run_id,call.expectedSourceId]),[['prepared-run',sourceId],['child',sourceId]]);
+  assert.deepEqual(h.calls.filter(call=>call.target==='/api/cluster/revise').map(call=>call.expectedSourceId),[sourceId]);
+  assert(!h.calls.some(call=>['/api/cluster/submit','/api/cluster/cancel','/api/cluster/prepare'].includes(call.target)));
+  assert.deepEqual(h.errors,[]);
+ }finally{h.unmount();}
+});
+
 test('controlled jump form rejects an incomplete hop inline without saving or authenticating',async()=>{const h=clusterHarness();await h.flush();const jump=h.find(node=>node.type==='textarea'&&node.props.value==='');jump.props.onChange({target:{value:'bare-jump.invalid'}});await h.flush();h.button('保存连接').props.onClick();h.button('打开私有认证').props.onClick();await h.flush();assert.equal(h.auth.length,0);assert(!h.calls.some(call=>call.target==='/api/clusters'&&call.method==='POST'));assert(h.notice('用户@主机:端口'));h.unmount();});
 
 const runReceipt={runId:'prepared-run',nonce:'PRIVATE_NONCE_SENTINEL',projectId:'project',clusterId:'saved',version:1,snapshotDigest:'b'.repeat(64)};
@@ -349,12 +445,90 @@ test('late discovery of a saved connection does not replace an unsaved environme
  }finally{h.unmount();}
 });
 test('Agent original-run action navigates exact run, keeps draft, and never opens authentication implicitly',async()=>{const actions=[],h=agentHarness({props:{onOpenOriginalRun:id=>actions.push(id),onOpenCluster:()=>actions.push('wrong-generic')}});await h.flush();h.type('Unsent original scientific question');h.emit({method:'item/completed',params:{item:{id:'original-monitor',type:'mcpToolCall',tool:'read_cluster_run',status:'completed',result:{content:[{type:'text',text:JSON.stringify({status:'unknown',job_id:null,connection_action:{kind:'authenticate_original_run',code:'needs_human_auth',runId:'prepared-run'}})}]}}}});await h.flush();h.click('agent-open-original-run');assert.deepEqual(actions,['prepared-run']);assert.equal(h.textarea().props.value,'Unsent original scientific question');assert(!h.calls.some(c=>c.method.startsWith('ssh.auth.')||c.method==='worker.connect'||c.method==='agent.rpc'&&c.data.method==='turn/start'));h.unmount();});
-test('actual App standalone run review captures current owner but never enables guessed worker update or rebinding',async()=>{const storage=memoryStorage();storage.setItem('studio.section','cluster-run:prepared-run');const h=appWorkerHarness({storage});await h.flush();const run=h.find(n=>n.type==='./ClusterRunPage'&&n.props.id==='prepared-run');run.props.onOpenConnections({runId:'prepared-run'});await h.flush();const guide=h.find(n=>n.type==='./SshConnectionGuide');assert.deepEqual(guide.props.request,{kind:'original-run',runId:'prepared-run',owner:null});assert.equal(guide.props.onWorkerUpdate,undefined);assert(!h.calls.some(c=>c.method==='worker.connect'||c.method==='conversation.select'||c.method==='task.bind'));h.unmount();});
+test('actual App opens a standalone indexed job and reviews its connection without guessing a task',async()=>{
+ const record={...preparedCluster,id:'standalone-run'},sourceId=sshSourceId(originalWorker);
+ const h=appWorkerHarness({workerSource:{sourceId,sourceKind:'ssh'},override:(method,data,standard)=>
+  method==='worker.request'&&data.target==='/api/cluster-runs'?[record]:standard(method,data)});
+ try{
+  await h.flush();await h.find(n=>n.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+  await h.find(n=>n.type==='./JobsPage').props.onOpen({location:'cluster',run:record});await h.flush();
+  const page=clusterRecord(h);assert.equal(page.id,record.id);assert.equal(page.sourceId,sourceId);assert.equal(page.readOnly,false);
+  page.onOpenConnections({runId:record.id});await h.flush();
+  const guide=h.find(n=>n.type==='./SshConnectionGuide');
+  assert.deepEqual(guide.props.request,{kind:'original-run',runId:record.id,owner:null});assert.equal(guide.props.onWorkerUpdate,undefined);
+  assert(!h.calls.some(c=>c.method==='conversation.select'));assertReadOnlyActions(h);
+ }finally{h.unmount();}
+});
 
 test('actual main factory validates task project receipt while standalone never inherits unrelated task scope',()=>{const source=fs.readFileSync(new URL("../../desktop/main.mjs",import.meta.url),'utf8'),ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);let factory;function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='sshConnection')factory=node.initializer.getText(ast);ts.forEachChild(node,visit);}visit(ast);assert(factory);let task={id:'flow',provider:'codex',threadId:'thread',artifacts:[{id:'prepared-run',kind:'cluster-run'}],deployment:{workerBinding:{distribution:'Fixture',root:'/original'},prepared:{artifactId:'prepared-run'},config:{projectId:'project'}}};const deps=vm.runInNewContext(factory,{createSshConnection:value=>value,worker:{connection:{},identity:{distribution:'Fixture',root:'/original'}},workflowContext:{current:()=>({taskId:'flow',provider:'codex',threadId:'thread'}),revision:()=>1},taskRecords:{read:()=>task},sshTaskSource,assertSshSource,assertIdleAgent(){},readWorkerStatus(){},settings:{}});const explicit={kind:'original-run',runId:'prepared-run',taskId:'flow'};assert.doesNotThrow(()=>deps.validateRunReceipt(explicit,runReceipt));assert.throws(()=>deps.validateRunReceipt(explicit,{...runReceipt,projectId:'unrelated'}),/original_run_changed/);task={...task,artifacts:[]};assert.throws(()=>deps.validateRunReceipt(explicit,runReceipt),/original_run_unavailable/);assert.equal(deps.sourceScope({kind:'original-run',runId:'prepared-run'}),null);assert.doesNotThrow(()=>deps.validateRunReceipt({kind:'original-run',runId:'prepared-run'},runReceipt));});
-function ownedApp(){const storage=memoryStorage(),chat={id:'codex:thread',provider:'codex',threadId:'thread',taskId:'flow',projectId:'project'},task={id:'flow',provider:'codex',threadId:'thread',title:'Original flow',artifacts:[{id:'prepared-run',kind:'cluster-run'}],deployment:{workerBinding:{kind:'ssh',version:2,profileId:'original-ssh',profileVersion:3,hostIdentity:{hostname:'fixture.invalid',uid:1000,machineId:'fixture'},root:'/original',runtime:'/runtime',runtimeId:'fixture-runtime'},config:{projectId:'project',targetId:'saved'},prepared:{artifactId:'prepared-run'}}};storage.setItem('studio.conversation',chat.id);const h=appWorkerHarness({storage,override:(method,data,standard)=>method==='conversation.list'?[chat]:method==='conversation.select'?chat:method==='task.list'?[task]:method==='worker.status'||method==='worker.restore'?{status:'connected',serviceVersion:'current',taskId:chat.taskId,conversationId:chat.id}:standard(method,data)});return {h,chat,task};}
-test('actual App original-run from unrelated selected chat stays standalone and leaves update action disabled',async()=>{const {h,chat}=ownedApp();await h.flush();h.find(n=>n.type==='./Agent').props.onOpenOriginalRun('unrelated-run');await h.flush();h.find(n=>n.type==='./ClusterRunPage').props.onOpenConnections({runId:'unrelated-run'});await h.flush();const guide=h.find(n=>n.type==='./SshConnectionGuide');assert.deepEqual(guide.props.request,{kind:'original-run',runId:'unrelated-run',owner:{provider:'codex',threadId:'thread',taskId:'flow'}});assert.equal(guide.props.onWorkerUpdate,undefined);assert.equal(h.storage.getItem('studio.conversation'),chat.id);assert(!h.calls.some(c=>c.method==='worker.connect'||c.method==='task.authoring.bindWorker'));h.unmount();});
-test('actual App task CTA passes original run/task and explicit worker update owner; no-run CTA selects exact cluster',async()=>{const {h}=ownedApp();await h.flush();const agent=h.find(n=>n.type==='./Agent');agent.props.onOpenOriginalRun('prepared-run');await h.flush();h.find(n=>n.type==='./ClusterRunPage').props.onOpenConnections({runId:'prepared-run',taskId:'flow'});await h.flush();let guide=h.find(n=>n.type==='./SshConnectionGuide');assert.equal(guide.props.request.taskId,'flow');assert.equal(guide.props.request.runId,'prepared-run');void guide.props.onWorkerUpdate();await h.flush();const edit=h.find(n=>n.type==='./ComputeConnectionChooser').props.initialEdit;assert.equal(edit.profileId,'original-ssh');assert.equal(edit.profileVersion,3);assert.equal(edit.section,'service');assert(!h.calls.some(c=>c.method==='worker.connect'));guide.props.onClose();await h.flush();h.find(n=>n.type==='./ClusterRunPage').props.onOpenConnections({taskId:'flow',clusterId:'saved'});await h.flush();assert.equal(h.find(n=>n.type==='./ClusterPage').props.selectedClusterId,'saved');h.unmount();});
+const originalWorker={kind:'ssh',version:2,profileId:'original-ssh',profileVersion:3,hostIdentity:{hostname:'fixture.invalid',uid:1000,machineId:'fixture'},root:'/original',runtime:'/runtime',runtimeId:'fixture-runtime'};
+const preparedCluster={id:'prepared-run',kind:'cluster-run',status:'unknown',name:'Original job',project_id:'actual-prepare-project',cluster_id:'saved',directory:'/original/job',engine:'pydyn.md'};
+const originalChat={id:'codex:thread',provider:'codex',threadId:'thread',taskId:'flow',projectId:'authoring-project',name:'Original workflow',updatedAt:1};
+const otherChat={id:'codex:other',provider:'codex',threadId:'other',taskId:null,projectId:null,name:'Other chat',updatedAt:1};
+const originalTask=taskForRecordIndex({id:originalChat.taskId,provider:originalChat.provider,threadId:originalChat.threadId,projectId:originalChat.projectId,name:'Original flow',
+ artifacts:[{id:preparedCluster.id,kind:preparedCluster.kind,projectId:preparedCluster.project_id}],deploymentDraft:{config:{projectId:'new-draft-project'}},
+ deployment:{workerBinding:originalWorker,config:{projectId:'configured-project',target:'cluster',targetId:'saved'},prepared:{artifactId:preparedCluster.id,projectId:preparedCluster.project_id}}});
+const foregroundSource=originalTask.workerSourceId;
+const clusterRecord=h=>h.find(n=>n.type==='./ClusterRunPage').props;
+const openOriginal=(h,id=preparedCluster.id,...ref)=>h.find(n=>n.type==='./Agent').props.onOpenOriginalRun(id,...ref);
+const detailReads=h=>h.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/cluster/observation').map(c=>c.data);
+const assertReadOnlyActions=h=>assert(!h.calls.some(c=>c.method==='worker.connect'||c.method.startsWith('ssh.auth.')||c.method==='task.authoring.bindWorker'||
+ c.method==='task.execute'||/\/(submit|cancel|revise|prepare)$/.test(c.data?.target||'')));
+function assertOriginalServiceReview(h){
+ const edit=h.find(n=>n.type==='./ComputeConnectionChooser').props.initialEdit;
+ assert.deepEqual([edit.profileId,edit.profileVersion,edit.section],['original-ssh',3,'service']);
+ assert.equal(edit.connectionId,undefined);assert.equal(edit.requireConnectionChoice,true);
+}
+function ownedApp({online=true,task=originalTask,source=foregroundSource,index=()=>[preparedCluster],observe=()=>preparedCluster,override,managedResources}={}){
+ const storage=memoryStorage();storage.setItem('studio.conversation',originalChat.id);
+ const h=appWorkerHarness({storage,managedResources,override:(method,data,standard)=>{
+  const overridden=override?.(method,data);if(overridden!==undefined)return overridden;
+  if(method==='conversation.list')return [originalChat,otherChat];
+  if(method==='conversation.select')return data.id===otherChat.id?otherChat:originalChat;
+  if(method==='task.list')return [task];
+  if(method==='worker.status'||method==='worker.restore')return online?{status:'connected',sourceKind:'ssh',sourceId:source,serviceVersion:'current',
+   profileId:originalWorker.profileId,profileVersion:originalWorker.profileVersion,...data,checkedAt:1}:
+   {status:'disconnected',reason:'ssh_reconnect_required',...data,checkedAt:2};
+  if(method==='worker.request'&&data.target==='/api/cluster-runs')return index();
+  if(method==='worker.request'&&data.target==='/api/cluster/observation')return observe(data);
+  return standard(method,data);
+ }});
+ return {h,changeWorker({connected,nextSource=source}){online=connected;source=nextSource;h.emit({method:'studio/workerConnected'});}};
+}
+test('a typed original tool receipt stays standalone even in a selected workflow',async()=>{
+ const record={...preparedCluster,id:'independent-run',project_id:'independent-project'},sourceId='b'.repeat(64);
+ const ref={attemptId:'owned-attempt',resourceId:'fixture-resource',kind:'cluster-run',runId:record.id,sourceId:foregroundSource,projectId:record.project_id};
+ const {h}=ownedApp({source:sourceId,index:()=>[record],observe:()=>record});
+ try{
+  await h.flush();
+  // Only Agent's verified same-ID runtime replacement receipt permits this entry.
+  await openOriginal(h,record.id,ref);await h.flush();
+   assert.throws(()=>clusterRecord(h),/not found/);assert.deepEqual(detailReads(h),[]);
+   await openOriginal(h,record.id,ref,sourceId);
+  await h.flush();const page=clusterRecord(h);assert.equal(page.id,record.id);assert.equal(page.sourceId,sourceId);assert.equal(page.readOnly,true);
+  assert.deepEqual(await page.readRun({kind:'cluster',operation:'observation',runId:record.id}),record);
+  assert.deepEqual(detailReads(h),[{method:'POST',target:'/api/cluster/observation',data:{run_id:record.id},expectedSourceId:sourceId}]);
+  page.onOpenConnections({runId:record.id});await h.flush();
+  const guide=h.find(n=>n.type==='./SshConnectionGuide');
+  assert.deepEqual(guide.props.request,{kind:'original-run',runId:record.id,owner:{provider:originalChat.provider,threadId:originalChat.threadId,taskId:originalChat.taskId}});
+  assert.equal(guide.props.onWorkerUpdate,undefined);assert.equal(h.storage.getItem('studio.conversation'),originalChat.id);assertReadOnlyActions(h);
+ }finally{h.unmount();}
+});
+test('actual App task CTA passes the original run/task and no-run setup selects the exact cluster',async()=>{
+ const {h}=ownedApp({override:method=>method==='task.deployment.open'?{task:originalTask,conversation:originalChat}:undefined});
+ try{
+  await h.flush();await openOriginal(h);await h.flush();
+  const page=clusterRecord(h);assert.equal(page.id,preparedCluster.id);assert.equal(page.sourceId,foregroundSource);assert.equal(page.readOnly,false);
+  page.onOpenConnections({runId:preparedCluster.id});await h.flush();
+  const guide=h.find(n=>n.type==='./SshConnectionGuide');
+  assert.equal(guide.props.request.taskId,originalTask.id);assert.equal(guide.props.request.runId,preparedCluster.id);
+  await guide.props.onWorkerUpdate();await h.flush();assertOriginalServiceReview(h);
+  guide.props.onClose();await h.flush();
+  await h.find(n=>n.type==='./AgentTaskPage').props.onDeploy(originalTask.id);await h.flush();
+  h.find(n=>n.type==='./DeploymentPanel').props.onOpenConnections({taskId:originalTask.id,clusterId:'saved'});await h.flush();
+  assert.equal(h.find(n=>n.type==='./ClusterPage').props.selectedClusterId,'saved');assertReadOnlyActions(h);
+ }finally{h.unmount();}
+});
 
 test('explicit human End reaches the same owned worker after owner change while privacy stays locked until ACK',async()=>{const f=fixture();f.setOverride((_m,path)=>path.endsWith('/auth/plan')?{sessionId:'session',clusterId:'saved',version:1,status:'verified',authenticated:true}:undefined);const p=await f.plan();f.switch();let attempts=0;f.setOverride((_m,path,data)=>{if(path.endsWith('/finish')){attempts++;if(data.retain)throw Error('PRIVATE-cleanup-failure');return {status:'closed',authenticated:false};}});for(let i=0;i<2;i++)await assert.rejects(f.api.finish({...f.request(p),retain:false},f.event),/unconfirmed/);assert.deepEqual(f.calls.filter(c=>c.path?.endsWith('/finish')).map(c=>c.data.retain),[true,true]);assert(f.api.privacy().active);const result=await f.api.finish({...f.request(p),retain:false,end:true},f.event);assert.equal(result.status,'closed');assert.equal(attempts,3);assert.deepEqual(f.calls.filter(c=>c.path?.endsWith('/finish')).map(c=>c.data.retain),[true,true,false]);assert(!f.calls.some(c=>c.data&&Object.hasOwn(c.data,'end')));assert(f.api.privacy().active);f.api.closed(f.request(p),f.event);assert(!f.api.privacy().active);assert(!f.calls.some(c=>c.path?.endsWith('/input')||c.path?.endsWith('/start')));});
 test('passive cleanup after source change retains a prior verified connection without explicit End intent',async()=>{const f=fixture();f.setOverride((_m,path)=>path.endsWith('/auth/plan')?{sessionId:'session',status:'verified',authenticated:true}:undefined);const p=await f.plan();f.setSource({binding:{distribution:'Fixture',root:'/changed-source'}});await f.api.finish({...f.request(p),retain:false},f.event);assert.equal(f.calls.findLast(c=>c.path?.endsWith('/finish')).data.retain,true);assert(f.api.privacy().active);});
@@ -563,7 +737,7 @@ test('key-mode ClusterPage uses compact default-auth label and reserves 2FA expl
 });
 
 test('read-only ClusterRunPage preserves status and rejects stale submit or edit callbacks',async()=>{
- const h=clusterHarness({runPage:true});try{await h.flush();const submit=h.button('审阅完成，提交到集群').props.onClick;h.props.readOnly=true;h.render();await h.flush();assert.equal(h.button('审阅完成，提交到集群').props.disabled,true);submit();h.find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});await h.flush();assert(!h.calls.some(c=>['/api/cluster/submit','/api/cluster/revise'].includes(c.target)));assert.equal(h.find(n=>n.type==='textarea').props.readOnly,true);assert(h.calls.some(c=>c.target==='/api/cluster/observation'));assert(!h.calls.some(c=>c.target==='/api/cluster/status'));assert(h.text(h.find(n=>n.props?.['data-testid']==='run-readonly-observation')).includes('提交、续算'));}finally{h.unmount();}
+ const h=clusterHarness({runPage:true});try{await h.flush();const submit=h.button('审阅完成，提交到集群').props.onClick;h.props.readOnly=true;h.render();await h.flush();assert.equal(h.button('审阅完成，提交到集群').props.disabled,true);submit();assert.throws(()=>h.find(n=>n.type==='textarea'&&n.props['aria-label']==='运行参数'));assert(!h.calls.some(c=>['/api/cluster/submit','/api/cluster/revise'].includes(c.target)));assert.equal(h.find(n=>n.type==='input'&&n.props['aria-label']==='作业名称').props.disabled,true);assert(h.calls.some(c=>c.target==='/api/cluster/observation'));assert(!h.calls.some(c=>c.target==='/api/cluster/status'));assert(h.text(h.find(n=>n.props?.['data-testid']==='run-readonly-observation')).includes('提交、续算'));}finally{h.unmount();}
 });
 
 for(const status of ['succeeded','failed','cancelled'])test('an observed '+status+' cluster run stops periodic reads but allows a manual check with logs',async()=>{
@@ -691,33 +865,133 @@ test('an older worker uses its local job list, while a late unsupported-route er
  }finally{h.unmount();}
 });
 
+const restoreAction=h=>h.find(n=>n.type==='button'&&h.text(n)==='恢复原作业服务').props.onClick;
+const originalReference={connectionId:'hosted-login',profileId:originalWorker.profileId,profileVersion:originalWorker.profileVersion};
+const hostedResource={...originalReference,kind:'ssh',name:'Original service',serviceReady:true,serviceStatus:'ready'};
+const originalRead={method:'POST',target:'/api/cluster/observation',data:{run_id:preparedCluster.id},expectedSourceId:foregroundSource};
 for(const startsOnline of [false,true])test('App preserves original worker restoration '+(startsOnline?'with a retained cluster record':'before the first cluster read'),async()=>{
- const storage=memoryStorage();let online=startsOnline;
- const chat={id:'codex:cluster-owner',provider:'codex',threadId:'cluster-owner',taskId:'original-flow',projectId:'project'};
- const task={id:chat.taskId,provider:chat.provider,threadId:chat.threadId,artifacts:[{kind:'cluster-run',id:'prepared-run'}],deployment:{workerBinding:{kind:'ssh',version:2,profileId:'original-ssh',profileVersion:3,hostIdentity:{hostname:'fixture.invalid',uid:1000,machineId:'fixture'},root:'/original',runtime:'/runtime',runtimeId:'fixture-runtime'}}};
- const sourceId='a'.repeat(64);
- storage.setItem('studio.conversation',chat.id);storage.setItem('studio.section','cluster-run:prepared-run');
- const h=appWorkerHarness({storage,override:(method,data,standard)=>{
-  if(method==='conversation.list')return [chat];
-  if(method==='conversation.select')return chat;
-  if(method==='task.list')return [task];
-  if(method==='worker.status'||method==='worker.restore')return online?{status:'connected',taskId:task.id,conversationId:chat.id,sourceId,checkedAt:1}:{status:'disconnected',taskId:task.id,checkedAt:2};
-  return standard(method,data);
- }});
+ const {h,changeWorker}=ownedApp({online:startsOnline,managedResources:startsOnline?[{...hostedResource,connectionId:'unrelated-hosted-login'}]:[]});
  try{
-  await h.flush();
-  h.find(node=>node.type==='./Agent').props.onOpenOriginalRun('prepared-run');
+  await h.flush();assert.equal(h.storage.getItem('studio.section'),'agent-task:'+originalTask.id);
+  if(startsOnline){
+   await h.find(n=>n.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+   await h.find(n=>n.type==='./JobsPage').props.onOpen({key:'cluster:'+preparedCluster.id,location:'cluster',run:preparedCluster});
+  }else await openOriginal(h);
   await h.flush();
   if(startsOnline){
-   assert.equal(h.find(node=>node.type==='./ClusterRunPage').props.connected,true);
-   online=false;h.emit({method:'studio/workerConnected'});await h.flush();
-   const retained=h.find(node=>node.type==='./ClusterRunPage');
-   assert.equal(retained.props.connected,false);assert.equal(retained.props.sourceId,sourceId);
-  }else assert.throws(()=>h.find(node=>node.type==='./ClusterRunPage'));
-  h.find(node=>node.type==='button'&&h.text(node)==='恢复原作业服务').props.onClick();
-  await h.flush();
-  const edit=h.find(node=>node.type==='./ComputeConnectionChooser').props.initialEdit;
-   assert.equal(edit.profileId,'original-ssh');assert.equal(edit.profileVersion,3);assert.equal(edit.section,'service');
-  assert(!h.calls.some(call=>call.method==='worker.connect'||/\/(submit|cancel)$/.test(call.data?.target||'')));
+   const ready=clusterRecord(h),readyKey=h.find(n=>n.type==='./ClusterRunPage').key;assert.equal(ready.connected,true);
+   assert.deepEqual(detailReads(h),[]);
+   // Exercise the page's read port before dropping the foreground connection.
+   assert.deepEqual(await ready.readRun({kind:'cluster',operation:'observation',runId:preparedCluster.id}),preparedCluster);
+   changeWorker({connected:false});await h.flush();
+   const retained=clusterRecord(h);
+   assert.equal(retained.connected,false);assert.equal(retained.readOnly,true);assert.equal(retained.sourceId,foregroundSource);assert.equal(retained.id,preparedCluster.id);
+   assert.ok(readyKey);assert.equal(h.find(n=>n.type==='./ClusterRunPage').key,readyKey);
+    await openOriginal(h);await h.flush();assert.equal(h.find(n=>n.type==='./ClusterRunPage').key,readyKey);
+    await assert.rejects(ready.readRun({kind:'cluster',operation:'observation',runId:preparedCluster.id}),{message:'无法核对原作业记录。'});
+    assert.deepEqual(detailReads(h),[originalRead]);
+  }else{
+   assert.throws(()=>clusterRecord(h),/not found/);assert.deepEqual(detailReads(h),[]);
+  }
+  const restore=restoreAction(h);restore();await h.flush();assertOriginalServiceReview(h);assertReadOnlyActions(h);
+  if(!startsOnline){
+   // Even an online index with the same ID is not the saved source.
+   changeWorker({connected:true,nextSource:'f'.repeat(64)});await h.flush();
+   assert.throws(()=>clusterRecord(h),/not found/);assert.deepEqual(detailReads(h),[]);
+   changeWorker({connected:true,nextSource:foregroundSource});await h.flush();
+   const page=clusterRecord(h);assert.equal(page.sourceId,foregroundSource);assert.equal(page.connected,true);
+   const before=h.find(n=>n.type==='./ComputeConnectionChooser').props.initialEdit.nonce;
+   restore();await h.flush();assert.equal(h.find(n=>n.type==='./ComputeConnectionChooser').props.initialEdit.nonce,before);
+   assert.deepEqual(await page.readRun({kind:'cluster',operation:'observation',runId:preparedCluster.id}),preparedCluster);
+   assert.deepEqual(detailReads(h),[originalRead]);assertReadOnlyActions(h);
+  }
+ }finally{h.unmount();}
+});
+
+test('a same-ID index on another worker is not proof of an original job and triggers no run lookup',async()=>{
+ const replacement={...preparedCluster,name:'Other service same ID'},source='b'.repeat(64);
+ const {h}=ownedApp({source,index:()=>[replacement],observe:()=>assert.fail('The replacement job must not be read')});
+ try{
+  await h.flush();await openOriginal(h);await h.flush();
+  assert.deepEqual(detailReads(h),[]);assert.throws(()=>clusterRecord(h),/not found/);
+  assert.equal(h.storage.getItem('studio.section'),'agent-task:'+originalTask.id);assertReadOnlyActions(h);
+ }finally{h.unmount();}
+});
+
+test('a job ID without the original source stays in the original conversation without worker lookup',async()=>{
+ const {h}=ownedApp({task:{...originalTask,workerSourceId:undefined},index:()=>[preparedCluster]});
+ try{
+  await h.flush();const before=h.calls.length;
+  await openOriginal(h);await h.flush();
+  assert.equal(h.storage.getItem('studio.conversation'),originalChat.id);assert.equal(h.storage.getItem('studio.section'),'agent-task:'+originalTask.id);
+  assert.equal(h.calls.slice(before).some(c=>c.method==='worker.status'||c.method==='worker.restore'||c.method==='worker.request'),false);
+  assert.throws(()=>restoreAction(h),/not found/);assert.throws(()=>clusterRecord(h),/not found/);assertReadOnlyActions(h);
+ }finally{h.unmount();}
+});
+
+test('verified migration opens only the indexed alias for the actual prepared project as a read-only archive',async()=>{
+ const source='b'.repeat(64),migration_origin={source_id:'c'.repeat(64),root:originalWorker.root,...originalWorker.hostIdentity,run_id:preparedCluster.id,kind:preparedCluster.kind};
+ const archive={...preparedCluster,id:'migrated-'+'d'.repeat(64),status:'tracking_interrupted',directory:'/archive/job',migration_origin};
+ for(const mismatch of [null,'project','archive-provenance','original-worker']){
+  const reply=mismatch==='project'?{...archive,project_id:originalTask.deployment.config.projectId}:
+   mismatch==='original-worker'?{...archive,migration_origin:{...migration_origin,root:'/different-original'}}:archive;
+  const index=mismatch==='archive-provenance'?{...archive,migration_origin:{...migration_origin,source_id:'e'.repeat(64)}}:archive;
+  const {h}=ownedApp({source,index:()=>[preparedCluster,index],observe:data=>data.data.run_id===archive.id?archive:reply});
+  try{
+   await h.flush();await openOriginal(h);await h.flush();assert.deepEqual(detailReads(h),[originalRead]);
+   if(mismatch){assert.throws(()=>clusterRecord(h),/not found/);assert.equal(h.storage.getItem('studio.section'),'agent-task:'+originalTask.id);}
+   else{
+    const page=clusterRecord(h);assert.equal(page.id,archive.id);assert.equal(page.sourceId,source);assert.equal(page.readOnly,true);assert.equal(page.onOpenConnections,undefined);assert.equal(page.onOpenWorkflow,undefined);
+    assert.deepEqual(await page.readRun({kind:'cluster',operation:'observation',runId:archive.id}),archive);
+    assert.deepEqual(detailReads(h).at(-1),{...originalRead,data:{run_id:archive.id},expectedSourceId:source});
+    await assert.rejects(page.readRun({kind:'cluster',operation:'observation',runId:preparedCluster.id}),{message:'无法核对原作业记录。'});
+    assert.equal(detailReads(h).length,2);
+   }
+   assertReadOnlyActions(h);
+  }finally{h.unmount();}
+ }
+});
+
+test('late original replies and saved callbacks cannot reopen a job after navigation or a hosted generation change',async()=>{
+ const migration_origin={source_id:'c'.repeat(64),root:originalWorker.root,...originalWorker.hostIdentity,run_id:preparedCluster.id,kind:preparedCluster.kind};
+ const archive={...preparedCluster,id:'migrated-'+'d'.repeat(64),migration_origin},replacement='b'.repeat(64);
+ for(const change of ['conversation','generation']){
+  const pending=deferred(),hosted=change==='generation';let generation='first',detailStarted=false;
+  const {h}=ownedApp({online:!hosted,source:replacement,index:()=>[archive],managedResources:hosted?[hostedResource]:[],observe:()=>pending.promise,override:(method,data)=>{
+   if(method==='compute.managed.runRecords')return {sourceId:replacement,generation,serviceVersion:'current',local:[],cluster:[archive]};
+   if(method==='compute.managed.readRun'){
+    assert.deepEqual(data,{...originalReference,sourceId:replacement,generation:'first',runId:preparedCluster.id,kind:'cluster',operation:'observation',originalSourceId:foregroundSource});
+    detailStarted=true;return pending.promise;
+   }
+  }});
+  try{
+   await h.flush();
+   if(hosted){await h.find(n=>n.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();}
+   const old=h.find(n=>n.type==='./Agent').props.onOpenOriginalRun;
+   const opening=old(preparedCluster.id);await h.flush();
+   if(hosted)assert.equal(detailStarted,true);else assert.deepEqual(detailReads(h),[originalRead]);
+   if(hosted){generation='second';await h.find(n=>n.type==='./JobsPage').props.onRefresh();await h.flush();}
+   else{h.find(n=>n.type==='button'&&n.props?.className?.startsWith('conversation-item')&&h.text(n).includes(otherChat.name)).props.onClick();await h.flush();}
+   const before=h.calls.length;
+   pending.resolve(archive);await opening;await h.flush();await old(preparedCluster.id);await h.flush();
+   assert.equal(h.calls.length,before);assert.throws(()=>clusterRecord(h),/not found/);
+   assert.equal(h.storage.getItem('studio.conversation'),hosted?originalChat.id:otherChat.id);assertReadOnlyActions(h);
+  }finally{h.unmount();}
+ }
+});
+
+test('a verified original hosted job opens on its exact generation without a foreground worker',async()=>{
+ const generation='original-generation',reads=[];
+ const {h}=ownedApp({online:false,managedResources:[hostedResource],override:(method,data)=>{
+  if(method==='compute.managed.runRecords'){assert.deepEqual(data,originalReference);return {sourceId:foregroundSource,generation,serviceVersion:'current',local:[],cluster:[preparedCluster]};}
+  if(method==='compute.managed.readRun'){reads.push(data);return preparedCluster;}
+ }});
+ try{
+  await h.flush();await h.find(n=>n.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+  await openOriginal(h);await h.flush();const page=clusterRecord(h);
+  assert.deepEqual([page.id,page.sourceId,page.historyGeneration,page.connected,page.readOnly],[preparedCluster.id,foregroundSource,generation,true,true]);
+  assert.deepEqual(await page.readRun({kind:'cluster',operation:'observation',runId:preparedCluster.id}),preparedCluster);
+  assert.deepEqual(reads,[{...originalReference,sourceId:foregroundSource,generation,runId:preparedCluster.id,kind:'cluster',operation:'observation'}]);
+  assert.deepEqual(detailReads(h),[]);assertReadOnlyActions(h);
  }finally{h.unmount();}
 });

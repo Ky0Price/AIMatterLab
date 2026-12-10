@@ -10,6 +10,7 @@ import {createRequire} from 'node:module';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createChatAttachments} from '../../agent/sessions/chat-attachments.mjs';
 import {chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
+import {directionData,roadmapDirectionInstructions,readRoadmapDirection} from '../../agent/sessions/roadmap-direction.mjs';
 
 test('reading interrupted API history resolves orphaned tool indicators without dispatching a turn',async t=>{
  const {bridge,catalog,calls}=await fixture(t);
@@ -24,6 +25,44 @@ test('reading interrupted API history resolves orphaned tool indicators without 
  assert.equal(catalog.get('api-dsh-history',thread.id).turns[0].items[0].status,'inProgress');assert(!bridge.sessions.has(thread.id));
  await bridge.request('thread/resume',{threadId:thread.id});
  assert.equal(catalog.get('api-dsh-history',thread.id).turns[0].items[0].status,'unknown');assert.equal(calls.length,before);
+});
+
+test('real DSH one-shot wire uses the active profile, no tool schema, no history and no session prompt',{timeout:60000},async t=>{
+ const first=Promise.withResolvers(),original='  Submit this existing graph, using its saved settings.  ',data=directionData(original,true);
+ const json=JSON.stringify({direction:'submit_original_existing_graph',allocation_evidence:[]});
+ let mainResponse;
+ const end=(res,model,text)=>{
+  const chunk=(delta,reason)=>'data: '+JSON.stringify({id:'direction-fixture',object:'chat.completion.chunk',created:0,model,
+   choices:[{index:0,delta,finish_reason:reason}],...reason?{usage:{prompt_tokens:20,completion_tokens:20,total_tokens:40}}:{}})+'\n\n';
+  res.writeHead(200,{'content-type':'text/event-stream'});res.end(chunk({role:'assistant',content:text},null)+chunk({},'stop')+'data: [DONE]\n\n');
+ };
+ const f=await fixture(t,{provider:'compatible',wireHandler(req,res,body){
+  if(req.url!=='/v1/chat/completions')return false;
+  if(body.messages.some(message=>message.content===roadmapDirectionInstructions)){end(res,body.model,json);return true;}
+  if(mainResponse){res.writeHead(500);res.end('{}');return true;}
+  mainResponse=()=>end(res,body.model,'Main conversation fixture');first.resolve();return true;
+ }});
+ const b=f.bridge,key=apiModelKey('fixture-a','model-a');await b.start();
+ const {thread}=await b.request('thread/start',{model:key});
+ const activeTurn=completion(b);activeTurn.catch(()=>{});
+ const delivered=b.request('turn/start',{threadId:thread.id,model:key,effort:'high',input:[{type:'text',text:'PRIVATE MAIN CONTEXT'}, {type:'text',text:'PRIVATE ADDITIONAL BLOCK'}]});delivered.catch(()=>{});
+ await Promise.race([first.promise,delivered.then(()=>first.promise)]);
+ try{
+  const active=b.activeTurns.get(thread.id),route=b.captureRoadmapDirection(thread.id,active.turn.id,()=>{});assert(route);
+  const output=await route.run(data,{signal:AbortSignal.timeout(10000),assertCurrent:route.assertCurrent});
+  assert.equal(readRoadmapDirection(output,original,true).state,'interpreted');
+  const [normal,independent]=f.calls;assert.equal(f.calls.length,2);assert.equal(independent.url,normal.url);
+  assert.equal(independent.authorization,normal.authorization);assert.equal(independent.body.model,'model-a');
+  assert.equal(independent.body.reasoning_effort,'high');assert.equal(independent.body.max_tokens??independent.body.max_completion_tokens,1536);
+  assert.equal(independent.body.tools,undefined);assert.equal(independent.body.tool_choice,undefined);
+  assert.equal(independent.body.messages.length,2);
+  assert(['system','developer'].includes(independent.body.messages[0].role));
+  assert.equal(independent.body.messages[0].content,roadmapDirectionInstructions);
+  assert.deepEqual(independent.body.messages[1],{role:'user',content:data});
+ }finally{mainResponse?.();}
+ await delivered;assert.equal((await activeTurn).status,'completed');
+ const {thread:history}=await b.request('thread/read',{threadId:thread.id});assert.equal(history.turns.length,1);
+ assert(!JSON.stringify(history).includes(json));assert(!JSON.stringify(history).includes(original));
 });
 
 test('keyless loopback API completes a real DSH turn without storing a fabricated credential',{timeout:60000},async t=>{
@@ -110,7 +149,7 @@ for(const provider of ['qwen','compatible'])test(provider+' sends the current pe
  }
 });
 function completion(bridge){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{bridge.off('event',listener);reject(Error('Model fixture did not complete'));},25000),listener=event=>{if(event.method==='turn/completed'){clearTimeout(timer);bridge.off('event',listener);resolve(event.params.turn);}};bridge.on('event',listener);});}
-async function fixture(t,{api='openai-completions',models,tool=false,ask=false,provider='qwen',apiKey='synthetic-api-key'}={}){const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-api-model-')),records=new Map(),keys=new Map(),calls=[],children=[];const catalog={get:(k,id)=>records.get(k+':'+id)||null,put:(k,id,v)=>{records.set(k+':'+id,structuredClone(v));return v;},list:k=>[...records].filter(([id])=>id.startsWith(k+':')).map(([,v])=>v),remove:(k,id)=>records.delete(k+':'+id)},vault={get:id=>keys.get(id),put:(id,v)=>keys.set(id,v),remove:id=>keys.delete(id)},store=new ModelProfileStore({catalog,vault});const server=createServer(async(req,res)=>{let raw='';for await(const part of req)raw+=part;const body=JSON.parse(raw||'{}');calls.push({url:req.url,body,authorization:req.headers.authorization});
+async function fixture(t,{api='openai-completions',models,tool=false,ask=false,provider='qwen',apiKey='synthetic-api-key',wireHandler}={}){const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-api-model-')),records=new Map(),keys=new Map(),calls=[],children=[];const catalog={get:(k,id)=>records.get(k+':'+id)||null,put:(k,id,v)=>{records.set(k+':'+id,structuredClone(v));return v;},list:k=>[...records].filter(([id])=>id.startsWith(k+':')).map(([,v])=>v),remove:(k,id)=>records.delete(k+':'+id)},vault={get:id=>keys.get(id),put:(id,v)=>keys.set(id,v),remove:id=>keys.delete(id)},store=new ModelProfileStore({catalog,vault});const server=createServer(async(req,res)=>{let raw='';for await(const part of req)raw+=part;const body=JSON.parse(raw||'{}');calls.push({url:req.url,body,authorization:req.headers.authorization});if(wireHandler?.(req,res,body))return;
 if(req.url==='/providers/qwen/mcp'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({jsonrpc:'2.0',id:body.id,result:body.method==='tools/list'?{tools:[{name:'run_status',description:'Read fixture status',inputSchema:{type:'object',properties:{id:{type:'string'}}}},{name:'submit_run',inputSchema:{type:'object'}}]}:{content:[{type:'text',text:'{"status":"fixture-only"}'}]}}));return;}
 if(req.url==='/v1/messages?beta=true'){const message={id:'fixture-message',type:'message',role:'assistant',model:body.model,content:[],stop_reason:null,usage:{input_tokens:10,output_tokens:0}},events=[{type:'message_start',message},{type:'content_block_start',index:0,content_block:{type:'text',text:''}},{type:'content_block_delta',index:0,delta:{type:'text_delta',text:'Verified messages protocol'}},{type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:3}},{type:'message_stop'}];res.writeHead(200,{'content-type':'text/event-stream'});res.end(events.map(event=>'event: '+event.type+'\ndata: '+JSON.stringify(event)+'\n\n').join(''));return;}
 if(req.url==='/v1/responses'){const item={id:'fixture-message',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'Verified responses protocol',annotations:[]}]},response={id:'fixture-response',object:'response',model:body.model,status:'completed',output:[item],usage:{input_tokens:10,output_tokens:3,total_tokens:13}},events=[{type:'response.created',response:{...response,status:'in_progress',output:[]}},{type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress',content:[]}},{type:'response.content_part.added',output_index:0,content_index:0,item_id:item.id,part:{type:'output_text',text:'',annotations:[]}},{type:'response.output_text.delta',output_index:0,content_index:0,item_id:item.id,delta:'Verified responses protocol'},{type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}];res.writeHead(200,{'content-type':'text/event-stream'});res.end(events.map(event=>'event: '+event.type+'\ndata: '+JSON.stringify(event)+'\n\n').join(''));return;}

@@ -821,33 +821,71 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 self.assertEqual(FakeSSH.calls, [])
 
     def test_421e0c27_bootstrap_starts_the_verified_runtime_instead_of_inheriting_login_directory(self):
+        from studio_worker.infrastructure.job_compatibility import CONTROLLER_LOCK_FD, UPGRADE_REVIEW_ENV
+        from studio_worker.workspace.service_authority import controller_argv
+
         source = Path(__file__).resolve().parents[1] / 'bootstrap.py'
-        syntax = ast.parse(source.read_text(encoding='utf-8'))
-        calls = [node for node in ast.walk(syntax) if isinstance(node, ast.Expr) and
-                 isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) and
-                 isinstance(node.value.func.value, ast.Name) and node.value.func.value.id == 'subprocess' and node.value.func.attr == 'Popen']
-        self.assertEqual(len(calls), 1)
-        launch = compile(ast.Module(body=calls, type_ignores=[]), str(source), 'exec')
+        syntax = ast.parse(source.read_text(encoding='utf-8'), filename=str(source))
+        # Load the launcher definition, never bootstrap's top-level startup.
+        definitions = [node for node in syntax.body
+                       if isinstance(node, ast.FunctionDef) and node.name == 'start_controller']
+        self.assertEqual(len(definitions), 1)
+        launch = compile(ast.Module(body=definitions, type_ignores=[]), str(source), 'exec')
+        executable = '/fixture/bin/python3'
         for seed, index, rng in generated():
-            with self.subTest(seed=seed, case=index):
-                expected = f'/fixture/releases/{rng.randint(1, 9000)}/trusted-runtime-{index}'
-                original = f'/fixture/other-checkout-{index}'
-                root = f'/fixture/jobs-{index}'
-                port = rng.randint(1024, 65535)
-                observed = []
+            runtime = Path(f'/fixture/releases/{rng.randint(1, 9000)}/trusted-runtime-{index}')
+            login = Path(f'/fixture/other-checkout-{index}')
+            root = Path(f'/fixture/job state-{index}')
+            port = rng.randint(1024, 65535)
+            lock_fd, listener_fd = rng.sample(range(10, 128), 2)
+            listener = SimpleNamespace(fileno=lambda: listener_fd)
+            marker = f'case-{index}'
+            inherited = {'PYTHONPATH': str(login), 'FIXTURE_MARKER': marker, UPGRADE_REVIEW_ENV: 'stale-review',
+                         CONTROLLER_LOCK_FD: '3', 'STUDIO_SSH_LISTENER_FD': '4'}
+            for protected, with_listener in ((False, False), (True, False), (True, True)):
+                with self.subTest(seed=seed, case=index, protected=protected, listener=with_listener):
+                    observed = []
+                    log, process = object(), object()
 
-                def popen(argv, *, cwd=original, **options):
-                    observed.append((argv, cwd, options))
+                    def popen(argv, *, cwd=login, **options):
+                        observed.append((argv, cwd, options))
+                        return process
 
-                env = {'PYTHONPATH': expected, 'STUDIO_REQUIRE_TOOL_DECLARATIONS': '0'}
-                exec(launch, {'sys': sys, 'args': SimpleNamespace(port=port), 'root': root,
-                              'expected_runtime': expected, 'env': env, 'log': object(),
-                              'subprocess': SimpleNamespace(Popen=popen, DEVNULL=-3)})
-                command, directory, options = observed.pop()
-                self.assertEqual(directory, expected)
-                self.assertEqual(command, [sys.executable, '-m', 'studio_worker.server', '--root', root, '--port', str(port)])
-                self.assertEqual(options['env'], env)
-                self.assertTrue(options['start_new_session'])
+                    environ = inherited.copy()
+                    namespace = {'os': SimpleNamespace(environ=environ), 'sys': SimpleNamespace(executable=executable),
+                                 'subprocess': SimpleNamespace(Popen=popen, DEVNULL=subprocess.DEVNULL),
+                                 'controller_argv': controller_argv, 'args': SimpleNamespace(port=port), 'root': root,
+                                 'CONTROLLER_LOCK_FD': CONTROLLER_LOCK_FD, 'UPGRADE_REVIEW_ENV': UPGRADE_REVIEW_ENV}
+                    exec(launch, namespace)
+                    kwargs = {'lock_fd': lock_fd, 'protected': True} if protected else {}
+                    if with_listener:
+                        kwargs['listener'] = listener
+                    result = namespace['start_controller'](runtime, log, **kwargs)
+
+                    self.assertEqual(len(observed), 1)
+                    self.assertIs(result, process)
+                    command, directory, options = observed[0]
+                    expected_argv = [executable, '-m', 'studio_worker.server', '--root', str(root), '--port', str(port)]
+                    expected_env = {'PYTHONPATH': str(runtime), 'STUDIO_REQUIRE_TOOL_DECLARATIONS': '0',
+                                    'FIXTURE_MARKER': marker}
+                    expected_fds = []
+                    if protected:
+                        expected_argv.append('--ssh-authority-v2')
+                        expected_env[CONTROLLER_LOCK_FD] = str(lock_fd)
+                        expected_fds.append(lock_fd)
+                    if with_listener:
+                        expected_env['STUDIO_SSH_LISTENER_FD'] = str(listener_fd)
+                        expected_fds.append(listener_fd)
+                    self.assertEqual(command, expected_argv)
+                    self.assertEqual(str(directory), str(runtime))
+                    self.assertEqual(options['env'], expected_env)
+                    self.assertEqual(environ, inherited)
+                    self.assertCountEqual(options.get('pass_fds', ()), expected_fds)
+                    self.assertTrue(options.get('close_fds', True))
+                    self.assertEqual(options['stdin'], subprocess.DEVNULL)
+                    self.assertIs(options['stdout'], log)
+                    self.assertIs(options['stderr'], log)
+                    self.assertTrue(options['start_new_session'])
 
     def test_d0e1fca2_legacy_prose_blockers_are_distinct_from_typed_parameter_keys(self):
         for seed, index, rng in generated():

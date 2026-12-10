@@ -17,6 +17,8 @@ import {resourceSessionWorkspaceTool} from '../backend/main/workspace/resource-w
 import {ProjectSkills} from '../agent/skills/project-skills.mjs';
 import {softwareDocDefinitions} from '../backend/main/tools/public-software-docs.mjs';
 import {userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
+import {chatWorkflowDraftTool, conversationDraftTool} from '../backend/main/workspace/workflow-draft-tool.mjs';
+import {roadmapSubmissionTools} from '../contracts/agent/managed-compute-capabilities.mjs';
 
 const documentedControls = [
   ['studio-compute-workflow/SKILL.md', 'frontend/features/terminal/SshConnectionPanel.tsx', ['登录完成，交由 AIMatterLab 管理','交由 AIMatterLab 管理']],
@@ -89,10 +91,11 @@ export function checkSkillContracts({projectDir, map, documents}) {
   const workerTable = /^TOOL_ROUTES = \{([\s\S]*?)^\}/m.exec(read('backend/worker/studio_worker/transport/mcp.py'));
   assert(workerTable, 'Worker MCP tool registry changed');
   const workerNames = [...workerTable[1].matchAll(/["']([a-z][a-z0-9_]*)["']\s*:\s*\(\s*["'](?:GET|POST)["']/g)].map(match => match[1]);
-  const desktopNames = [...MaterialsProject.prototype.tools(), baseWorkspaceTool, copyProjectInputsTool, ...workflowInputSourceTools, currentPairTool].map(tool => tool.name);
+  const desktopNames = [...MaterialsProject.prototype.tools(), baseWorkspaceTool, copyProjectInputsTool, ...workflowInputSourceTools, currentPairTool, conversationDraftTool].map(tool => tool.name);
   for (const match of read('desktop/main.mjs').matchAll(/const\s+(?:proposalTool|privateReader)\s*=\s*\{\s*name\s*:\s*["']([^"']+)["']/g)) desktopNames.push(match[1]);
   const knownTools = new Set([...workerNames, ...desktopNames].filter(name => Object.hasOwn(SCIENTIFIC_TOOL_ACCESS, name)));
-  for (const tool of [...managedTools,...createResourceToolController({}).tools(),resourceSessionWorkspaceTool,...ProjectSkills.prototype.tools(),...softwareDocDefinitions,userInterfaceGuideDefinition]) knownTools.add(tool.name);
+  // Desktop-owned first save and managed graph receipts are not worker MCP routes.
+  for (const tool of [chatWorkflowDraftTool,...roadmapSubmissionTools,...managedTools,...createResourceToolController({}).tools(),resourceSessionWorkspaceTool,...ProjectSkills.prototype.tools(),...softwareDocDefinitions,userInterfaceGuideDefinition]) knownTools.add(tool.name);
   const routes = new Map(map.functions.map(route => [route.id, route]));
   for (const route of routes.values()) {
     checkProductName([route.title, route.status, route.adaptation].join(' '), route.id);

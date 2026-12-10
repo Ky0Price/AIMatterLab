@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import * as taskWorkerBinding from '../../contracts/compute/task-worker-binding.mjs';
+import {preparedProjectId} from '../../contracts/compute/deployment.mjs';
 import * as shell from '../../frontend/app/workspace-shell.mjs';
 import * as navigation from '../../frontend/app/workspace-navigation.mjs';
 import * as projectFollow from '../../frontend/app/project-follow.mjs';
@@ -44,9 +45,9 @@ const guideProgressCompiled=ts.transpileModule(fs.readFileSync(new URL('../../fr
 const reviewSource=ts.createSourceFile('RunReview.tsx',fs.readFileSync(new URL('../../frontend/features/runs/RunReview.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const taskModuleSource=reviewSource.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='taskModule').getText(reviewSource).replace(/^export /,'');
 const taskModule=new Function('t',ts.transpileModule(taskModuleSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+'; return taskModule;')(value=>value);
-const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/studio.ts','frontend/features/ui-customization/useFrontendFsm.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
+const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/deployment-client.ts','frontend/api/studio.ts','frontend/features/ui-customization/useFrontendFsm.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
 // App tests explicitly acknowledge the child guide result; no automatic completion.
-export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[],historyEnabled=false,confirm=async()=>true}={}){
+export function appWorkerHarness({override,storage=memoryStorage(),width=1440,workerSource,managedResources=[],managedConversations=[],historyEnabled=false,confirm=async()=>true}={}){
  const hooks=[],pending=[],listeners=[],calls=[],settings={distribution:'Saved Ubuntu',workerRoot:'~/saved',workerPort:8767,theme:'dark',skillRoots:[]};let cursor=0,dirty=false,tree,disposed=false;
  const notifications=[],conversationActivity=[];
  const toast={show:options=>notifications.push(options),dismiss:()=>{}};
@@ -62,8 +63,8 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(method==='state')return {settings};
   if(method==='frontendFsm.read')return {revision:0,baseRevision:'source-fixture',previousBaseRevision:null,catalog:{nodes:[],actions:[],placements:[],buttons:[],draft:null},buttons:[],nodes:[],edges:[],issues:[]};
   if(['conversation.list','conversation.groups','task.list','workflow.list'].includes(method))return [];
-  if(method==='worker.status')return {status:'connected',checkedAt:1};
-  if(method==='worker.restore')return {status:'connected',...data,checkedAt:1};
+  if(method==='worker.status')return {status:'connected',checkedAt:1,...workerSource};
+  if(method==='worker.restore')return {status:'connected',...data,checkedAt:1,...workerSource};
   if(method==='conversation.select'&&data?.new===true)return {fresh:true};
   if(['compute.managed.refresh','diagnostics.frontendError'].includes(method))return {};
   if(method==='settings')return {...settings,...data};
@@ -83,7 +84,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
    if(file==='frontend/features/ui-customization/useFrontendFsm.ts'&&name==='../../api/operation-diagnostics')return operationDiagnostics;
    if(file==='frontend/features/ui-customization/useFrontendFsm.ts'&&name==='../../ui/i18n')return {t:value=>value};
    if(file==='frontend/features/workflows/useToolWorkflowNavigation.ts'&&name==='../../api/tool-workflows')return loadNavigation('frontend/api/tool-workflows.ts');
-   if(['frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts'].includes(file)&&name==='./studio')return loadNavigation('frontend/api/studio.ts');
+   if(['frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/deployment-client.ts'].includes(file)&&name==='./studio')return loadNavigation('frontend/api/studio.ts');
    throw Error('Unexpected workflow-navigation dependency '+file+': '+name);
   },module,module.exports,window,{randomUUID});return module.exports;
  }
@@ -111,17 +112,22 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='./project-follow.mjs')return projectFollow;
   if(name==='../features/onboarding/cluster-guide-progress')return guideProgress.exports;
   if(name==='../../contracts/compute/task-worker-binding.mjs')return taskWorkerBinding;
+  if(name==='../../contracts/compute/deployment.mjs')return {preparedProjectId};
   if(name==='../ui/lazy-panel')return {lazyPanel:(name)=>'./'+name};
   if(name==='../features/workflows/task-drafts')return {clearTaskDrafts:id=>calls.push({method:'fixture.clearTaskDrafts',data:{id}})};
   if(name==='./ssh-guide-queue.mjs')return sshGuideQueue;
   if(name==='../features/runs/selected-service-records.mjs')return selectedServiceRecords;
   if(name==='react')return {useState,useRef,useEffect,useLayoutEffect,useMemo};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
+  if(name==='../api/deployment-client')return loadNavigation('frontend/api/deployment-client.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>historyEnabled,conversationHistory:{archive:data=>invoke('conversation.history.archive',data)}};
   if(name==='../features/conversations/ConversationRow')return {default:conversationRow};
    if(name==='../features/conversations/deletion-controls')return deletionControls;
   if(name==='react/jsx-runtime'){
-   const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):type===conversationRow?conversationRow(props):fixtureStateNode(type,props);
+   const jsx=(type,props,key)=>{
+     const node=type===fixtureDisclosure?fixtureDisclosure(props):type===conversationRow?conversationRow(props):fixtureStateNode(type,props);
+     return node&&key!==undefined?{...node,key}:node;
+    };
    return {jsx,jsxs:jsx,Fragment:'fragment'};
   }
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};

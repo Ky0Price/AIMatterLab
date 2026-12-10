@@ -6,7 +6,7 @@ export interface UpdateState {
   currentVersion: string;
   sequence: number;
   announcement?: UpdateAnnouncement;
-  workerCompatibility?: string;
+  desktopCompatibility?: {zh:string;en:string}[];
   version?: string;
   mode?: 'app'|'delta'|'full';
   bytes?: number;

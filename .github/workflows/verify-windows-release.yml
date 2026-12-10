@@ -1,0 +1,55 @@
+name: Verify published Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: Published older stable version (no v prefix)
+        required: true
+        type: string
+        default: '0.3.7'
+      to_version:
+        description: Published latest stable version (no v prefix)
+        required: true
+        type: string
+        default: '0.3.9'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'tensor4627/AIMatterLab' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Each matrix entry gets a separate disposable hosted VM, including its own registry and shortcuts.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [fresh, upgrade, in-app]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check offline verifier guards
+        run: node --test tests/integration/published-windows-workspace.test.mjs
+      - name: Verify the published release by the selected route
+        id: verify
+        shell: pwsh
+        env:
+          VERIFY_CASE: ${{ matrix.case }}
+          FROM_VERSION: ${{ inputs.from_version }}
+          TO_VERSION: ${{ inputs.to_version }}
+        run: node scripts/verify-published-windows-workspace.mjs "$env:VERIFY_CASE" "$env:FROM_VERSION" "$env:TO_VERSION"
+      - name: Keep verification evidence (no binaries or user profile)
+        if: always() && steps.verify.outputs.evidence != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release-${{ matrix.case }}
+          path: ${{ steps.verify.outputs.evidence }}
+          if-no-files-found: error
+          retention-days: 14

@@ -1,6 +1,9 @@
 import schema from './roadmap.schema.json' with {type:'json'};
 import {normalizeInlineSchema} from '../tools/tool-package.mjs';
-import {fieldPath} from './task-fields.mjs';
+import {engineContracts} from '../tools/engine-contracts.mjs';
+import {deploymentField} from '../compute/deployment.mjs';
+import {fieldPath,isWorkflowReferenceKey} from './task-fields.mjs';
+import {workflowInputPathKey} from './task-input-fields.mjs';
 
 function unique(values,where){
  if(new Set(values).size!==values.length)throw Error('Duplicate roadmap '+where);
@@ -58,11 +61,143 @@ function indexRoadmap(plan){
  return {initial,producer,byStep,depths};
 }
 
+const primaryKeys={note:['text'],resource:['step_id','resource_id'],field:['step_id','field'],native:['step_id','port','row_id','stage']};
+
+function validateDisplayGroups(groups,byStep,initial){
+ unique(groups.map(group=>group.id),'display group');
+ for(const group of groups){
+  const members=new Set(group.members);
+  unique(group.members,'display group member on '+group.id);
+  for(const id of members)if(!byStep.has(id))throw Error('Unknown roadmap display group member '+id);
+  for(const entry of group.primary||[]){
+   // The shared inline normalizer checks property types, not conditional schemas.
+   const keys=primaryKeys[entry.kind];
+   if(Object.keys(entry).length!==keys.length+2||keys.some(key=>!Object.hasOwn(entry,key)))throw Error('Invalid roadmap display group summary on '+group.id);
+   if(entry.kind==='note')continue;
+   if(!members.has(entry.step_id))throw Error('Roadmap display summary must reference a member invocation');
+   const step=byStep.get(entry.step_id);
+   if(entry.kind==='field')fieldPath(entry.field);
+   else if(entry.kind==='native'){
+     if(!step.inputs.some(binding=>binding.port===entry.port&&initial.has(binding.resource)))throw Error('Roadmap native display summary needs an initial input port on the referenced member');
+    }else if(![...step.inputs,...step.outputs].some(port=>port.resource===entry.resource_id))throw Error('Roadmap display resource must be on the referenced member');
+  }
+ }
+}
+
 export function validateRoadmap(value){
  if(new TextEncoder().encode(JSON.stringify(value)).length>131072)throw Error('Roadmap exceeds 128 KiB');
  const plan=normalizeInlineSchema(value,schema,'roadmap');
- indexRoadmap(plan);
+ const {byStep,initial}=indexRoadmap(plan);
+ if(plan.display_groups)validateDisplayGroups(plan.display_groups,byStep,initial);
  return plan;
+}
+
+/** Neither worker plans nor execution/review identity should include display groups. */
+export function executionRoadmap(plan){
+ if(!plan||!Object.hasOwn(plan,'display_groups'))return plan;
+ const {display_groups,...graph}=plan;
+ return graph;
+}
+
+const overlaps=(left,right)=>left===right||left.startsWith(right+'.')||right.startsWith(left+'.');
+const legacyDisplayFieldTypes=new Set(['number','integer','boolean']);
+const extendedDisplayFieldTypes=new Set([...legacyDisplayFieldTypes,'text','multiline','select']);
+// Matches the legacy top-level parameters consumed by the worker GPUMD roadmap adapter.
+const legacyMdFields=['steps','n_steps','time_step_fs','timestep_fs','temperature','temperature_K','temperature_k','ensemble','duration_ps','md'];
+
+function displayFieldType(plan,step,entry,task,formFields){
+ const key=entry.field;
+ if(!step?.parameter_field||!key.startsWith(step.parameter_field+'.'))return;
+ const matching=formFields.filter(control=>control.field.key===key);
+ if(matching.length!==1||matching[0].id!==step.id)return;
+ const {field,tool}=matching[0];
+  if(tool&&tool!==step.tool)return; // The form must describe this invocation's tool.
+ // A registered tool group may pin the same control independently of the form.
+ if(!extendedDisplayFieldTypes.has(field.type)||field.reference_only||deploymentField(key)||isWorkflowReferenceKey(key)||plan.tool_group)return;
+  if(field.type==='select'&&(!Array.isArray(field.options)||!field.options.some(option=>typeof option==='string'&&option)||
+     field.options.some(option=>typeof option!=='string')))return;
+ if(['engine','files','composition','native_input_copies'].some(path=>overlaps(key,path))||
+    plan.resources.some(resource=>resource.field&&overlaps(key,resource.field))||
+    formFields.some(control=>control.field!==field&&overlaps(key,control.field.key))||
+    task.authoring?.compositionAuthority?.fields?.some(control=>overlaps(key,control.key))||
+    // Implicit GPUMD invocations also consume legacy top-level controls.
+    plan.steps.some(other=>other.id!==step.id&&(other.parameter_field?overlaps(key,other.parameter_field):other.tool==='gpumd.md'&&legacyMdFields.some(path=>overlaps(key,path)))))return;
+ // Do not offer a shortcut that could fan out through the normal task alias editor.
+ const aliases=engineContracts.engines[task.parameters?.engine]?.aliases||{};
+ if(Object.entries(aliases).some(([path,alternatives])=>[path,...alternatives].some(alias=>overlaps(key,alias))))return;
+ let value=task.parameters??{};
+ const parts=fieldPath(key);
+ for(const [i,part] of parts.entries()){
+  if(!value||typeof value!=='object'||Array.isArray(value))return;
+  if(i<parts.length-1&&Object.hasOwn(value,parts.slice(i).join('.')))return; // literal dotted keys are not field paths
+  if(!Object.hasOwn(value,part))return i===parts.length-1?field.type:undefined;
+  value=value[part];
+ }
+ if(value==null||value==='')return field.type;
+  if(field.type==='boolean'?typeof value==='boolean':
+     field.type==='number'?Number.isFinite(value):field.type==='integer'?Number.isInteger(value):
+     typeof value==='string'&&(field.type!=='select'||field.options.includes(value)))return field.type;
+}
+
+function displayNative(plan,step,group,entry,task,options){
+ const {kind,label,step_id,port,row_id,stage}=entry;
+  const source={step_id,port,row_id,stage};
+ const unavailable={kind,label,editable:false,source};
+  // The authored locator contains no file identity or edit capability. Only a
+  // current observation from the existing desktop native read can enrich it.
+  if(!group.members.includes(step_id)||!step)return unavailable;
+  const inputs=step.inputs.filter(binding=>binding.port===port);
+  if(inputs.length!==1)return unavailable;
+  const resourceId=inputs[0].resource;
+  if(!plan.inputs.includes(resourceId)||plan.steps.some(node=>node.outputs.some(binding=>binding.resource===resourceId)))return unavailable;
+  const observation=options.native;
+   if(!observation?.taskId||!Number.isSafeInteger(observation.parameterRevision))return unavailable;
+  const receipt=observation.receipts.get(step_id);
+  if(receipt?.status!=='ready'||receipt.taskId!==observation.taskId||receipt.stepId!==step_id||
+     receipt.parameterRevision!==observation.parameterRevision)return unavailable;
+  const resources=plan.resources.filter(resource=>resource.id===resourceId);
+   if(resources.length!==1)return unavailable;
+   const {value,ambiguous}=resolveRoadmapInput(task.parameters??{},resources[0]);
+   const current=Array.isArray(value)&&value.length===1?value[0]:value;
+   if(ambiguous||typeof current!=='string'||workflowInputPathKey(current)!==receipt.source?.path)return unavailable;
+   const {projection}=receipt, origin=projection?.source;
+  if(!projection?.supported||projection.engine!==step.tool||!projection.sourceRead||!projection.sourceComplete||origin?.kind!=='native'||
+     origin.port!==port||origin.resourceId!==resourceId||!receipt.source?.path||receipt.source.path!==origin.path)return unavailable;
+  const matches=projection.sections.flatMap(section=>section.rows.filter(row=>row.id===row_id&&row.stage===stage));
+  if(matches.length!==1)return unavailable;
+  const [row]=matches;
+  const native=row.source;
+  if(native?.kind!=='native'||native.port!==port||native.resourceId!==resourceId||native.path!==origin.path||
+     !Number.isSafeInteger(native.line)||native.line<1||row.status==='unknown')return unavailable;
+  // Either use the exact row's existing editor (including its slots) or show
+  // the current authorized row read-only. Do not reinterpret a native operand.
+  const editable=!receipt.readOnlyReason&&(row.status==='known'||row.status==='omitted')&&
+     !!(row.edit?.key||row.slots?.some(slot=>(slot.status==='known'||slot.status==='omitted')&&slot.edit?.key));
+  return {kind,label,editable,source,row};
+}
+
+/** Resolve against saved form declarations and optional current native-read receipts. No file reads or grants. */
+export function projectRoadmapDisplayGroups(plan,task={},options={}){
+ if(!plan?.display_groups?.length)return [];
+ const byStep=new Map(plan.steps.map(step=>[step.id,step]));
+ const fields=(task.steps||[]).flatMap(step=>(step?.fields||[]).map(field=>({id:step.id,tool:step.tool,field})));
+ return plan.display_groups.map(group=>({id:group.id,label:group.label,members:[...group.members],primary:(group.primary||[]).map(entry=>{
+  if(entry.kind==='native'){
+   const step=byStep.get(entry.step_id);
+    if(options.extended)return displayNative(plan,step,group,entry,task,options);
+    // Existing consumers understand resource summaries. Preserve the native
+    // locator as optional metadata, with no native value or write authority.
+    const input=step?.inputs.find(binding=>binding.port===entry.port);
+    return input?{kind:'resource',label:entry.label,step_id:entry.step_id,resource_id:input.resource,editable:false,
+     native_target:{step_id:entry.step_id,port:entry.port,row_id:entry.row_id,stage:entry.stage}}:
+     {kind:'note',label:entry.label,text:'Native input source unavailable',editable:false};
+   }
+   if(entry.kind!=='field')return {...entry,editable:false};
+  const {step_id,field,kind,label}=entry;
+  let field_type=displayFieldType(plan,byStep.get(step_id),entry,task,fields);
+   if(!options.extended&&!legacyDisplayFieldTypes.has(field_type))field_type=undefined;
+  return field_type?{kind,label,step_id,field,field_type,editable:true}:{kind,label,editable:false,source:{step_id,field}};
+ })}));
 }
 
 export function roadmapComponents(step){

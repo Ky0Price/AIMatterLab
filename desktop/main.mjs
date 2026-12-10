@@ -62,6 +62,7 @@ import {createWorkflowInputSources,workflowInputSourceTools} from '../backend/ma
 import {createSshConnection,installSshPrivacyLifecycle,requiresCurrentSshWorker,requireCurrentSshWorker,sshTaskSource,assertSshSource} from "../backend/main/compute/ssh-connection.mjs";
 import {createWorkbenchImageExporter} from "./platform/workbench-image.mjs";
 import {registerWorkspaceTaskRoutes} from '../backend/main/workspace/routes.mjs';
+import {taskOperation} from '../backend/main/workspace/task-operations.mjs';
 import {createConversationDraftTool} from '../backend/main/workspace/workflow-draft-tool.mjs';
 import {createToolPackageRegistry} from '../backend/main/tools/package-registry.mjs';
 import {createAimlabToolRegistry} from '../backend/main/tools/aimlab-source.mjs';
@@ -93,6 +94,7 @@ import {resumeConversationContext} from "../agent/sessions/conversation-recovery
 import {definitionReply} from '../agent/tools/definition-scope.mjs';
 import {managedToolReadiness,scientificToolReadiness} from "../agent/tools/scientific-tool-readiness.mjs";
 import {createParallelAgentWorkflowContext} from '../agent/sessions/workflow-context.mjs';
+import {desktopComposerRpc} from '../agent/sessions/roadmap-delegation.mjs';
 
 import {createPrivateCvAccess,composeToolGuards} from "../agent/tools/private-cv-access.mjs";
 import {createComputeResourceInspection} from '../agent/tools/compute-resource-inspection.mjs';
@@ -131,6 +133,7 @@ import { Catalog } from "../backend/main/workspace/catalog.mjs";
 import { CodexBridge } from '../agent/providers/codex.mjs';
 import {codexRuntime} from './platform/codex-runtime.mjs';
 import {createCodexSubscriptionRuntime} from './platform/codex-subscription-runtime.mjs';
+import {codexRoadmapDirection} from './platform/codex-roadmap-direction.mjs';
 
 import {ConversationAgentHub} from '../agent/providers/conversation-agent-hub.mjs';
 import {createConversationActivity as createChatActivity} from '../agent/sessions/conversation-activity.mjs';
@@ -385,6 +388,7 @@ const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:c
 const codex=createCodex(subscriptionRuntime);
 agents=new ConversationAgentHub({authCodex:codex,createCodex,initialProvider:settings.agentProvider||'codex',
  recordOperationApproval:userPermissions.record,
+ codexRoadmapDirection:options=>codexRoadmapDirection({...options,create:()=>createCodex()}),
  runSession:(identity,run)=>workflowContext.runInSession(identity,run),dropSession:id=>{resourceRouting.releaseSession(id);workflowContext?.dropSession(id);},instructions:workspaceAgentInstructions(workspace,projectSkills.personalDirectory),resolveCli:provider=>cliRuntimes.resolve(provider),fetchApi:(...args)=>net.fetch(...args),root:path.join(app.getPath('userData'),'agents'),catalog,vault:new CredentialVault(path.join(app.getPath('userData'),'credentials'),safeStorage),settings:()=>settings,
  bindResourceQuestion:(scope,question)=>{
   const checkCurrent=()=>workflowContext.sessionScopeCurrent(scope);
@@ -460,6 +464,8 @@ resolveSkillGuidance=scope=>toolConfigurations.resolveGuidance(scope);
 registerToolDefinitionRoutes({handle,packages:toolPackages,groups:toolGroups,choosePackageDirectory:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openDirectory']});return value.canceled?null:value.filePaths[0];}});
 registerToolConfigurationRoutes({handle,controller:toolConfigurations});
 toolWorkflows=createToolWorkflowController({catalog,groups:toolGroups,configurations:toolConfigurations,worker,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),
+  sources:()=>managedResources?.listSources()||[],originalOwner:(provider,threadId)=>workflowContext.currentFor(provider,threadId),
+   resolveObservedDelegation:(...args)=>managedWorkbench.resolveObservedRoadmap(...args),
  currentTarget:()=>{const owner=workflowContext.current();return owner?.taskId?toolGuidanceTarget(taskRecords.read(owner.taskId)):null;},assertIdle:assertIdleAgent,
  confirm:async({workflow,step},event)=>{trusted(event);const review=step.review,result=await dialog.showMessageBox(window,{type:'question',buttons:settings.language==='en'?['Cancel','Execute this step']:['取消','执行这个步骤'],defaultId:0,cancelId:0,message:settings.language==='en'?'Execute this reviewed workflow step?':'执行已复核的这个流程步骤？',detail:[workflow.name,step.id,review.run_id,review.target.project_id,review.target.environment_id,review.directory,review.argv.join(' '),'Review SHA256: '+review.review_sha256].join('\n')});trusted(event);return result.response===1;}
 });
@@ -495,6 +501,7 @@ function authorizeWorkflowBilling(task,review,guard){
 }
 const roadmapExecutions=createRoadmapController({worker,catalog,approvePaidQueue:authorizeWorkflowBilling,groups:toolGroups,packages:toolPackages,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),assertIdle:assertIdleAgent,completed:(task,state)=>roadmapNotifications.completed(task,state),sources:()=>managedResources?.listSources()||[],
  getPresetOverlay:()=>presetOverlay().activePayload(),
+ resolveObservedDelegation:(...args)=>managedWorkbench.resolveObservedRoadmap(...args),
  allocateWorkspace:(data,guard)=>resourceWorkspace.forExecution(data,guard),
  sessionWorkspace:task=>resourceWorkspace.knownForExecution(task),toolExecutionTarget:task=>resourceWorkspace.toolExecutionTarget(task),
  confirm:async(review,event)=>{
@@ -506,7 +513,11 @@ const roadmapExecutions=createRoadmapController({worker,catalog,approvePaidQueue
     ...snapshot.goals.map(goal=>goal.label+' · '+(goal.requirements||[]).join(' / ')),review.snapshot_sha256].join('\n')});
   trusted(event);return result.response===1;
  }});
-for(const action of ['preview','confirm','list','snapshot','evidence'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
+for(const action of ['preview','confirm','list','snapshot','run','evidence'])handle('task.roadmap.'+action,(data,event)=>{
+  if(action!=='confirm'||typeof data.taskId!=='string')return roadmapExecutions[action](data,event);
+  // Freezing the graph and changing its native draft cannot overlap in this desktop.
+  return taskOperation(taskRecords,data.taskId,'roadmap-confirm',randomUUID(),()=>roadmapExecutions.confirm(data,event));
+ });
 const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments')});
 for(const profile of computeProfiles.list({kind:'ssh'}))resourceActivity.style(profile);
 const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit'),
@@ -718,7 +729,7 @@ worker.setAuthoringGuard(composeToolGuards(privateAccess,compositionToolGuard(ta
 worker.setProjectSkills(projectSkills);
 const runToolScope=(scope,run)=>agents.runForScope(scope,()=>workflowContext.runForScope(scope,run));
 worker.setToolScope(runToolScope);
-managedWorkbench=createManagedWorkbench({managedServices,catalog,profiles:computeProfiles,registration:serviceRegistration,terminal:sharedTerminal,projectSkills,resourceActivity,
+managedWorkbench=createManagedWorkbench({managedServices,catalog,profiles:computeProfiles,registration:serviceRegistration,terminal:sharedTerminal,projectSkills,resourceActivity,roadmapController:roadmapExecutions,
  english:()=>settings.language==='en',
  resourceChoiceTitle:()=>settings.language==='en'?'Choose a compute resource for this task':'选择本次操作的计算资源',
  resourceWorkspace,terminalAuthorization:workspaceTerminalAuthorization,developerCompute,
@@ -950,7 +961,7 @@ const desktopAgentTools={
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
  },
 };
-const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope),workflowDraftTurn:scope=>agents.workflowDraftTurn(scope),scopeCurrent:scope=>workflowContext.sessionScopeCurrent(scope)});
+const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope),workflowDraftTurn:scope=>agents.workflowDraftTurn(scope),scopeCurrent:scope=>workflowContext.sessionScopeCurrent(scope),onFirstSave:managedWorkbench.roadmapFirstSave});
 terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},userInterfaceGuide,guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
  workerTools:workerToolBridge({connection:scope=>resourceRouting.scopedWorkerConnection(scope),
   conversationDraft}),runScope:runToolScope,captureScope:scope=>agents.captureToolScope(scope)});
@@ -983,6 +994,7 @@ registerWorkspaceTaskRoutes({
  records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,packages:toolPackages,
  getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,
  getPresetOverlay:()=>presetOverlay().activePayload(),selectedResource:()=>computeResource.peek(),
+ assertNativeParameterEvidence:(provider,source)=>privateAccess.assertEvidence(provider,source),
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });
 handle('conversation.delete',({id})=>{const prior=catalog.get('conversation',id);if(prior&&(agents.isBusy(prior.provider,prior.threadId)||followUpQueue?.isBusy?.(prior.provider,prior.threadId)))throw Error('Stop this conversation before deleting it');
@@ -1165,8 +1177,12 @@ handle('worker.request',async({method,target,data,projectScope,expectedSourceId}
     if(!scopedLocalRun&&!isClusterRunAction(method,target))return requestClusterDetailFromSource(worker,method,target,data,expectedSourceId,{catalog});
   }
   const route=new URL(target,'http://127.0.0.1').pathname;
-  if(method==='POST'&&worker.identity?.kind==='ssh'&&['/api/cluster/cancel','/api/cluster/revise'].includes(route)&&worker.connection?.health?.run_action_revision_schema!==1){
-   throw Error('当前远端作业服务无法核对并发取消或修订。请核对桌面与作业服务版本后重试。');
+  // Native revisions must use the existing original-source action route.
+   if(method==='POST'&&route==='/api/cluster/revise'&&expectedSourceId===undefined&&
+      [data?.changes,data?.spec].some(value=>value&&Object.hasOwn(value,'input_patch')))throw Error('cluster_native_revision_requires_original_source');
+   if(method==='POST'&&worker.identity?.kind==='ssh'&&worker.connection?.health?.run_action_revision_schema!==1&&
+      (route==='/api/cluster/cancel'||route==='/api/cluster/revise'&&expectedSourceId===undefined)){
+   throw Error('当前远端作业服务无法核对并发取消或未绑定来源的修订。请核对原作业服务。');
   }
   if(projectScope!==undefined){
     const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
@@ -1298,7 +1314,7 @@ handle('agent.cli.choose',async value=>{
  if(readiness.status==='ready')settings=catalog.put('settings','main',normalizeSettings(settings,{[provider+'Path']:response.filePaths[0]}));
  return readiness;
 });
-const agentRequests=createAgentRequests({getAttachments:()=>chatAttachments,verifyEvidence:(owner,files)=>chatEvidence.verify(owner,files),runtime:()=>({agents,catalog,taskRecords,titleReviews,workflowContext,privateAccess,worker,sharedTerminal,resourceRouting,conversationTerminals,conversationDraft,recordUserTurn:value=>{
+const agentRequests=createAgentRequests({getAttachments:()=>chatAttachments,verifyEvidence:(owner,files)=>chatEvidence.verify(owner,files),runtime:()=>({agents,catalog,taskRecords,titleReviews,workflowContext,privateAccess,worker,sharedTerminal,resourceRouting,conversationTerminals,conversationDraft,captureRoadmapResource:managedWorkbench.captureRoadmapResource,recordUserTurn:value=>{
  managedWorkbench.userMessage(value);
  frontendFsmTools.recordUserTurn(value);
  const {projectId}=workflowContext.currentFor(value.provider,value.params.threadId);
@@ -1319,7 +1335,7 @@ followUpQueue=desktopFollowUpQueue({catalog,agents,records:taskRecords,worker,wo
 followUpQueue.recover();
 handle('agent.queue',value=>followUpQueue.request(value));
 managedSchedules.start();
-handle('agent.rpc',agentRpc);
+handle('agent.rpc',value=>desktopComposerRpc(value,agentRequests,agentRpc));
 handle('agent.recover',async({provider,threadId,model})=>{
  providerId(provider);
  if(typeof threadId!=='string'||!threadId||threadId.length>200||model!==undefined&&(typeof model!=='string'||!model||model.length>200))throw Error('Invalid conversation recovery request');

@@ -169,32 +169,78 @@ test('a newly hosted SSH service shows external jobs and their current state in 
  }finally{h.unmount();}
 });
 
-test('the original chat index opens the matching imported job, including after a same-number collision',async()=>{
- const storage=memoryStorage();storage.setItem('studio.section','runs');
- const hosted={kind:'ssh',name:'Transferred workspace',resourceId:'ssh:saved-ssh',connectionId:'connection-A',profileId:'saved-ssh',profileVersion:3,serviceReady:true};
- const sourceId='a'.repeat(64),firstSource='b'.repeat(64),secondSource='c'.repeat(64),runId='shared-original-id';
- const rows=[firstSource,secondSource].map((oldSource,index)=>({id:'migrated-'+oldSource,project_id:'project',name:'Imported '+index,
-  cluster_id:'scheduler',status:'running',job_id:String(800+index),migration_origin:{kind:'cluster-run',run_id:runId}}));
- const h=appWorkerHarness({storage,managedResources:[hosted],override:(method,data,standard)=>{
-  if(['worker.status','worker.restore'].includes(method))return {status:'disconnected',checkedAt:1};
-  if(method==='compute.managed.runRecords')return {sourceId,generation:'transferred-channel',serviceVersion:'current',local:[],cluster:rows};
-  if(method==='compute.managed.readRun')return data.originalSourceId?rows[[firstSource,secondSource].indexOf(data.originalSourceId)]:
-   rows.find(row=>row.id===data.runId);
-  return standard(method,data);
- }});
- try{
-  await h.flush();
-  const open=()=>h.find(node=>node.type==='./Agent').props.onOpenOriginalRun;
-  await open()(runId,{kind:'cluster-run',sourceId:firstSource,projectId:'other-project'});await h.flush();
-  assert.throws(()=>h.find(node=>node.type==='./ClusterRunPage'));
-  await open()(runId,{kind:'cluster-run',sourceId:secondSource,projectId:'project'});await h.flush();
-  const view=h.find(node=>node.type==='./ClusterRunPage').props;
-  assert.equal(view.id,rows[1].id);
-  assert.equal(view.readOnly,true);
-  assert.equal((await view.readRun({kind:'cluster',operation:'inspect',runId:view.id})).job_id,'801');
-  assert.deepEqual(h.calls.filter(call=>call.method==='compute.managed.readRun').map(call=>[call.data.originalSourceId??null,call.data.runId]),
-   [[firstSource,runId],[secondSource,runId],[null,rows[1].id]]);
- }finally{h.unmount();}
+test('the original chat index opens the matching imported job, including after a same-number collision',async t=>{
+ const target={connectionId:'connection-A',profileId:'saved-ssh',profileVersion:3};
+ const hosted={...target,kind:'ssh',name:'Transferred workspace',resourceId:'ssh:saved-ssh',serviceReady:true};
+ const sourceId='a'.repeat(64),generation='transferred-channel',runId='shared-original-id',projectId='project';
+ const originalSources=['b'.repeat(64),'c'.repeat(64)];
+ // Desktop receipt sources are not the worker's archive source IDs.
+ const rows=['d','e'].map((archive,index)=>({kind:'cluster-run',id:'migrated-'+String(index+1).repeat(64),project_id:projectId,
+  name:'Imported '+index,cluster_id:'scheduler',status:'running',job_id:String(800+index),directory:'/fixture/jobs/'+index,
+  migration_origin:{kind:'cluster-run',run_id:runId,source_id:archive.repeat(64),root:'/fixture/archive-'+index,
+   hostname:'test-host',uid:1000,machineId:'fixture-host-id'}}));
+ const receiptRef=(index,project=projectId)=>({kind:'cluster-run',runId,sourceId:originalSources[index],resourceId:hosted.resourceId,
+  projectId:project,attemptId:`00000000-0000-4000-8000-00000000000${index}`});
+ const request=(operation,id,originalSourceId)=>({...target,sourceId,generation,kind:'cluster',operation,runId:id,
+  ...(originalSourceId?{originalSourceId}:{})});
+ const originalRead=index=>request('observation',runId,originalSources[index]);
+ async function withIndex(check,conflictingReply){
+  const storage=memoryStorage();storage.setItem('studio.section','runs');
+  const h=appWorkerHarness({storage,managedResources:[hosted],override:(method,data,standard)=>{
+   if(['worker.status','worker.restore'].includes(method))return {status:'disconnected',checkedAt:1};
+   if(method==='compute.managed.runRecords')return {sourceId,generation,serviceVersion:'current',local:[],cluster:rows};
+   if(method==='compute.managed.readRun')return data.originalSourceId?
+    conflictingReply??rows[originalSources.indexOf(data.originalSourceId)]:rows.find(row=>row.id===data.runId);
+   return standard(method,data);
+  }});
+  try{
+   await h.flush();
+   const jobs=h.find(node=>node.type==='./JobsPage').props;
+   assert.equal(jobs.canOpen('cluster'),true);
+   assert.deepEqual(jobs.cluster,rows);
+   const before=h.calls.length,actionCalls=()=>h.calls.slice(before);
+   const open=async(...args)=>{
+    await h.find(node=>node.type==='./Agent').props.onOpenOriginalRun(...args);await h.flush();
+   };
+   const reads=()=>actionCalls().filter(call=>call.method==='compute.managed.readRun').map(call=>call.data);
+   const details=()=>h.findAll().filter(node=>['./ClusterRunPage','./RunDetail','./RunReview'].includes(node.type));
+   const refusals=()=>actionCalls().filter(call=>call.method==='diagnostics.frontendError'&&call.data.edgeId==='chat.open-original-run').length;
+   await check({open,reads,details,refusals});
+   assert.deepEqual(actionCalls().filter(call=>!['compute.managed.runRecords','compute.managed.readRun','diagnostics.frontendError'].includes(call.method)),[]);
+  }finally{h.unmount();}
+ }
+
+ await t.test('the two verified receipts open their own read-only aliases and scheduler job IDs',()=>withIndex(async({open,reads,details,refusals})=>{
+  const expected=[],jobIds=[];
+  for(const [index,row] of rows.entries()){
+   await open(row.id,receiptRef(index),sourceId);
+   const views=details();assert.equal(views.length,1);
+   assert.equal(views[0].type,'./ClusterRunPage');
+   const view=views[0].props;
+   assert.equal(view.id,row.id);
+   assert.equal(view.readOnly,true);
+   const detail=await view.readRun({kind:'cluster',operation:'inspect',runId:view.id});
+   assert.deepEqual(detail,row);
+   jobIds.push(detail.job_id);
+   expected.push(originalRead(index),request('inspect',row.id));
+   assert.deepEqual(reads(),expected);
+  }
+  assert.deepEqual(jobIds,['800','801']);
+  assert.equal(refusals(),0);
+ }));
+
+ for(const [name,{ref=receiptRef(0),verified=true,alias=rows[0].id,reply}] of [
+  ['a receipt for the wrong project sends no original read',{ref:receiptRef(0,'other-project')}],
+  ['an alias without a verified destination service sends no original read',{verified:false}],
+  ['a verified service without the reconciled archive alias sends no original read',{alias:'migrated-'+'3'.repeat(64)}],
+  ['the verified alias with a different archive origin is rejected after the scoped read',{reply:{...rows[1],id:rows[0].id}}],
+  ['a different indexed alias is rejected after the scoped read',{reply:rows[1]}],
+ ])await t.test(name,()=>withIndex(async({open,reads,details,refusals})=>{
+  await open(alias,ref,verified?sourceId:undefined);
+  assert.deepEqual(reads(),reply?[originalRead(0)]:[]);
+  assert.deepEqual(details(),[]);
+  assert.equal(refusals(),1);
+ },reply));
 });
 
 test('selecting an unready Jobs source explains its current observed state and resumes reading the same service',async()=>{

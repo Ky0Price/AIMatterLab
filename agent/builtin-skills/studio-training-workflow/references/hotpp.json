@@ -1,7 +1,15 @@
 {
   "schema_version": 1,
   "scope": "source-pinned planning rules, not current runtime capabilities or scientific proof",
-  "authority": "Actual registered version/parser overrides historical observations and latest public manuals. Defaults need current-source verification.",
+  "authority": "Use the target's registered source, declaration and executable. The rules below preserve the historical HotPP observations and defaults from checkout 9a2b7957479eaa78cc0b28b902f14b79a3f1efc0 and the recorded bytes, not evidence for release revision fa4b33a844080871dd998165926a089822a51b41. The AIMatterLab command notes in those rules describe the built-in path only. For the current command use the actual prepared argv from the built-in adapter or the matching declaration.",
+  "product_adapter": {
+    "owner": "backend/worker/studio_worker/tools/adapters.py",
+    "selection": "When a matching declaration is available and enabled, prepare validates input through the built-in contract and uses the declaration's argv, with applicable preset overlays. Inspect the actual prepared command before reporting the selected mode. The built-in fallback is not the schema of a separately activated tool.",
+    "builtin_train": "Requires staged input.yaml and runs hotpp train -i input.yaml -o model. It adds --load_checkpoint only for a specified checkpoint that is actually staged. Local continuation requires a real checkpoint from the parent results and a supplied continuation_config with explicit additional training limits; the adapter does not infer those limits.",
+    "builtin_eval": "Requires staged model_file and dataset_file. The built-in command uses CUDA and datatype default ase, with no properties override. Do not report dipole or virial metrics unless the actual route and outputs establish them.",
+    "builtin_export": "Requires staged model_file and an explicit ordered list of symbols (the guard checks nonempty alphabetic strings, not the model's species). Built-in hotpp freeze uses CUDA, double precision and the infer.pt output argument. Check actual ASE/LAMMPS artifacts and the intended consumer; the output argument is not an observed artifact or compatibility receipt.",
+    "evidence_limit": "The HotPP route has no native ELF loader check here. The staged Python-driver check compiles a .py invoked by the registered Python interpreter without importing or running it; it is not a HotPP CLI or YAML check. Input and executable checks do not establish training, evaluation or export success."
+  },
   "software": "hotpp",
   "rules": {
     "basic": [
@@ -183,26 +191,19 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/adapters.py",
-        "sha256": "2dad62a6e6813cc996baac49154ec8f4955594eb0ed9ca5f255dda02532cfe89",
-        "bytes": 41976,
-        "observed_source": "Merged AIMatterLab v0.3.7 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
-        "role": "registered_training_and_export_invocations",
+        "sha256": "16886b9d7a1da52275cac57a1274d44e517db610e2651d255a6f0e72087fd968",
+        "bytes": 42228,
+        "observed_source": "Merged AIMatterLab v0.3.9 with retained MAGUS integration; source-byte identity verified by whole-file SHA-256.",
+        "role": "declaration_selection_and_builtin_hotpp_invocations",
         "line_ranges": [
-          [
-            8,
-            29
-          ],
-          [
-            332,
-            355
-          ],
-          [
-            551,
-            576
-          ]
+          [8, 29],
+          [80, 110],
+          [175, 243],
+          [313, 355],
+          [545, 580]
         ],
-        "read_scope": "Reviewed registered HotPP engines, train/eval/freeze commands, and the target execution check, including syntax-only compilation of an uploaded Python driver where applicable. Training and export success require run evidence.",
-        "observed_on": "2026-12-09"
+        "read_scope": "Source review of declaration-based argv selection, built-in validation and fallback commands, the PyDyn consumer restriction, and the scope of the local execution check. No HotPP CLI, training, evaluation, export or consumer load was run.",
+        "observed_on": "2026-12-10"
       },
       {
         "source_id": "studio",

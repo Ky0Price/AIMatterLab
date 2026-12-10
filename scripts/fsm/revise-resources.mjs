@@ -279,18 +279,15 @@ export function reviseResources(graph) {
   }
   Object.assign(variant('ops.cluster'),{see:'当前集群、三个可点击的分区步骤，各自的状态与核对时间；私有连接字段默认遮罩。'});
   const recoverCompute=source('app/App.tsx','async function connectWorker(');
-  for (const [from,guard,src] of [
-    ['ops.cluster','集群配置尚未连接作业服务',source('features/cluster/ClusterPage.tsx','data-guide-target="cluster-connect-worker"')],
-    ['work.run','原记录未返回，当前没有可同步的记录来源',source('app/App.tsx','data-testid="run-record-unavailable"')],
-  ]) for (const [to,when,gain] of [
+  const clusterConnect=source('features/cluster/ClusterPage.tsx','data-guide-target="cluster-connect-worker"');
+  for (const [to,when,gain] of [
     ['ops.chooser','没有流程或流程尚未绑定，且没有可复用的活动 SSH。','打开 SSH 连接选择器；不自动登录或替换历史来源。'],
     ['ops.chooser.service','流程已绑定原 SSH 档案，但当前没有匹配且可复用的活动 SSH。','打开原档案版本的作业服务设置，等待核对原连接。'],
     ['term.main','当前已有与流程原绑定一致的活动 SSH，或没有绑定的流程而已有活动 SSH。','显示现有 SSH 终端，不开启新认证或提交作业。'],
-  ]) add(from,to,'连接计算资源','nav',guard+'；'+when,gain,src,[recoverCompute]);
-  for(const [from,src] of [['ops.cluster',source('features/cluster/ClusterPage.tsx','data-guide-target="cluster-connect-worker"')],
-    ['work.run',source('app/App.tsx','data-testid="run-record-unavailable"')]]) add(from,from,'连接计算资源','action',
+  ]) add('ops.cluster',to,'连接计算资源','nav','集群配置尚未连接作业服务；'+when,gain,clusterConnect,[recoverCompute]);
+  add('ops.cluster','ops.cluster','连接计算资源','action',
     '连接入口可见，但原流程使用已退役的本地服务，或没有可核对的原来源。',
-    '在当前页提示原来源不可接入，不改绑、另开连接或重提作业。',src,[source('app/App.tsx','function showOriginalSourceUnavailable(')]);
+    '在当前页提示原来源不可接入，不改绑、另开连接或重提作业。',clusterConnect,[source('app/App.tsx','function showOriginalSourceUnavailable(')]);
   add('ops.cluster.environment','ops.cluster.envForm','定位科学环境','nav','当前已打开环境探测分区。','焦点移动到同一页的科学环境编辑区。',source('features/cluster/ClusterPage.tsx','scienceEditor.current?.focus()'));
   const collect=source('features/cluster/ClusterResults.tsx','data-testid="collect-cluster-results"');
   Object.assign(variant('ops.clusterRun.results'),{see:'当前作业的结果回收区和回收按钮。有回执后列出文件数、传输状态、大小与散列，允许再次核对原作业。',src:collect});
@@ -572,17 +569,6 @@ export function reviseResources(graph) {
   }
   add('ops.clusterRun',changed,'SSH 工作区变化','auto','打开的详情读取回执确认原工作区已经改变。','清掉旧详情与观测，返回运行记录。',detailFence,[invalidate]);
   add('work.run',changed,'SSH 工作区变化','auto','打开的详情读取回执确认原工作区已经改变。','清掉旧详情与观测，返回运行记录。',detailFence,[invalidate]);
-  for(const edge of owner.get('chat.message.tools').edges.filter(item=>item.button==='打开原作业')) {
-    for(const entry of edge.cases){
-      if(entry.toVariant==='chat.message.tools')Object.assign(entry,{when:'未能在原来源或同一项目接管记录中唯一核对该作业。',
-        gain:'保留当前会话和报错编号。可连接原服务或已接管的工作区并刷新记录。'});
-      entry.otherSources=[detailFence,sourceFence];
-    }
-  }
-  const migratedOriginal=app('if(migrated?.migration_origin?.run_id!==id');
-  for(const [target,kind] of [['work.run','本地'],['ops.clusterRun','集群']])add('chat.message.tools',target,'打开原作业','nav',
-    '当前已核对的工作区接管了原作业服务，可按原服务、原作业标识及项目核对唯一的'+kind+'作业。',
-    '打开导入的原作业详情并显示原作业标识。按详情中当前状态和权限提供操作。',migratedOriginal,[detailFence,sourceFence]);
   add('ops.clusterRun','ops.clusterRun','打开修订后的作业','nav','替代作业 ID 已由已核验原服务返回，仍可读取该来源。','使用同一来源及代次读取替代作业。',source('features/cluster/ClusterRunPage.tsx','打开修订后的作业'),[detailFence]);
   for(const [parent,from,to,button,handler,available] of [
     ['term.ssh.hosted','term.ssh.runtimeDiff','term.ssh.desktopCheck','ssh-check-desktop-update',sshPanel,'较新远端或不同的服务构建已核对。'],
@@ -761,12 +747,72 @@ export function reviseResources(graph) {
   const clusterRun = marker => source('features/cluster/ClusterRunPage.tsx', marker);
   const clusterDetails=owner.get('ops.clusterRun');
   const validationView='计算节点检查与科学验证按回执分别显示，有限差分有明确结果时单独显示。旧回执只有节点检查成败时，科学验证显示未记录。旧预检中单列的科学状态保留为历史原文。独立科学回执须对应当前作业、引擎、检查范围和检查项。节点检查的失败原因仍可读。';
-  variant('ops.clusterRun').see+='。'+validationView;
-  clusterDetails.see+='。'+validationView;
+  const clusterSummary='显示原作业状态、队列目标快照、参数、脚本、验证和日志；读取与写入权限分别核对。已匹配唯一会话时，可从标题区返回原会话。'+validationView;
+  const clusterActions='可核对原作业和日志；可写的独立未提交草稿可直接编辑。已有未保存修改时先保存新修订或放弃，再显式确认提交；只读状态不写入。';
+  const clusterControl=clusterRun('data-testid="cluster-review"');
+  const clusterReview={see:clusterSummary,can:clusterActions,src:clusterControl};
+  Object.assign(variant('ops.clusterRun'),clusterReview);
+  Object.assign(clusterDetails,clusterReview);
+  variant('ops.clusterRun.loading').src=clusterRun("label={t('读取任务中…')}");
+  const clusterEditor='ops.clusterRun.editor',clusterPending='ops.clusterRun.pending';
+  const pendingView={src:clusterRun('label={operationLabel?.text'),see:'原作业正保存修订、提交或取消；显示本次操作状态。',can:'等待同源回执。更换来源或范围后，旧回执不能更新当前界面。'};
+  Object.assign(variant(clusterPending),pendingView);
+  if(owner.get(clusterPending).id===clusterPending)Object.assign(owner.get(clusterPending),pendingView);
+  const editableGuard=clusterRun('function editableNow('),stageField=clusterRun('function stage(change:');
+  const reviseAuthority=source('features/cluster/cluster-run-review.ts','const canReviseIndependent=');
+  const saveRevision=clusterRun("t('保存修订并预览脚本')"),discardRevision=clusterRun("t('放弃未保存修订')");
+  const saveReadback=clusterRun('const checked=await readClusterRun(reply.id');
+  const switchRevision=clusterRun('setRevision({origin,id:next.id})');
+  const draftDescription={label:'集群作业有未保存修订',see:'直接修改独立作业的运行参数，或在原生控件暂存一个操作数；现有提交脚本仍是原脚本。未保存时提交不可用。',
+    can:'继续编辑允许的字段、放弃未保存修订，或保存新修订并预览新脚本。原生操作数必须先暂存或清除输入缓冲。',src:saveRevision};
+  Object.assign(variant(clusterEditor),draftDescription);
+  Object.assign(owner.get(clusterEditor),draftDescription);
+  drop('ops.clusterRun','修改参数并创建新快照');
+  drop(clusterEditor,'编辑运行参数 JSON');
+  drop(clusterEditor,'取消勾选修改参数并创建新快照');
+  const canEdit='原独立草稿尚未提交且未被替换，页面可见，原服务已匹配且可写；没有确认框、在途操作或未确认的提交。';
+  const stageOnly='暂存更改，不修改原快照；有字段修改或操作数缓冲时禁止提交。冻结流程、已安装来源绑定、托管子作业和只读记录不能修订。';
+  const operandSave=anchor('frontend/ui/ScientificParameterEditor.tsx','data-testid="native-operand-save"');
+  for(const from of ['ops.clusterRun',clusterEditor]){
+    add(from,clusterEditor,'编辑作业名称','input',canEdit+' 未锁定在模块操作数编辑中。',stageOnly,
+      clusterRun("aria-label={t('作业名称')}"),[stageField,editableGuard,reviseAuthority]);
+    add(from,clusterEditor,'编辑科学参数 / 时长与资源 / 文件路径','input',canEdit+' 字段可写，且未锁定在模块操作数编辑中。',
+      stageOnly+' 快照固定的队列与账号不能改；已有原生操作数修订时不能同时改文件路径。',stageField,
+      [editableGuard,clusterRun('const editableResource=')]);
+    add(from,clusterEditor,'输入原生操作数','input',canEdit+' 该操作数与已核对的可写原输入绑定，未暂存另一操作数。',
+      '只保留输入缓冲，尚未暂存到修订；有缓冲时不能保存修订或提交。',clusterRun('buffered.current='),[operandSave]);
+    add(from,clusterEditor,'保存此操作数','action',canEdit+' 有有效的输入缓冲，原快照、适配器与操作数均已核对。',
+      '只把一处操作数暂存到本次修订；保存修订或放弃后才能修改另一项。',operandSave,
+      [clusterRun('async function stageOperand('),clusterRun('onClick={()=>void stageModuleConfig()}')]);
+    add(from,from,'读取原输入','action','该条输入有原快照，原服务可读取，且本条未在读取。',
+      '展示原文件身份；只有核对成功的文本可展开查看完整原文。只读查看不会修改快照。',
+      clusterRun('onClick={()=>void loadSnapshot(asset)}'),[clusterRun('async function loadSnapshot(')]);
+  }
+  add(clusterEditor,'ops.clusterRun','放弃未保存修订','close','当前有修改或操作数缓冲，原编辑范围仍有效。',
+    '清除本页未保存的值与操作数缓冲，保留原快照及脚本，不发送修订或提交。',discardRevision);
+  drop(clusterEditor,'保存修订并预览脚本');
+  add(clusterEditor,clusterPending,'保存修订并预览脚本','action',
+    '草稿有当前实际修改；原身份、修订与可写权限仍匹配，且没有未暂存的操作数缓冲。原生修改还需原服务支持。',
+    '仅向原服务保存新修订，再回读并核对新作业和输入；不提交。',saveRevision,[editableGuard,saveReadback]);
+  drop(clusterPending,'修订产生新快照');
+  add(clusterPending,'ops.clusterRun','修订产生新快照','auto',
+    '原服务返回匹配的独立新修订；回读证实新身份及参数，原生修改也核对新输入的字节和来源。原界面与可写权限仍有效。',
+    '打开未提交的新修订及其脚本。原作业保留；是否提交由另外的明确操作决定。',
+    saveReadback,[switchRevision,clusterRun('data-testid="cluster-native-readback"')]);
+  add(clusterPending,'ops.clusterRun','修订不再属于当前编辑范围','auto','请求在途时换了来源、授权、原作业版本或页面，回执已不属于当前编辑。',
+    '不接纳迟到回执或自动打开新作业；不把未核对的修订显示为已保存。',clusterRun("if(!live())throw Error('cluster_source_changed')"),[switchRevision]);
+  const reviseFailure=clusterRun('else reportActionError(error,edgeId)');
+  add(clusterPending,clusterEditor,'修订未核对','auto','修订请求或读取失败，或新身份、参数或输入不匹配；原编辑范围仍有效，且并非明确不支持该原生修改。',
+    '保留原记录和当前草稿，显示修订报错编号或原连接提示；不声称新修订已保存，也不自动重发。',
+    reviseFailure,[clusterRun("status:'readback_mismatch'")]);
+  const unsupportedRevision=clusterRun("if(revising&&String(error).includes('cluster_native_revision_unsupported'))");
+  for(const [to,when] of [[clusterEditor,'仍有其他未保存字段。'],['ops.clusterRun','不再有改动或缓冲。']])
+    add(clusterPending,to,'原生修订不受支持','auto','原服务明确拒绝该原生修改能力，仍处在相同编辑范围。'+when,
+      '说明能力不匹配，清除本次原生操作数及其暂存镜像，不降级为普通字段写入。',unsupportedRevision);
   const validationReceipt=clusterRun("t('科学验证')");
   for(const edge of clusterDetails.edges.filter(edge=>['原记录读取成功','状态和日志读取'].includes(edge.button))){
     for(const entry of edge.cases.filter(entry=>entry.toVariant==='ops.clusterRun')){
-      entry.gain+='。按原作业回执更新计算节点检查、科学验证和已记录的有限差分状态。';
+      entry.gain=entry.gain.replace(/[。\s]+$/u,'')+'。按原作业回执更新计算节点检查、科学验证和已记录的有限差分状态。';
       entry.otherSources=[...entry.otherSources??[],validationReceipt];
     }
   }
@@ -795,19 +841,22 @@ export function reviseResources(graph) {
     '原来源已连接，未在执行其他读取或写入。',
     '在原服务核对同一作业 ID；有编号时按原作业读取日志。',inspectStatus);
   add('ops.clusterRun.inspect','ops.clusterRun','核实原草稿仍未提交','auto',
-    '显式状态读取匹配原来源和作业，返回 draft 或 ready，且没有提交尝试或编号。',
-    '解除本次未知回执的提交停用，保持原输入并等待新的人工确认。',acceptsReceipt,[inspectStatus]);
+    '显式核对原作业的实际状态（不是后台列表观察），同源同作业返回 draft 或 ready，且没有提交尝试或编号。',
+    '解除本次未知回执的停用，保持原输入；如仍允许提交，须再次作出人工确认，不自动重提。',acceptsReceipt,[inspectStatus]);
   add('ops.clusterRun.inspect',unconfirmed,'无法核实原作业提交','auto',
     '存在未确认提交；原状态读取失败或回执无法确认作业状态。',
     '保留先前的详情及提交停用，允许在原来源再次核对。',unconfirmedNotice);
   for(const entry of owner.get('ops.clusterRun').edges.find(e=>e.button==='审阅完成，提交到集群').cases){
-    Object.assign(entry,{src:submissionGuard,when:'draft 或 ready，原来源是当前来源且可写，无未确认提交、提交尝试凭据、编辑或写入。'});
+    Object.assign(entry,{src:clusterRun("t('审阅完成，提交到集群')"),otherSources:[submissionGuard],
+      when:'原作业仍为 draft 或 ready、未被替换，不由冻结整图或托管父作业管理；原来源可写，无未确认提交、提交凭据、草稿修改或操作数缓冲。'});
   }
   for(const entry of owner.get('ops.clusterRun.submitConfirm').edges.find(e=>e.button==='提交作业').cases){
-    Object.assign(entry,{src:submissionGuard,when:'关闭确认后再次核对原来源、页面可见、可写、作业版本和未编辑条件；当前没有未确认提交。'});
+    Object.assign(entry,{src:clusterRun("testId:'confirm-cluster-run-submit'"),otherSources:[submissionGuard],
+      when:'在对话框选择「提交作业」；之后再次核对同源、页面可见、可写、版本不变、无草稿和输入缓冲，且没有未确认提交。'});
   }
-  for(const entry of owner.get('ops.clusterRun.pending').edges.find(e=>e.button==='错误或不匹配').cases){
-    Object.assign(entry,{src:clusterRun('if(current())reportActionError'),when:'取消或修订回执失败、范围错误或原来源需复核。'});
+  for(const edge of owner.get(clusterPending).edges.filter(e=>e.button==='错误或不匹配')){
+    for(const entry of edge.cases)Object.assign(entry,{src:reviseFailure,when:'取消时收到失败或不匹配的回执；或本次提交尚未发出，同源前置核对失败。',
+      gain:'保留当前原记录并报告失败；不会切换服务或自动重发。'});
   }
   const migrated = new Map([
     ['frontend/features/tools/SkillsWorkbench.tsx:55',skills('data-testid="scientific-resources-error"')],

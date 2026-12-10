@@ -19,15 +19,23 @@ export function readTaskToolDisplay(task,groups,packages){
   catch{/* An unavailable registration does not make a draft unusable. */}
  }
  const nodes=new Map((graph?.steps||[]).map(node=>[node.id,node]));
- const groupSteps=new Map((group?.steps||[]).map(step=>[step.id,step]));
+ const groupSteps=new Map();
+ if(Array.isArray(group?.steps))for(const step of group.steps){
+  if(!step||typeof step.id!=='string')continue;
+  groupSteps.set(step.id,groupSteps.has(step.id)?null:step);
+ }
  const initial=new Set(graph?.inputs||[]);
  const resources=new Map((graph?.resources||[]).filter(resource=>initial.has(resource.id)).map(resource=>[resource.id,resource]));
  const records=new Map();
  for(const step of task.steps){
   if(!Array.isArray(step?.fields)||!step.fields.length)continue;
   const node=nodes.get(step.id),bound=node&&groupSteps.get(step.id);
+  // When the roadmap binds this node through a registration, no other reference
+  // proves what it invokes. Do not fall back to a step hint or a latest version.
+  if(node&&ref!==undefined&&!bound)continue;
   const selected=bound?{package_id:bound.tool_id,package_version:bound.package_version,function_id:bound.function_id}:step.tool_function;
-  if(!taskToolFunction(selected))continue;
+  if(!taskToolFunction(selected)||bound&&step.tool_function!==undefined&&
+    (!taskToolFunction(step.tool_function)||Object.keys(selected).some(key=>selected[key]!==step.tool_function[key])))continue;
   const {package_id,package_version,function_id}=selected,identity=package_id+'@'+package_version;
   if(!records.has(identity)){
    try{records.set(identity,packages.read({package_id,package_version}));}
@@ -35,7 +43,7 @@ export function readTaskToolDisplay(task,groups,packages){
   }
   const record=records.get(identity);
   if(record?.immutable!==true||record.package_id!==package_id||record.package_version!==package_version||record.manifest?.id!==package_id||!Array.isArray(record.manifest.functions))continue;
-  const feature=record.manifest.functions.find(value=>value.id===function_id);
+  const features=record.manifest.functions.filter(value=>value?.id===function_id),feature=features.length===1?features[0]:undefined;
   if(!feature||!functionMatches(node?.tool,record,feature)||!functionMatches(step.tool,record,feature))continue;
   const known=new Set(step.fields.map(field=>field.key)),matches=new Map();
   const parameters=new Map((feature.parameters||[]).map(parameter=>[parameter.id,parameter.display]));

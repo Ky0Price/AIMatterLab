@@ -30,10 +30,13 @@ LangString WorkspaceCleanup 2052 "正在核对并清理重复的安装缓存…"
 LangString WorkspaceCleanup 1033 "Checking for and cleaning duplicate installer cache files…"
 LangString WorkspaceReopen 2052 "正在重新打开 AIMatterLab…"
 LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
+LangString WorkspaceImpactUnknown 2052 "无法识别目标工作区的桌面版本；未判断此次升级影响。"
+LangString WorkspaceImpactUnknown 1033 "Could not identify the desktop version in this workspace; upgrade impact was not evaluated."
 
 !ifndef BUILD_UNINSTALLER
+  !include WordFunc.nsh
   Var workspaceRestartDir
-  !include "${PROJECT_DIR}\.studio\installer\${VERSION}-worker-compatibility.nsh"
+  !include "${PROJECT_DIR}\.studio\installer\${VERSION}-desktop-compatibility.nsh"
   !include "${PROJECT_DIR}\.studio\installer\${VERSION}-brand-icon.nsh"
 
   !ifndef APP_64
@@ -53,12 +56,21 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
 
   !addincludedir "${AIMLAB_BUILDER_TEMPLATES}"
 
-  !macro confirmWorkerCompatibility
-    !ifdef STUDIO_WORKER_COMPATIBILITY_NOTICE
-      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(WorkerCompatibility)" IDOK +3
-      SetErrorLevel 2
-      Abort
-      SetErrorLevel 0
+  !macro confirmDesktopCompatibility INTERACTIVE
+    !ifdef STUDIO_DESKTOP_COMPATIBILITY_NOTICE
+      InitPluginsDir
+      File /oname=$PLUGINSDIR\desktop-version.ps1 "${PROJECT_DIR}\build\desktop-version.ps1"
+      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\desktop-version.ps1" -Workspace "$INSTDIR"'
+      Pop $R5
+      Pop $R6
+      ${If} $R5 == 0
+      ${AndIf} $R6 != ""
+        ${WordFind} "$R6" "|" "+2" $R8
+        ${WordFind} "$R6" "|" "+1" $R6
+        !insertmacro showApplicableDesktopCompatibility $R6 $R8 ${INTERACTIVE}
+      ${ElseIf} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
+        DetailPrint "$(WorkspaceImpactUnknown)"
+      ${EndIf}
     !endif
   !macroend
 !endif
@@ -85,6 +97,9 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
     Abort
   System::Call 'kernel32::CloseHandle(p r0)'
   !ifndef BUILD_UNINSTALLER
+    ${If} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
+      !insertmacro workspaceFiles PrepareUpgrade
+    ${EndIf}
     DetailPrint "$(WorkspaceFiles)"
   !endif
 !macroend
@@ -128,9 +143,6 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
         Abort
       ${EndIf}
       StrCpy $INSTDIR "$R3"
-      ; The 0.3.1 updater does not display the signed compatibility field.
-      ; The old desktop stays open while the user reads this notice.
-      !insertmacro confirmWorkerCompatibility
       ; Detect another registered workspace before asking the desktop to close.
       ReadRegStr $R2 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
       ${If} $R2 != ""
@@ -139,6 +151,14 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
           SetErrorLevel 1
           Abort
         ${EndIf}
+      ${EndIf}
+      ; Old desktops cannot wait indefinitely for review. If anything applies,
+      ; detach the read-only reviewer and exit before workspaceFiles/restart.ready.
+      ClearErrors
+      ${GetOptions} $R0 "--desktop-impact-reviewed=" $R2
+      ${If} ${Errors}
+      ${OrIf} $R2 != "${VERSION}"
+        !insertmacro confirmDesktopCompatibility handoff
       ${EndIf}
       ; workspaceFiles uses scratch registers. Save the parent PID across this call.
       StrCpy $workspaceRestartDir "$INSTDIR"
@@ -174,7 +194,7 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
       SetAutoClose true
     ${Else}
       ${If} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
-        !insertmacro confirmWorkerCompatibility
+        !insertmacro confirmDesktopCompatibility 0
       ${EndIf}
       !insertmacro workspaceFiles Install
     ${EndIf}
@@ -196,7 +216,7 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
   FunctionEnd
   Function WorkspaceSelected
     ${If} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
-      !insertmacro confirmWorkerCompatibility
+      !insertmacro confirmDesktopCompatibility 1
     ${EndIf}
     !insertmacro workspaceFiles Install
   FunctionEnd

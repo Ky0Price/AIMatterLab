@@ -13,6 +13,7 @@ import {taskForRecordIndex} from "../compute/worker-service-version.mjs";
 import {readTaskToolDisplay} from './task-tool-display.mjs';
 import {draftProjectRecovery} from './draft-project-recovery.mjs';
 import {requireTaskRequest} from './review-authority.mjs';
+import {createTaskNativeParameters} from './task-native-parameters.mjs';
 
 const WORKSPACE_INDEX='workspace-index';
 
@@ -58,7 +59,7 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
   handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,packages,
-  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},getPresetOverlay=()=>null,selectedResource=()=>null,
+  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},getPresetOverlay=()=>null,selectedResource=()=>null,assertNativeParameterEvidence,
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
   const onBound=workspace=>catalog.put(WORKSPACE_INDEX,workspaceIndexId(workspace),{...workspace,assets:[]});
@@ -113,6 +114,17 @@ export function registerWorkspaceTaskRoutes({
     return {taskId:task.id,updatedAt:task.updatedAt??null,steps:readTaskToolDisplay(task,groups,packages)};
   });
   handle('task.input.read',value=>readTaskInput(records,worker,value));
+  const nativeParameters=createTaskNativeParameters({records,worker,catalog,current:()=>{
+    if(!workflowContext?.selectedOwner)return workflowContext?.current();
+    const {context,revision}=workflowContext.selectedOwner();
+    return context&&{...context,serial:revision};
+  },getProvider:()=>agents?.foregroundProvider??agents?.active,assertIdle:task=>{
+    if(typeof agents?.isBusy==='function'){
+      if(agents.isBusy(task.provider,task.threadId))throw Error('The current conversation is busy');
+    }else assertIdle?.();
+  },getPresetOverlay,assertEvidence:assertNativeParameterEvidence});
+  handle('task.nativeParameters.read',nativeParameters.read);
+  handle('task.nativeParameters.save',nativeParameters.save);
   handle('task.pygas.read',value=>readTaskPygas(records,worker,value));
   handle('task.pygas.initialize',value=>initializeTaskPygas(records,worker,value,()=>workflowContext.current()));
   handle('task.pygas.save',value=>saveTaskPygas(records,worker,value));

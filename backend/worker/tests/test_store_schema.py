@@ -71,12 +71,12 @@ class StoreSchemaTest(unittest.TestCase):
 
     def test_new_store_records_schema_version_and_reopen_keeps_it(self):
         store = Store(Path(self.tmp.name) / "service")
-        self.assertEqual(store.schema_version, SCHEMA_VERSION)
+        self.assertEqual(store.schema_version, 2)
         store.add_run(_run())
         store.db.close()
         reopened = Store(Path(self.tmp.name) / "service")
         self.addCleanup(reopened.db.close)
-        self.assertEqual(reopened.schema_version, SCHEMA_VERSION)
+        self.assertEqual(reopened.schema_version, 2)
         self.assertEqual(reopened.run("run-a")["status"], "draft")
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux flock")
@@ -86,6 +86,7 @@ class StoreSchemaTest(unittest.TestCase):
             legacy = Store(root)
         try:
             self.assertEqual(legacy.db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(legacy.schema_version, 2)
             project = legacy.put("project", {"id": "project", "policy": {"engines": ["pydyn.md"]}})
             run = legacy.add_run({**_run(), "status": "queued"})
             claimed = legacy.claim_launch(run, {"token": "original-owner"})
@@ -106,7 +107,7 @@ class StoreSchemaTest(unittest.TestCase):
         with reopened.database_access():
             self.assertEqual(reopened.db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
             self.assertEqual(reopened.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-            self.assertEqual(reopened.schema_version, SCHEMA_VERSION)
+            self.assertEqual(reopened.schema_version, 2)
         self.assertEqual(reopened.get("project", "project"), project)
         self.assertEqual(reopened.run("run-a"), claimed)
         self.assertEqual(reopened.events(), events)
@@ -238,6 +239,44 @@ except sqlite3.OperationalError as exc:
         self.assertEqual(store.db.execute("SELECT data FROM objects WHERE kind='project'").fetchone()[0], raw)
         self.assertEqual(store.get("project", "p"), {**legacy, "revision": 0})
         self.assertEqual(store.run("run-a"), _run())
+
+    def test_protected_store_upgrades_original_database_durably_without_rewriting_records(self):
+        root = Path(self.tmp.name) / "service"
+        legacy = {"id": "p", "policy": {"engines": ["pydyn.md"], "input_roots": ["/original"], "environments": ["e"]}}
+        raw = json.dumps(legacy, indent=2)
+        store = Store(root)
+        try:
+            self.assertEqual(store.schema_version, 2)
+            with store.database_access(), store.db:
+                store.db.execute("INSERT INTO objects VALUES('project','p',?)", (raw,))
+            run = store.add_run({**_run(project="p"), "status": "queued"})
+            queued = dict(run)
+            claimed = store.claim_launch(run, {"token": "original-owner"})
+            self.assertEqual(claimed["status"], "unknown")
+            events = store.events()
+        finally:
+            store.db.close()
+
+        # Model only the schema ceiling of an old controller, with no service startup.
+        with patch.object(store_module, "SCHEMA_VERSION", 2):
+            old_format = Store(root)
+            old_format.db.close()
+        for protected in (True, False, True):
+            with self.subTest(protected_ssh=protected):
+                reopened = Store(root, protected_ssh=protected)
+                try:
+                    self.assertEqual(reopened.schema_version, 3)
+                    with reopened.database_access():
+                        self.assertEqual(reopened.db.execute("SELECT data FROM objects WHERE kind='project'").fetchone()[0], raw)
+                    self.assertEqual(reopened.get("project", "p"), {**legacy, "revision": 0})
+                    self.assertEqual(reopened.run("run-a"), claimed)
+                    self.assertIsNone(reopened.claim_launch(queued, {"token": "duplicate"}))
+                    self.assertEqual(reopened.events(), events)
+                finally:
+                    reopened.db.close()
+                with patch.object(store_module, "SCHEMA_VERSION", 2):
+                    with self.assertRaisesRegex(RuntimeError, "Worker store schema 3 is newer than supported 2"):
+                        Store(root)
 
     def test_project_revision_rejects_stale_writers_across_connections(self):
         root = Path(self.tmp.name) / "service"

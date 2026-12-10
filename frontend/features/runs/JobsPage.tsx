@@ -7,14 +7,27 @@ import type {ManagedSnapshot} from '../../../contracts/dto/managed-compute';
 import {useMemo,useState} from 'react';
 import {Activity,ArrowUpRight,MessageSquare,RefreshCw,Search,Server} from 'lucide-react';
 import {StatusBadge,statusLabel} from "../../ui/StatusBadge";
-import {t} from "../../ui/i18n";
+import {getLanguage,languageText,t} from "../../ui/i18n";
 import {createJobConversationLookup,filterJobs,unifiedJobs,type ClusterJob,type Job} from "../../app/workspace-shell.mjs";
 import {type Conversation} from '../../../contracts/dto/agent';
 import {type Run} from '../../../contracts/dto/runs';
 import type {HostedRunService} from './selected-service-records.mjs';
 import './jobs-experience.css';
 import RunOrigin from './RunOrigin';
+import {analyzeRoadmap,validateRoadmap} from '../../../contracts/workflows/roadmap.mjs';
 export type RecordObservation={at:number|null;stale:boolean;loaded:boolean;paused?:boolean;workerEpoch?:number;sourceId?:string;sourceChanged?:boolean};
+function planningLabel(task:any){
+ const text=(zh:string,en:string)=>languageText(getLanguage()==='en',zh,en);
+ if(task.roadmap&&!task.parameters?.engine&&Array.isArray(task.roadmap.steps)&&task.roadmap.steps.length>1){
+  const graph=text('计算流程图','Calculation workflow graph');
+  try{
+   const plan=validateRoadmap(task.roadmap),findings=analyzeRoadmap(plan,task.parameters).findings;
+   const missing=[...new Set(findings.filter(item=>['input_needed','ambiguous_file','no_source','confirm','no_outputs'].includes(item.code)).map(item=>item.resource??item.code))].length;
+   return `${graph} · ${plan.steps.length} ${text('个调用','invocations')} · ${missing?`${missing} ${text('处待补充或确认','to complete or confirm')}`:text('草稿','Draft')}`;
+  }catch{return `${graph} · ${text('图待核对','Graph needs review')}`;}
+ }
+ return `${task.parameters?.engine||t('待选择引擎')} · ${t(task.review?.status==='ready'?'待部署':'待完善')}`;
+}
 function time(value:number|undefined|null){return typeof value==='number'&&Number.isFinite(value)&&value>0?new Date(value*1000).toLocaleString():t('尚无记录');}
 export default function JobsPage({managed,managedPending=false,managedScheduleRefreshFailed=false,focusSchedule,local,cluster,observations,tasks,conversations,worker,busy,canRefresh=worker,canOpen,servicePhase,serviceSourceChanged,recordDiagnostic,serviceSelection,readOnly=false,onRefresh,onOpen,onConversation}:{managed?:ManagedSnapshot;managedPending?:boolean;managedScheduleRefreshFailed?:boolean;focusSchedule?:{sourceId:string;scheduleId:string;nonce:string}|null;local:Run[];cluster:ClusterJob[];observations:{local:RecordObservation;cluster:RecordObservation};tasks:any[];conversations:Conversation[];worker:boolean;busy:boolean;canRefresh?:boolean;canOpen?:(location:Job['location'])=>boolean;servicePhase?:'checking'|'ready'|'unavailable';serviceSourceChanged?:boolean;recordDiagnostic?:string;serviceSelection?:{services:HostedRunService[];connectionId:string;onSelect:(connectionId:string)=>void;onUse?:()=>void};readOnly?:boolean;onRefresh:()=>void;onOpen:(job:Job)=>void;onConversation:(conversation:Conversation)=>void}){
  const [location,setLocation]=useState('all'),[status,setStatus]=useState('all'),[period,setPeriod]=useState('all'),[query,setQuery]=useState(''),[planningExpanded,setPlanningExpanded]=useState<boolean|null>(null);
@@ -59,7 +72,7 @@ export default function JobsPage({managed,managedPending=false,managedScheduleRe
   {recordDiagnostic&&<Notice compact severity="warning" data-testid="jobs-source-diagnostic">{recordDiagnostic}</Notice>}
   {servicePhase==='checking'?!!jobs.length&&<LoadingState label={t('正在核对当前作业服务并读取记录…')}/>:servicePhase==='unavailable'?!!jobs.length&&<Notice compact severity="warning">{t('当前作业服务尚未核对或不可用；可同步记录重新检查。')}</Notice>:readOnly&&worker?<Notice compact action={serviceSelection?.onUse&&<Button disabled={busy} onClick={serviceSelection.onUse}>{t('用于当前流程')}</Button>}>{t('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>:!worker&&<Notice compact>{t('作业服务未连接；请先恢复原服务，再打开运行记录。')}</Notice>}
   <div className="jobs-overview" data-testid="jobs-overview">{[{label:'正在规划',value:planning.length,filter:'planning'},{label:'运行中',value:statusCounts.running,filter:'running'},{label:'排队中',value:statusCounts.queued,filter:'queued'},{label:'待核对',value:statusCounts.unknown,filter:'unknown'}].map(card=><button key={card.filter} data-control={card.filter==='planning'?'row':'choice'} data-testid={'jobs-overview-'+card.filter} aria-controls={card.filter==='planning'?'planning-overview':'jobs-records'} aria-pressed={card.filter==='planning'?undefined:status===card.filter} onClick={event=>card.filter==='planning'?showPlanning(event.currentTarget):setStatus(current=>current===card.filter?'all':card.filter)}><span>{t(card.label)}</span><strong>{card.filter==='planning'?card.value:countsKnown?card.value:'—'}</strong></button>)}</div>
-  <Disclosure className="jobs-planning" id="planning-overview" hidden={!planning.length&&!planningExpanded} open={planningExpanded??(planning.length>0&&planning.length<=6)} onToggle={event=>setPlanningExpanded(event.currentTarget.open)} summary={<>{t('规划中的计算流程')} · {planning.length}</>}><div className="planning-cards">{planning.map(task=>{const conversation=conversationByTaskId.get(task.id);return <button key={task.id} data-control="row" disabled={busy||!conversation} onClick={()=>conversation&&onConversation(conversation)}><strong>{task.name}</strong><small>{task.parameters?.engine||t('待选择引擎')} · {t(task.review?.status==='ready'?'待部署':'待完善')}</small></button>;})}</div>{!planning.length&&<p className="muted">{t('尚无规划中的计算流程')}</p>}</Disclosure>
+  <Disclosure className="jobs-planning" id="planning-overview" hidden={!planning.length&&!planningExpanded} open={planningExpanded??(planning.length>0&&planning.length<=6)} onToggle={event=>setPlanningExpanded(event.currentTarget.open)} summary={<>{t('规划中的计算流程')} · {planning.length}</>}><div className="planning-cards">{planning.map(task=>{const conversation=conversationByTaskId.get(task.id);return <button key={task.id} data-control="row" disabled={busy||!conversation} onClick={()=>conversation&&onConversation(conversation)}><strong>{task.name}</strong><small>{planningLabel(task)}</small></button>;})}</div>{!planning.length&&<p className="muted">{t('尚无规划中的计算流程')}</p>}</Disclosure>
   <Disclosure className="jobs-sources" key={showSourceWarning?'attention':'current'} open={showSourceWarning} summary={<>{t('记录来源与读取时间')}</>}><div className="job-observations">{(['local','cluster'] as const).map(source=>{const observed=observations[source];return <div key={source} data-testid={'job-observation-'+source} className={observed.stale?'stale':''}><Server size={15}/><strong>{t(source==='local'?'本地':'集群')}</strong><span>{t(observed.sourceChanged?'其他作业服务的上次记录':observed.paused?'自动同步已暂停 · 点击同步记录重试':observed.stale?servicePhase==='ready'?'记录读取失败 · 保留上次记录':'连接中断 · 状态待核对':observed.loaded?'已读取记录':'尚未读取记录')}</span><small>{t('记录读取时间')} · {time(observed.at)}</small></div>;})}</div></Disclosure>
   <div className="jobs-filters">
    <label className="jobs-search"><span><Search size={14}/>{t('搜索任务')}</span><input data-guide-target="run-search" aria-label={t('搜索任务')} value={query} onChange={event=>setQuery(event.target.value)} placeholder={t('名称、引擎或队列作业号')}/></label>

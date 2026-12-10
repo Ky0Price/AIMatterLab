@@ -3,7 +3,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {assembleInstaller, parseBlockmap, planBlocks, readBytes, UpdateTransferError} from './update-blocks.mjs';
-import {fileDigest, maxBlockmap, maxReleaseManifest, newerRelease, readSignedRelease, setupName, validReleaseVersion} from './update-release.mjs';
+import {applicableDesktopNotices, fileDigest, maxBlockmap, maxReleaseManifest, newerRelease, readSignedRelease, setupName, validReleaseVersion} from './update-release.mjs';
 import {createUpdateFeeds, sourceName, updateSources} from './update-feeds.mjs';
 
 async function regularFile(file) {
@@ -12,6 +12,34 @@ async function regularFile(file) {
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw Error('Invalid file in the update cache');
     return stat;
   } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+const maxLegacyReceiptBytes = 128; // Old writers appended only two file stat numbers.
+
+async function readCachedRelease(file, stat, decodeManifest) {
+  if (!stat || stat.size > maxReleaseManifest + maxLegacyReceiptBytes) return null;
+  const input = await fs.open(file,'r');
+  let bytes = Buffer.alloc(stat.size);
+  try {
+    if (!sameInstallerSnapshot(stat,await input.stat())) return null;
+    for (let offset=0; offset<bytes.length;) {
+      const {bytesRead} = await input.read(bytes,offset,bytes.length-offset,offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    if (!sameInstallerSnapshot(stat,await regularFile(file))) return null;
+  } finally { await input.close(); }
+  if (bytes.length > maxReleaseManifest) {
+    // Only the compact legacy cache format can claim this extra space, not the release itself.
+    const text = bytes.toString('utf8');
+    const legacy = JSON.parse(text);
+    const {installerReceipt,...release} = legacy;
+    if (!Number.isSafeInteger(installerReceipt?.size) || !Number.isFinite(installerReceipt?.mtimeMs) ||
+        Object.keys(installerReceipt).length !== 2 || JSON.stringify({...release,installerReceipt}) !== text) return null;
+    bytes = Buffer.from(JSON.stringify(release));
+    if (bytes.length > maxReleaseManifest) return null;
+  }
+  return {info:decodeManifest(bytes),bytes};
 }
 
 function sameInstallerFile(first, second) {
@@ -43,10 +71,11 @@ async function cachePaths(workspace) {
   return paths;
 }
 
-export async function launchWorkspaceUpdate(file, workspace) {
+export async function launchWorkspaceUpdate(file, workspace, {desktopImpactReviewed}={}) {
   const ready = path.join(path.dirname(file),'restart.ready');
   if (await regularFile(ready)) await fs.unlink(ready);
-  const child = spawn(file,['/S','--updated','--force-run','--wait-pid='+process.pid,'/D='+workspace], {
+  const child = spawn(file,['/S','--updated','--force-run','--wait-pid='+process.pid,
+    ...(validReleaseVersion(desktopImpactReviewed)?['--desktop-impact-reviewed='+desktopImpactReviewed]:[]),'/D='+workspace], {
     cwd:workspace, detached:true, stdio:'ignore', windowsHide:false
   });
   await new Promise((resolve,reject) => { child.once('error',reject); child.once('spawn',resolve); });
@@ -65,10 +94,12 @@ export async function launchWorkspaceUpdate(file, workspace) {
 
 export function createWorkspaceUpdater({workspace, currentVersion, announcement, fetchApi, tokenFor, publish, install, quit, layered, decodeManifest=readSignedRelease}) {
   let state = {phase:workspace ? 'idle' : 'disabled', currentVersion, sequence:0,...announcement?{announcement}:{}};
-  let manifest, operations, appPayload, active, releaseSource, downloadSource, verifiedInstaller;
+  let manifest, manifestBytes, operations, appPayload, active, releaseSource, downloadSource, verifiedInstaller;
   const lifetime = new AbortController();
   const feeds = createUpdateFeeds({fetchApi,tokenFor,signal:lifetime.signal});
   const snapshot = () => ({...state});
+  // Legacy workerCompatibility has no introduction version; validate its signature but never present it as a desktop warning.
+  const updateImpact = info => applicableDesktopNotices(info,currentVersion).map(({zh,en})=>({zh,en}));
   function set(fields) {
     state = {...state,...fields,sequence:state.sequence+1};
     publish(snapshot());
@@ -96,7 +127,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
           await response.body?.cancel();
           continue;
         }
-        data = await readBytes(response,32768);
+        data = await readBytes(response,maxReleaseManifest);
       } catch {
         issues.push({source,status:0});
         continue;
@@ -104,6 +135,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
       // A reachable but untrusted manifest must never select a package.
       try { manifest = decodeManifest(data); }
       catch { throw Error(sourceName(source)+' · Invalid release signature or manifest'); }
+      manifestBytes = data;
       releaseSource = downloadSource = source;
       return true;
     }
@@ -142,17 +174,18 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
   async function restore(paths) {
     const stat = await regularFile(paths.manifest);
     if (!stat) return false;
-    let saved;
     try {
-      if (stat.size <= 32768) saved = decodeManifest(await fs.readFile(paths.manifest));
+      const cached = await readCachedRelease(paths.manifest,stat,decodeManifest);
+      const saved = cached?.info;
       if (saved && newerRelease(saved.version,currentVersion)) {
         // A receipt on disk is editable. Verify the cached bytes once per process.
         const verified = await verifyInstaller(paths.pending,saved);
         if (verified) {
           manifest = saved;
+          manifestBytes = cached.bytes;
           verifiedInstaller = {sha512:saved.sha512, stat:verified};
           releaseSource = downloadSource = updateSources[0];
-          set({phase:'ready',version:saved.version,workerCompatibility:saved.workerCompatibility,fullBytes:saved.files[0].size,detail:undefined});
+          set({phase:'ready',version:saved.version,desktopCompatibility:updateImpact(saved),fullBytes:saved.files[0].size,detail:undefined});
           return true;
         }
       }
@@ -171,8 +204,8 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
     if (!confirmation || confirmation.size !== 0) return true;
     let installed;
     try {
-      const receipt = await regularFile(paths.manifest);
-      if (receipt?.size <= maxReleaseManifest) installed = decodeManifest(await fs.readFile(paths.manifest));
+      const stat = await regularFile(paths.manifest);
+      installed = (await readCachedRelease(paths.manifest,stat,decodeManifest))?.info;
     } catch { /* A stale marker cannot promote a different download. */ }
     const pending = await regularFile(paths.pending);
     if (installed?.version === version && pending?.size === installed.files[0].size) {
@@ -217,7 +250,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
   async function check() {
     if (state.phase === 'ready' || state.phase === 'installing') return snapshot();
     return run(async () => {
-      set({phase:'checking',step:'cache',automatic:false,detail:undefined,issues:undefined,source:undefined,workerCompatibility:undefined,
+      set({phase:'checking',step:'cache',automatic:false,detail:undefined,issues:undefined,source:undefined,desktopCompatibility:undefined,
         reason:undefined,received:0,assembled:0,bytes:undefined,fullBytes:undefined,mode:undefined,version:undefined});
       feeds.clear();
       const paths = await cachePaths(workspace);
@@ -231,9 +264,10 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
         const cached = await layered.restore().catch(() => null);
         if (cached && newerRelease(cached.version,currentVersion)) {
           manifest = cached;
+          manifestBytes = Buffer.from(JSON.stringify(cached));
           appPayload = cached.appPayload;
           releaseSource = downloadSource = updateSources[0];
-          set({phase:'ready',mode:'app',version:cached.version,workerCompatibility:cached.workerCompatibility,fullBytes:appPayload.size});
+          set({phase:'ready',mode:'app',version:cached.version,desktopCompatibility:updateImpact(cached),fullBytes:appPayload.size});
           return;
         }
       }
@@ -241,7 +275,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
       if (!await latest()) return;
       const info = manifest;
       if (!newerRelease(info.version,currentVersion)) { set({phase:'current',version:info.version}); return; }
-      if(info.workerCompatibility)set({workerCompatibility:info.workerCompatibility});
+      set({desktopCompatibility:updateImpact(info)});
       if (layered) appPayload = await layered.candidate(info).catch(() => null);
       if (appPayload) {
         set({phase:'available',version:info.version,mode:'app',bytes:appPayload.size,fullBytes:appPayload.size});
@@ -296,7 +330,8 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
       const stat = await regularFile(paths.pending);
       if (!sameInstallerFile(verified,stat) || !sameInstallerSnapshot(stat,await output.stat())) throw Error('Installer changed during download');
       await output.close(); output = null;
-      await fs.writeFile(receipt,JSON.stringify({...manifest, installerReceipt:{size:stat.size,mtimeMs:stat.mtimeMs}}),{flag:'wx'});
+      // Keep the verified network bytes without adding local metadata to their size budget.
+      await fs.writeFile(receipt,manifestBytes,{flag:'wx'});
       await fs.rename(receipt,paths.manifest);
       verifiedInstaller = {sha512:manifest.sha512, stat};
       set({phase:'ready'});
@@ -333,7 +368,8 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
       return;
     }
     set({phase:'preparing'});
-    try { await install(paths.pending,workspace.directory); }
+    const review = updateImpact(manifest).length ? [{desktopImpactReviewed:manifest.version}] : [];
+    try { await install(paths.pending,workspace.directory,...review); }
     catch (error) { set({phase:'ready',detail:error.message,automatic:false}); return; }
     set({phase:'installing'});
     quit();

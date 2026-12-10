@@ -1,10 +1,12 @@
-import {frontendComponentLoader,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {frontendComponentLoader,loadFrontendI18n,fixtureTreeNodes} from '../helpers/frontend-component-loader.mjs';
+import {agentTaskPage,agentTaskPageProps,workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
+import {validateRoadmap} from '../../contracts/workflows/roadmap.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 import fs from 'node:fs';import assert from 'node:assert/strict';import test from 'node:test';import ts from 'typescript';import React from 'react';import {renderToStaticMarkup as render} from 'react-dom/server';
 const source=fs.readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),ast=ts.createSourceFile('AgentTaskPage.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 function find(n,p){if(p(n))return n;let result;ts.forEachChild(n,c=>{if(!result)result=find(c,p);});return result;}
-const byClass=name=>find(ast,n=>ts.isJsxElement(n)&&n.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(ast)==='className'&&a.initializer?.text===name));const header=byClass('visual-step-header');const artifacts=find(ast,n=>ts.isJsxElement(n)&&n.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(ast)==='className'&&a.initializer?.text==='flow-artifacts'));
+const artifacts=find(ast,n=>ts.isJsxElement(n)&&n.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(ast)==='className'&&a.initializer?.text==='flow-artifacts'));
 const icon=()=>React.createElement('svg',{'aria-hidden':true});function evalNode(node,bindings){const code=ts.transpileModule('return ('+node.getText(ast)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;return new Function('React','Button','Notice','Disclosure',...Object.keys(bindings),code)(React,load('frontend/ui/Button.tsx').default,load('frontend/ui/Notice.tsx').default,load('frontend/ui/Disclosure.tsx').default,...Object.values(bindings));}
 const i18n={exports:loadFrontendI18n({getItem:()=>null,setItem:()=>{}})};
 const load=frontendComponentLoader();
@@ -63,16 +65,103 @@ for(const language of ['zh-CN','en']){
   assert.equal((html.match(/<button/g)||[]).length,3);
   assert.equal((html.match(/<svg/g)||[]).length,4);assert.match(html,/aml-disclosure-arrow/);
  });
- for(const missing of [false,true])test(language+' module header has a keyboard action and only a missing field gets a locator: '+missing,()=>{
-  i18n.exports.setLanguage(language);const located=[];let expanded;
-  const fields=[{key:'temperature',label:'Temperature'}],bodyId='group-sampling';
-  const element=evalNode(header,{t:i18n.exports.t,absent:missing?fields:[],step:{id:'step',title:'参数',fields,tool:null},index:0,expanded:false,bodyId,locateMissing:id=>located.push(id),setOpen:fn=>{expanded=fn({});},ChevronDown:icon});
-  const nodes=all(element),status=nodes.find(n=>n.props.className?.split(' ').includes('module-missing-action')),heading=nodes.find(n=>n.props.className==='visual-step-heading');
-  assert.equal(heading.props['aria-expanded'],false);assert.equal(heading.props['aria-controls'],bodyId);
-  assert(status.props['aria-label'].includes(i18n.exports.t(missing?'定位模块缺项':'模块参数齐全')));
-  if(missing){assert.equal(status.type,load('frontend/ui/Button.tsx').default);status.props.onClick();assert.deepEqual(located,['step']);}
-  else{assert.equal(status.type,'span');assert.equal(status.props.onClick,undefined);assert.equal(status.props.tabIndex,undefined);}
+ for(const missing of [false,true])test(language+' module header has a keyboard action and only a missing field gets a locator: '+missing,async t=>{
+  const calls=[],field={key:'temperature',label:'Temperature',required:true,type:'number'},parameters={temperature:missing?null:300};
+  const task={id:'header-task',name:'Module controls',provider:'codex',threadId:'header-thread',workflowVersion:2,parameters,missingFields:[],artifacts:[],
+   steps:[{id:'other',title:'Other module',fields:[{...field,key:'other'}]},{id:'step',title:'参数',fields:[field]}]};
+  const invoke=async(method,data)=>{calls.push({method,data});throw Error('Unexpected IPC '+method);};
+  const props=agentTaskPageProps(task,{worker:false});
+  const env=workflowExperienceEnvironment(invoke);env.messages.setLanguage(language);
+  const h=env.mount(agentTaskPage,props);t.after(h.unmount);await h.flush();
+  const module=id=>h.find(n=>n.props?.['data-task-step']===id);
+  const header=()=>fixtureTreeNodes(module('step')).find(n=>n.props?.className==='visual-step-header');
+  const heading=(id='step')=>fixtureTreeNodes(module(id)).find(n=>n.props?.className==='visual-step-heading');
+  const nodes=fixtureTreeNodes(header()),status=nodes.find(n=>n.props.className?.split(' ').includes('module-missing-action'));
+  const bodyId=heading().props['aria-controls'];
+  assert.equal(heading().type,'button');assert.equal(heading().props.type,'button');assert.equal(heading().props['aria-expanded'],false);
+  assert.equal(fixtureTreeNodes(module('step')).find(n=>n.props?.className==='visual-step-body').props.id,bodyId);
+  assert.equal(status.props['aria-label'].split(' · ')[0],language==='en'?(missing?'Locate missing module input':'Module parameters complete'):(missing?'定位模块缺项':'模块参数齐全'));
   assert.equal(nodes.find(n=>n.props.className==='flow-dot '+(missing?'missing':'ready')).props['aria-hidden'],'true');
-  heading.props.onClick();assert.deepEqual(expanded,{step:true});assert.equal((render(element).match(/<button/g)||[]).length,missing?2:1);
+  if(missing){
+   assert.equal(status.type,'button');
+   const queries=[],fieldActions=[],control={focus:value=>fieldActions.push(['focus',value])};
+   const fieldElement={parentElement:null,querySelector:selector=>{
+    assert.equal(selector,'.aml-field-control :is(input,textarea,select,button):enabled');return control;
+   },scrollIntoView:value=>fieldActions.push(['scroll',value])};
+   h.id('agent-task-page').props.ref.current={getClientRects:()=>[{}],querySelector(selector){queries.push(selector);return {querySelector(key){queries.push(key);return fieldElement;}};}};
+   h.find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});await h.flush();
+   status.props.onClick();await h.flush();while(env.frames.length)env.frames.shift()();
+   assert.deepEqual(queries,['[data-task-step="step"] .visual-step-body','[data-field="temperature"]']);
+   assert(fixtureTreeNodes(module('step')).some(n=>n.type?.name==='WorkflowInvocationEditor'&&n.props.invocation.id==='step'));
+   assert.deepEqual(fieldActions,[['scroll',{block:'center',behavior:'smooth'}],['focus',{preventScroll:true}]]);
+   assert.equal(heading('other').props['aria-expanded'],false);assert.equal(heading().props['aria-expanded'],true);
+   assert.equal(h.find(n=>n.type==='input'&&n.props.type==='checkbox').props.checked,false);
+   heading().props.onClick();await h.flush();assert.equal(heading().props['aria-expanded'],false);
+  }else{assert.equal(status.type,'span');assert.equal(status.props.onClick,undefined);assert.equal(status.props.tabIndex,undefined);}
+  heading().props.onClick();await h.flush();assert.equal(heading().props['aria-expanded'],true);assert.equal(heading().props['aria-controls'],bodyId);
+  const server=workflowExperienceEnvironment(invoke,undefined,{ssr:true});server.messages.setLanguage(language);
+  const {ToastProvider}=server.load('frontend/ui/Toast.tsx');
+  // Native button markup supplies Enter/Space activation; the hook fixture
+  // above checks the resulting callback/state, not browser event dispatch.
+  const html=render(React.createElement(ToastProvider,null,React.createElement(server.load(agentTaskPage).default,props)));
+  const headings=[...html.matchAll(/<div class="visual-step-header">(.*?)<\/div>/g)];assert.equal(headings.length,2);
+  const actualHeader=headings[1][1];
+  assert.match(actualHeader,/<button\b(?=[^>]*type="button")(?=[^>]*class="[^"]*\bvisual-step-heading\b[^"]*")(?=[^>]*aria-expanded="false")[^>]*>/);
+  assert(actualHeader.includes(status.props['aria-label']));
+  assert.equal((actualHeader.match(/<button/g)||[]).length,missing?2:1);
+  assert.deepEqual(calls,[]);assert.deepEqual(parameters,{temperature:missing?null:300});
  });
 }
+
+test('graph and list entries share the same group members, and one member opens in only one place',async t=>{
+ const calls=[],env=workflowExperienceEnvironment(async(method,data)=>{calls.push({method,data});throw Error('Unexpected IPC '+method);});
+ const groupId='scan',members=['cold','warm'],parameters={cold:{value:260},warm:{value:285}};
+ const steps=members.map(id=>({id,title:id,fields:[{key:id+'.value',label:id,type:'number',required:true}]}));
+ const roadmap=validateRoadmap({schema_version:1,inputs:[],outputs:[],resources:[],
+  steps:members.map(id=>({id,label:id,tool:'example.scan',parameter_field:id,inputs:[],outputs:[]})),
+  display_groups:[{id:groupId,label:'Temperature scan',members}]});
+ const task={id:'scan-task',name:'Temperature scan',threadId:'scan-thread',provider:'codex',workflowVersion:2,parameters,steps,roadmap,missingFields:[],artifacts:[]};
+ const h=env.mount(agentTaskPage,agentTaskPageProps(task,{worker:false}));t.after(h.unmount);await h.flush();
+ const graph=()=>h.find(n=>n.type?.name==='WorkflowRoadmap'),group=()=>h.find(n=>n.type?.name==='WorkflowInvocationGroup');
+ const heading=id=>fixtureTreeNodes(h.find(n=>n.props?.['data-task-step']===id)).find(n=>n.props?.className==='visual-step-heading');
+ const focused=[],trigger={isConnected:true,getClientRects:()=>[{}],focus:options=>focused.push(options)};
+ const groupView='frontend/features/workflows/WorkflowInvocationEditor.tsx';
+ const openMembers=view=>view.find(n=>n.props?.className==='invocation-group-members').props.onToggle({currentTarget:{open:true}});
+ const displayed=view=>view.nodes().flatMap(n=>n.props?.['data-group-member']?[n.props['data-group-member']]:[]);
+ const drawing=env.mount('frontend/features/workflows/WorkflowRoadmap.tsx',graph().props);t.after(drawing.unmount);await drawing.flush();
+ const graphButton=()=>drawing.find(n=>n.props?.['data-roadmap-group']===groupId);
+ assert.equal(graphButton().props['aria-expanded'],false);
+ graphButton().props.onClick({currentTarget:trigger});await h.flush();drawing.props(graph().props);await drawing.flush();
+ const graphPanel=h.id('roadmap-invocation-editor');assert.equal(graphButton().props['aria-expanded'],true);
+ assert.equal(graphButton().props['aria-controls'],graphPanel.props.id);
+ const underneath=env.mount(groupView,group().props,'WorkflowInvocationGroup');t.after(underneath.unmount);await underneath.flush();
+ assert.deepEqual(displayed(underneath),[]);openMembers(underneath);await h.flush();underneath.props(group().props);await underneath.flush();
+ assert.deepEqual(displayed(underneath),members);
+ assert(members.every(id=>heading(id).props['aria-expanded']===false));
+ let stopped=false;graphPanel.props.onKeyDown({key:'Escape',stopPropagation(){stopped=true;}});await h.flush();while(env.frames.length)env.frames.shift()();
+ assert.equal(stopped,true);assert.deepEqual(focused,[{preventScroll:true}]);assert(!h.nodes().some(n=>n.props?.['data-testid']==='roadmap-invocation-editor'));
+ drawing.props(graph().props);await drawing.flush();assert.equal(graphButton().props['aria-expanded'],false);
+ const listButton=()=>h.find(n=>n.props?.['data-module-group']===groupId);
+ const listFocus=[],listTrigger={...trigger,focus:options=>listFocus.push(options)};
+ assert.equal(listButton().props['aria-expanded'],false);
+ listButton().props.onClick({currentTarget:listTrigger});await h.flush();assert.equal(listButton().props['aria-controls'],h.id('module-group-editor').props.id);
+ assert.notEqual(listButton().props['aria-controls'],graphPanel.props.id);
+ assert.equal(group().props.membersOpen,true);
+ const otherPage=env.mount(agentTaskPage,agentTaskPageProps(task,{worker:false}));t.after(otherPage.unmount);await otherPage.flush();
+ assert.notEqual(otherPage.find(n=>n.type?.name==='WorkflowRoadmap').props.invocationPanelId,graphPanel.props.id);
+ const inList=env.mount(groupView,group().props,'WorkflowInvocationGroup');t.after(inList.unmount);await inList.flush();
+ assert.deepEqual(displayed(inList),members);assert.equal(heading('cold').props['aria-expanded'],false);
+ const listMembers=inList.find(n=>n.props?.className==='invocation-group-members');
+ listMembers.props.onToggle({currentTarget:{open:false}});await h.flush();inList.props(group().props);
+ assert.deepEqual(displayed(inList),[]);
+ openMembers(inList);await h.flush();inList.props(group().props);assert.deepEqual(displayed(inList),members);
+ stopped=false;h.id('module-group-editor').props.onKeyDown({key:'Escape',stopPropagation(){stopped=true;}});await h.flush();while(env.frames.length)env.frames.shift()();
+ assert.equal(stopped,true);assert.deepEqual(listFocus,[{preventScroll:true}]);assert.equal(listButton().props['aria-expanded'],false);
+ listButton().props.onClick({currentTarget:listTrigger});await h.flush();assert.equal(group().props.membersOpen,true);
+ heading('cold').props.onClick();await h.flush();assert(!h.nodes().some(n=>n.props?.['data-testid']==='module-group-editor'));
+ assert.equal(heading('cold').props['aria-expanded'],true);assert.equal(heading('warm').props['aria-expanded'],false);
+ graph().props.onInvocation({kind:'step',id:'cold',trigger});await h.flush();assert.equal(heading('cold').props['aria-expanded'],false);
+ heading('cold').props.onClick();await h.flush();assert.equal(heading('cold').props['aria-expanded'],true);
+ assert(!h.nodes().some(n=>n.props?.['data-testid']==='roadmap-invocation-editor'));
+ assert.deepEqual(calls,[]);assert.deepEqual(parameters,{cold:{value:260},warm:{value:285}});
+});

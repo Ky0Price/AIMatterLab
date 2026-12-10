@@ -1,32 +1,11 @@
-// Called from the isolated real-MD acceptance script on WSL. Use the production
-// renderer, preload, main and worker. Only the native dialog choice is scripted.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
-import {_electron as electron} from 'playwright';
-import {Catalog} from '../backend/main/workspace/catalog.mjs';
-import {TaskRecords} from '../backend/main/workspace/task-records.mjs';
+// The retired desktop leg of scripts/verify-roadmap-md.py --desktop used only
+// the legacy local WSL binding. Fail before launch rather than silently skip or
+// fall back to another target. This does not change the separate science script.
+throw Error('not_run (engineering): the native desktop WSL execution route is retired; this is not a scientific validation result.');
 
-const [output,port,distro]=process.argv.slice(2),repo=fileURLToPath(new URL('../',import.meta.url));
-const relative=path.relative(path.join(repo,'.studio'),path.resolve(output));
-assert(relative&&!relative.startsWith('..')&&!path.isAbsolute(relative)&&distro&&Number.isInteger(Number(port)));
-const {snapshot}=JSON.parse(fs.readFileSync(path.join(output,'review.json'),'utf8'));
-const profile=path.join(output,'desktop-profile');fs.mkdirSync(profile);
-const catalog=new Catalog(path.join(profile,'studio')),records=new TaskRecords(catalog,()=>{});
-const {project_id,environment_id,gpu,max_seconds}=snapshot.target,workerRoot=path.posix.resolve(path.posix.dirname(snapshot.initial.control.path),'../worker');
-const binding={distribution:distro,port:Number(port),root:workerRoot};
-const task=records.create({provider:'deepseek',planningMode:true,workflowVersion:2,request:snapshot.original_request});
-const threadId='acceptance-'+task.id;
-records.attach(task.id,'deepseek',threadId);
-records.event({provider:'deepseek',method:'item/completed',params:{threadId,item:{tool:'present_task',result:{
- id:task.id,kind:'task-parameters',name:snapshot.name,steps:['MD','Analysis'],missing_fields:[],
- roadmap:snapshot.roadmap,parameters:{...snapshot.task_parameters,engine:'gpumd.md',files:Object.values(snapshot.initial).map(item=>item.path)}
-}}}});
-records.save({...records.read(task.id),workspaceChoice:'draft',deployment:{revision:1,workerBinding:binding,
- config:{target:'local',projectId:project_id,targetId:environment_id,gpu,maxSeconds:max_seconds}}});
-catalog.put('settings','main',{distribution:distro,workerPort:Number(port),workerRoot,language:'zh-CN',agentProvider:'deepseek'});
-catalog.db.close();
+// Historical native interaction and receipt assertions, left intact as a
+// reference and not runnable against a retired worker binding.
+/*
 const wrapper=path.join(output,'desktop-wrapper.mjs'),approval=path.join(output,'dialog-approved.json');
 fs.writeFileSync(wrapper,`import {app,dialog} from 'electron';
 import fs from 'node:fs';
@@ -75,3 +54,4 @@ try{
  fs.writeFileSync(path.join(output,'desktop-result.json'),JSON.stringify({task_id:task.id,execution_id:rows[0].id,snapshot_sha256:rows[0].snapshot_sha256,
   goals:rows[0].goals.map(g=>[g.resource,g.status]),scope:'Production renderer/preload/main and WSL worker; native confirmation choice supplied by the acceptance harness.'},null,2));
 }finally{await app.close();}
+*/

@@ -5,9 +5,9 @@ description: Author real scientific inputs, reviewable values and pyGAS graphs i
 
 # Author scientific inputs in the current workflow
 
-1. Start from the current task, saved assets and manual edits. If a previously empty engine needs a target API read, save the selected engine and actual files as a scaffold on the same `studioTaskId` first.
-2. Match the objective to the current `describe_engine` contract and actual inputs. Preserve scientific choices. Derive topology, units, software fields and paths from verified evidence. Research uncertainties within the user's source limits. Leave unresolved scientific settings editable and label pilot proposals.
-3. Save real files, then read back and bind their returned paths. Use the current hash or graph/source receipt when editing, and reconcile a newer revision without overwriting manual changes. Keep the project files and parameter form synchronized.
-4. Publish with `present_task` using its current schema. Keep provenance, missing scientific choices and test outcomes visible, with numerical validation controls drawn only from the selected engine contract. A draft ends at saved reviewable materials. Review, build and execution follow the current delegation and grants.
+1. Start from the current task, saved assets and manual edits. Use the advertised `save_calculation_workflow` for the first draft; use `present_task` for changes to an existing task. In a standalone engine form, if the target API read needs a selected engine, save that route on the same task first. A graph instead binds tools, input files and parameters per invocation; do not add a single-job scaffold to it.
+2. Match the objective to the current `describe_engine` contract and actual inputs. Preserve scientific choices. Derive topology, units, software fields and paths from verified evidence. Research uncertainties within the user's source limits. Leave unresolved settings editable and label pilot proposals.
+3. Save and read back real files through the authorized source, then bind the returned paths. Use the current hash or graph/source receipt when editing; do not overwrite newer manual changes. Keep actual inputs and form controls synchronized.
+4. Preserve provenance and gaps. Use only the selected engine’s declared numerical validation controls. A draft ends at saved reviewable materials; review, validation and execution are separate. For whole-graph execution or observation follow `workflow.roadmap`.
 
 Read the offered [input files and target APIs](references/input-files.md), [parameter form and review](references/review-form.md) or [pyGAS graph guide](references/pygas-graphs.md) for the task at hand. Use the catalog to switch to roadmap planning or an explicitly delegated independent job.

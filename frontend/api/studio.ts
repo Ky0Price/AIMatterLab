@@ -1,6 +1,6 @@
 import type {RpcEvent} from '../../contracts/dto/agent';
 
-export interface Studio {conversationHistory?:true;sourceDev?:boolean;invoke<T=any>(method:string,data?:unknown):Promise<T>;onEvent(callback:(event:RpcEvent)=>void):()=>void}
+export interface Studio {conversationHistory?:true;sourceDev?:boolean;reserveComposerSend?(requestId:string):void;invoke<T=any>(method:string,data?:unknown):Promise<T>;onEvent(callback:(event:RpcEvent)=>void):()=>void}
 
 declare global {interface Window {studio?:Studio}}
 

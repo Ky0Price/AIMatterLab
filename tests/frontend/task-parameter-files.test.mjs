@@ -16,6 +16,7 @@ const controls=frontendComponentLoader({
   return [state.values[index],next=>{state.values[index]=next;}];
  }},
  'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},
+ 'lucide-react':{FolderOpen:'FolderOpen',FileText:'FileText',Plus:'Plus',X:'X'},
  './Button':{default:'button'},
  './Disclosure':{default:fixtureDisclosure},
  './Field':{default:({label,children})=>jsx('div',{children:[label,children({id:'field'})]})},

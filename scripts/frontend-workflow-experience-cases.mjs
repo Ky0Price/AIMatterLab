@@ -21,7 +21,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
    await import('/frontend/features/workflows/workflow-roadmap.css');
    setLanguage('en');
-   const inputs={task_id:'fixture',confirmed_at:1,snapshot_sha256:'b'.repeat(64),goals:[]};
+   const inputs={task_id:'fixture',confirmed_at:1,snapshot_sha256:'b'.repeat(64),history_origin:{sourceId:'c'.repeat(64),kind:'cluster',generation:'fixture'},goals:[]};
    const source={step_id:'md',port:'trajectory',run_id:'original-md-run'};
    const rows=[{...inputs,id:'current',status:'failed',project_policy_sha256:'b'.repeat(64),nodes:{
     md:{status:'failed',run_status:'succeeded',exit:{exit_code:0},run_id:source.run_id,job_id:'42',
@@ -32,10 +32,10 @@ export async function frontendWorkflowExperienceCases({check,out}){
      outputs:{},consumed:[{port:'trajectory',producer:source,sha256:'a'.repeat(64),bytes_read:482,samples:2}]},
     rejected:{status:'failed',run_status:'succeeded',run_id:'rejected-run',outputs:{},consumption:{status:'failed',error:'Frozen input hash differs'}}}},
     {...inputs,id:'historical',status:'passed',nodes:{historic:{status:'passed',run_status:'succeeded',run_id:'historic-run',consumed:[{port:'trajectory',sha256:'c'.repeat(64),bytes_read:100,samples:1}]}}}];
-   window.studio.invoke=async(method,data)=>{window.__test.calls.push({method,data});if(method==='task.roadmap.list')return structuredClone(rows);throw Error('Unexpected fixture IPC '+method);};
+   window.studio.invoke=async(method,data)=>{window.__test.calls.push({method,data});if(method==='task.roadmap.list')return {rows:structuredClone(rows),unavailable:false};throw Error('Unexpected fixture IPC '+method);};
    document.getElementById('root').style.cssText='width:360px;max-width:100%;margin:auto;padding:8px';
    window.renderWithProviders(React.createElement(Panel,{taskId:'fixture',revision:'current',connected:true,
-    disabled:false,configured:true,defaultEnvironment:'fixture',environments:[],nodes:[],onRun:id=>window.__test.selectedRun=id}));
+    disabled:false,configured:true,defaultEnvironment:'fixture',environments:[],nodes:[],onRun:request=>window.__test.selectedRun=request}));
   });
   const panel=page.getByTestId('roadmap-execution');
   await panel.locator(':scope > summary').click();
@@ -57,8 +57,8 @@ export async function frontendWorkflowExperienceCases({check,out}){
   assert.match(await historical.innerText(),/No per-port observations recorded[\s\S]*Bytes consumed · historic\.trajectory · 100 B/);
   assert.equal(await historical.getByTestId('roadmap-consumption-historic').count(),0);
   await md.getByRole('button',{name:'42'}).click();
-  assert.equal(await page.evaluate(()=>window.__test.selectedRun),'original-md-run');
-  assert.deepEqual(await page.evaluate(()=>window.__test.calls),[{method:'task.roadmap.list',data:{taskId:'fixture'}}]);
+  assert.deepEqual(await page.evaluate(()=>window.__test.selectedRun),{taskId:'fixture',executionId:'current',stepId:'md',runId:'original-md-run',snapshotSha256:'b'.repeat(64),origin:{sourceId:'c'.repeat(64),kind:'cluster',generation:'fixture'}});
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls),[{method:'task.roadmap.list',data:{taskId:'fixture',history:true}}]);
   await snapshot(page,'roadmap-per-port-and-consumption-receipt');
  });
  await check('workflow-experience-roadmap-late-history-keeps-confirmed-receipt',async page=>{
@@ -69,7 +69,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    window.roadmapHistoryProperty=async({index,retry,lateError,otherCount})=>{
     const taskId='workflow-'+index,reads=[],calls=[];
     const execution='execution-'+index,sha='f'.repeat(64);
-    const record=(id,job,owner=taskId)=>({task_id:owner,id,confirmed_at:1,snapshot_sha256:sha,status:'succeeded',goals:[],
+    const record=(id,job,owner=taskId)=>({task_id:owner,id,confirmed_at:1,snapshot_sha256:sha,status:'succeeded',history_origin:{sourceId:'c'.repeat(64),kind:'cluster',generation:'fixture'},goals:[],
      nodes:{compute:{status:'passed',run_id:job,job_id:job}}});
     const others=Array.from({length:otherCount},(_,offset)=>record('other-'+offset,'other-job-'+offset));
     const prior=record(execution,'old-job'),confirmed=record(execution,'confirmed-job'),observed=record(execution,'observed-job');
@@ -99,11 +99,12 @@ export async function frontendWorkflowExperienceCases({check,out}){
      panel().querySelector(selector).click();
     }
     const displayed=()=>({rows:receiptButtons(),historyError:!!panel().querySelector('[role="alert"]')});
+     const history=rows=>({rows,unavailable:false});
     render(taskId);
     await until(()=>panel()&&!panel().open,'fresh closed panel');
     await click(':scope > summary');
     await until(()=>reads.length===1,'initial history');
-    reads[0].resolve(retry?[prior,...others]:others);
+    reads[0].resolve(history(retry?[prior,...others]:others));
     await until(()=>receiptButtons().length===otherCount+Number(retry),'saved history rows');
     await click('[data-testid="roadmap-preview"]');
     await until(()=>reads.length===2,'history request started by preview');
@@ -112,24 +113,24 @@ export async function frontendWorkflowExperienceCases({check,out}){
     // Resolve in the same browser turn, before React can run the replacement history effect.
     gate.resolve(confirmed);
     if(lateError)reads[1].reject(Error('Late previous read failed'));
-    else reads[1].resolve(retry?[prior,...others]:others);
-    await until(()=>reads.length===3,'refresh of confirmed execution');
-    const afterConfirm=displayed();
+    else reads[1].resolve(history(retry?[prior,...others]:others));
+    await until(()=>reads.length>=3,'refresh of confirmed execution');
+    const afterConfirm={...displayed(),confirmed:!!panel().querySelector('[data-testid="roadmap-confirmation-summary"]')};
     reads[2].reject(Error('Current history is temporarily unavailable'));
     await until(()=>displayed().historyError,'current history failure');
     const afterFailure=displayed();
     historyAction().click();
     await until(()=>reads.length===4,'manual retry');
-    reads[3].resolve([observed,...others]);
+    reads[3].resolve(history([observed,...others]));
     await until(()=>receiptButtons()[0]==='observed-job','fresh history');
     const afterRetry=displayed();
     historyAction().click();
     await until(()=>reads.length===5,'pending read from previous scope');
     render('next-'+taskId);
     await until(()=>reads.length===6,'read from new scope');
-    reads[5].resolve([record('new-scope','new-scope-job','next-'+taskId)]);
+    reads[5].resolve(history([record('new-scope','new-scope-job','next-'+taskId)]));
     await until(()=>receiptButtons()[0]==='new-scope-job','new scope receipt');
-    reads[4].resolve([prior,...others]);
+    reads[4].resolve(history([prior,...others]));
     await new Promise(requestAnimationFrame);
     return {afterConfirm,afterFailure,afterRetry,afterSwitch:displayed(),calls};
    };
@@ -138,8 +139,8 @@ export async function frontendWorkflowExperienceCases({check,out}){
    const retry=pick([false,true]),lateError=index%2!==0,otherCount=integer(1,4);
    const result=await page.evaluate(values=>window.roadmapHistoryProperty(values),{index,retry,lateError,otherCount});
    const others=Array.from({length:otherCount},(_,offset)=>'other-job-'+offset);
-   assert.deepEqual(result.afterConfirm,{rows:['confirmed-job',...others],historyError:false});
-   assert.deepEqual(result.afterFailure,{rows:['confirmed-job',...others],historyError:true});
+   assert.deepEqual(result.afterConfirm,{rows:[...(retry?['old-job']:[]),...others],historyError:false,confirmed:true});
+   assert.deepEqual(result.afterFailure,{rows:[],historyError:true});
    assert.deepEqual(result.afterRetry,{rows:['observed-job',...others],historyError:false});
    assert.deepEqual(result.afterSwitch,{rows:['new-scope-job'],historyError:false});
    assert.deepEqual(result.calls.filter(({method})=>method==='task.roadmap.confirm'),[{

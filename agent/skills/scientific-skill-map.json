@@ -896,7 +896,7 @@
       ],
       "status": "implemented_authorized_execution_validation_evidence_separate",
       "phase": "deployment",
-      "adaptation": "Use the current managed compute tools for a leased worker. A visual workflow is optional for independent jobs. The *_cluster_run tools apply to the original legacy worker interface when advertised.",
+      "adaptation": "Use the current managed compute tools for a leased worker. A visual workflow is optional for independent jobs; an expressly delegated independent submission needs no Agent review. A whole graph follows workflow.roadmap. The *_cluster_run tools apply to the original legacy worker interface when advertised.",
       "reference_files": {
         "studio-compute-workflow": [
           "references/lsf.json",
@@ -958,9 +958,10 @@
       "title": "计算流程图与输入输出规划",
       "engines": [],
       "skills": ["studio-workflow-roadmap"],
-      "tools": ["present_task", "describe_engine"],
+      "tools": ["describe_engine", "save_calculation_workflow", "present_task", "submit_calculation_workflow", "read_calculation_workflow_submission"],
       "phase": "orchestration",
       "status": "implemented_bundled_planning",
+      "adaptation": "Use only tools advertised for the current scope. Save a first editable graph with save_calculation_workflow and update an existing draft with present_task. Only the default assistant may use submit_calculation_workflow after explicit delegation in the original live human Send, on the original authorized managed SSH job service with the graph revision at Send or this turn's first successful graph save. Observe the recorded graph attempt with read_calculation_workflow_submission (task_id and attempt_id), never retry an unknown submission. The manual graph path and ordinary independent jobs are separate.",
       "reference_files": {
         "studio-workflow-roadmap": ["references/roadmap-contract.md", "references/execution-receipts.md"]
       }
@@ -970,7 +971,7 @@
       "title": "Detailed input and graph authoring",
       "engines": [],
       "skills": ["studio-workflow-authoring"],
-      "tools": ["find_local_input_files", "import_workflow_input", "copy_project_inputs", "read_project_input", "write_project_input", "present_task"],
+      "tools": ["find_local_input_files", "import_workflow_input", "copy_project_inputs", "read_project_input", "write_project_input", "save_calculation_workflow", "present_task"],
       "phase": "authoring",
       "status": "implemented_bundled_authoring",
       "reference_files": {

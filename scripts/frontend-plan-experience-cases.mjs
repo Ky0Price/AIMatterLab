@@ -19,7 +19,7 @@ export async function frontendPlanExperienceCases({check,out}){
      resources:[{id:'input',label:'Fixture input',field:'file'},...steps.map(s=>({id:s.id+'-out',label:s.id+' output'}))],steps}};
    let checked=false;f.toolChoices=[];
    window.studio.invoke=async(method,data)=>{
-    if(method==='task.roadmap.list')return f.executionHistory||[];
+    if(method==='task.roadmap.list')return {rows:f.executionHistory||[],unavailable:false};
     if(method==='task.deployment.context')return {taskId:task.id,projects:[],clusters:[]};
     if(method==='task.roadmap.preview'){
      if(f.nativeStep)return {snapshot_sha256:'c'.repeat(64),snapshot:{task_id:task.id,name:task.name,original_request:'Native check',initial:{},goals:[],target:{cluster_id:'q',max_seconds:60},steps:[{...f.nativeStep,version:{version:'e'.repeat(64)},entry:{kind:'native_adapter'},environment:{id:'q'},environment_sha256:'f'.repeat(64),inputs:{},outputs:{},argv:['gpumd'],parameters:{}}]}};
@@ -247,18 +247,28 @@ export async function frontendPlanExperienceCases({check,out}){
    const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');
    const test=window.__test,invoke=window.studio.invoke,owner={id:'codex:fixture-thread',threadId:'fixture-thread',provider:'codex',name:'Saved project chat',projectId:'original-project',taskId:null,updatedAt:1};
    const sessionSelection={nonce:'restore-original',conversation:owner};
-   test.activeProject=owner.projectId;
    test.conversation={...owner};
+   test.planningOwnerReceipts=[];
    window.studio.invoke=async(method,data)=>{
-    if(method==='conversation.remember')return test.conversation;
+    if(method==='conversation.remember'){
+     test.calls.push({method,data});
+     if(data.provider!==owner.provider||data.threadId!==owner.threadId)throw Error('Unexpected conversation owner');
+     // Like TaskRecords.remember, a stored project takes precedence over a workbench default.
+     const previous=test.conversation;
+     return test.conversation={...previous,projectId:previous.projectId||data.projectId||null,updatedAt:previous.updatedAt+1};
+    }
     if(method==='compute.resourceWorkspace.session'){test.calls.push({method,data});throw Error('Chat must not look up the workspace on its own');}
-    if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:owner.threadId,turns:[{items:[{type:'agentMessage',id:'prior',text:'Original discussion retained'}]}]}};
+    if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method)){
+     test.calls.push({method,data});
+     return {model:'fixture-model',thread:{id:data.params.threadId,turns:[{items:[{type:'agentMessage',id:'prior',text:'Original discussion retained'}]}]}};
+    }
     return invoke(method,data);
    };
    function Host(){
     const [planningMode,setPlanningMode]=window.React.useState(false);
     return window.React.createElement(Agent,{sessionSelection,selectedLocalConversation:owner,
-     projectId:'another-workbench-project',planningMode,onPlanningModeChange:setPlanningMode,onError:error=>{test.planningError=String(error);},context:'{}'});
+     projectId:'another-workbench-project',planningMode,onPlanningModeChange:setPlanningMode,
+     onConversation:record=>{if(record)test.planningOwnerReceipts.push(record);},onError:error=>{test.planningError=String(error);},context:'{}'});
    }
    window.renderWithProviders(window.React.createElement(Host));
   });
@@ -267,21 +277,34 @@ export async function frontendPlanExperienceCases({check,out}){
   assert.equal(await page.getByLabel('生成计算流程',{exact:true}).isChecked(),false);
   const before=await page.evaluate(()=>window.__test.calls.length);
   await page.getByTestId('agent-planning-mode').check();
+  assert.equal(await page.getByTestId('agent-planning-mode').isChecked(),true);
+  const message='继续原项目，只制定流程，暂不执行';
+  const startsTurn=call=>call.method==='agent.rpc'&&call.data.method==='turn/start';
   assert.equal(await page.evaluate(offset=>window.__test.calls.slice(offset).some(call=>call.method==='task.create'||call.method==='agent.rpc'&&call.data.method==='turn/start'),before),false);
-  await page.locator('.composer textarea').fill('继续原项目，只制定流程，暂不执行');
+  await page.locator('.composer textarea').fill(message);
   await page.locator('.composer .send').click();
   await page.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data.method==='turn/start')||window.__test.planningError);
-  const observed=await page.evaluate(()=>({calls:window.__test.calls,error:window.__test.planningError,projectId:window.__test.activeProject}));
+  const observed=await page.evaluate(()=>({calls:window.__test.calls,error:window.__test.planningError,
+   receipts:window.__test.planningOwnerReceipts,task:window.__test.task}));
   assert.equal(observed.error,undefined);
-  const created=observed.calls.filter(call=>call.method==='task.create').map(call=>call.data);
-  assert.equal(created.length,1);
-  assert.equal(created[0].projectId,observed.projectId);
-  assert.equal(created[0].threadId,'fixture-thread');
-  const turn=observed.calls.find(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');
-  assert.equal(turn.data.params.planningMode,true);
-  assert.equal(turn.data.params.threadId,'fixture-thread');
-  assert.equal(observed.calls.some(call=>call.method==='compute.resourceWorkspace.session'),false);
-  assert.equal(observed.calls.some(call=>['task.execute','task.roadmap.confirm','compute.resource.activate'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='thread/start'),false);
+  assert.deepEqual(observed.calls.filter(call=>call.method==='task.create'),[]);
+  assert.equal(observed.task,undefined);
+  const remembers=observed.calls.filter(call=>call.method==='conversation.remember').map(call=>call.data);
+  assert.deepEqual(remembers.map(data=>[data.provider,data.threadId,data.intent]),[
+   ['codex','fixture-thread',undefined],['codex','fixture-thread',message],
+  ]);
+  assert.equal(remembers[0].projectId,'original-project','restoration uses the saved project, not the separate workbench default');
+  assert.equal(remembers[1].planningMode,true);
+  assert.deepEqual(observed.receipts.map(row=>[row.id,row.projectId,row.taskId]),[
+   ['codex:fixture-thread','original-project',null],['codex:fixture-thread','original-project',null],
+  ]);
+  const turns=observed.calls.filter(startsTurn);assert.equal(turns.length,1);
+  const [{data:{provider,params}}]=turns;
+  assert.equal(provider,'codex');assert.equal(params.planningMode,true);assert.equal(params.reviewMode,false);
+  assert.equal(params.threadId,'fixture-thread');assert.equal(params.input[0].text,message);assert.equal(params.studioTaskId,undefined);
+  assert.equal(await page.getByTestId('agent-current-workflow').count(),0);
+  assert.equal(await page.getByTestId('agent-session-workspace').count(),0);
+  assert.equal(observed.calls.some(call=>['compute.resourceWorkspace.session','agent.bindProject','task.execute','task.roadmap.confirm','compute.resource.activate'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='thread/start'),false);
   await shot(page,'planning-retains-saved-project-without-file-location-entry');
  });
 
@@ -291,7 +314,7 @@ export async function frontendPlanExperienceCases({check,out}){
    const {default:RoadmapExecutionPanel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
    const test=window.__test,invoke=window.studio.invoke;
    window.studio.invoke=async(method,data)=>{
-    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.list')return {rows:[],unavailable:false};
     if(method==='task.roadmap.preview'){
      test.calls.push({method,data});
      return {snapshot_sha256:'a'.repeat(64),snapshot:{task_id:data.taskId,name:'Saved plan',original_request:'Continue the original flow',

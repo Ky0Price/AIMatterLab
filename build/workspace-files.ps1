@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('Install','Verify','Remove')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Install','PrepareUpgrade','Verify','Remove')][string]$Mode,
     [Parameter(Mandatory)][string]$Workspace,
     [Parameter(Mandatory)][string]$Manifest,
     [string]$PayloadSizes
@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Test-AppPath([string]$Name, [string]$Type) {
-    $exact = @('resources\app.asar', 'resources\tool-sources.json', 'resources\agent-runtimes\dsh\runtime.json')
+    $exact = @('resources\app.asar', 'resources\app-integrity.json', 'resources\tool-sources.json', 'resources\agent-runtimes\dsh\runtime.json')
     $trees = @('resources\app.asar.unpacked\worker', 'resources\agent-runtimes\dsh\bundles',
         'resources\studio-dsh', 'resources\studio-skills', 'resources\studio-tools', 'resources\terminal-service')
     if ($Name -match '\.(dll|exe|node|pyd|dylib|so(\.\d+)*)$') { return $false }
@@ -84,6 +84,19 @@ try {
         $known = $true
     }
     if ($Mode -ne 'Install' -and !$known) { throw 'Cannot confirm the installed workspace.' }
+    if ($Mode -eq 'PrepareUpgrade') {
+        if ($known -and $files.Contains('resources\studio-updater\app-files.txt')) {
+            $hot = Read-HotProgramFiles $rootDir
+            if ($hot -and $hot.Files.Contains('resources\app-integrity.json')) {
+                $appFilesPath = [IO.Path]::Combine($rootDir.FullName, 'resources', 'studio-updater', 'app-files.txt')
+                $kept = @([IO.File]::ReadLines($appFilesPath) | Where-Object { $_ -cne 'F|resources\app-integrity.json' })
+                $utf8 = [Text.UTF8Encoding]::new($false, $true)
+                [IO.File]::WriteAllText($appFilesPath, (($kept -join "`n") + "`n"), $utf8)
+            }
+        }
+        exit 0
+    }
+    $hadAppIntegrity = $files.Contains('resources\app-integrity.json')
     if ($Mode -ne 'Verify' -and $known -and $files.Contains('resources\studio-updater\app-files.txt')) {
         $hot = Read-HotProgramFiles $rootDir
         if ($hot) {
@@ -93,6 +106,7 @@ try {
             }
             $files.UnionWith($hot.Files)
             $directories.UnionWith($hot.Directories)
+            if ($Mode -eq 'Remove' -and $hadAppIntegrity) { [void]$files.Add('resources\app-integrity.json') }
         }
     }
     $ownedFiles = [Collections.Generic.List[IO.FileInfo]]::new()

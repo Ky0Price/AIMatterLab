@@ -20,7 +20,7 @@ export async function workRunFaults({check}){
   await editor.locator('.view-lines').click();await page.keyboard.press('Control+End');await page.keyboard.insertText('\n# local review edit');
   await panel.getByRole('button',{name:'run.py *',exact:true}).waitFor();
   const modal=page.getByRole('dialog',{name:'更换来源路径',exact:true});
-  await exerciseFault(page,'c-38d783211f03f0fed1',async()=>{
+  await exerciseFault(page,'c-8b704512db39342091',async()=>{
    await input.fill('/fixture/new-review-source.py');await modal.waitFor();await page.keyboard.press('Escape');
    await modal.waitFor({state:'detached'});assert.equal(await input.inputValue(),'/fixture/run/simulation/run.py');
    await panel.getByRole('button',{name:'run.py *',exact:true}).waitFor();
@@ -45,7 +45,7 @@ export async function workRunFaults({check}){
    const render=()=>window.renderTest('RunReview',{...props,run});return render();
   });
   const title=page.getByLabel('计算名称',{exact:true});await title.fill('Revised audit run');
-  await exerciseFault(page,'c-3dbc3c90bb717f4244',async()=>{
+  await exerciseFault(page,'c-04dfac4f046e21cfcf',async()=>{
    const execute=page.getByTestId('execute-reviewed');assert.equal(await execute.isEnabled(),true);await execute.click();
    await page.locator('.run-detail').getByText('Verified execution revision',{exact:true}).waitFor();
    await execute.waitFor({state:'detached'});

@@ -1,6 +1,10 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {createVerifiedWorkerScope} from '../compute/verified-worker-scope.mjs';
+import {canReadSshRoadmapReceipt,observedSshRoadmapFormat} from './roadmap-execution.mjs';
+import {isSshWorkerBinding,sameSshWorkerData,taskWorkerSource} from '../../../contracts/compute/task-worker-binding.mjs';
+import {historySourceId,verifiedHistorySource} from './workflow-history-source.mjs';
+import {assertRoadmapReceipt,createRoadmapAttempts,roadmapExecutionId} from './roadmap-attempts.mjs';
 
 const INDEX='tool-workflow-index',INTENT='tool-workflow-creation';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -11,7 +15,7 @@ const ownerFacts=owner=>[owner?.serial,owner?.provider,owner?.threadId,owner?.ta
 const workspaceFacts=task=>[task.workspaceChoice,task.workspace?.id,task.workspace?.root,task.workspace?.workerBinding];
 
 /** Desktop references and human actions only. Store/Service remain the run authority. */
-export function createToolWorkflowController({catalog,groups,configurations,worker,getSettings,current,currentTarget=()=>null,getTask,assertIdle,confirm,now=Date.now}){
+export function createToolWorkflowController({catalog,groups,configurations,worker,getSettings,current,currentTarget=()=>null,getTask,assertIdle,confirm,now=Date.now,sources=()=>[],resolveObservedDelegation,originalOwner}){
  const scopes=createVerifiedWorkerScope({worker,getSettings,current,currentTarget,label:'Workflow'});
  function taskFor(taskId){
   token(taskId);const task=getTask(taskId),owner=current();
@@ -26,14 +30,18 @@ export function createToolWorkflowController({catalog,groups,configurations,work
   if(worker.connection.health?.tool_workflow_schema!==1)throw Error('The original service does not support tool-group workflows; explicit service configuration is required');
   return {binding:ticket.binding,workspace:structuredClone(task.workspace),assert};
  }
- function reference(taskId,executionId){token(executionId);const value=catalog.get(INDEX,executionId);if(!value||value.schema_version!==1||value.task_id!==taskId)throw Error('Unknown tool workflow reference for this task');return value;}
- function note(expected,value){
+ function reference(taskId,executionId){token(executionId);const value=catalog.get(INDEX,executionId);if(!value||value.schema_version!==1||value.task_id!==taskId||value.execution_id!==executionId)throw Error('Unknown tool workflow reference for this task');return value;}
+ function checkReceipt(expected,value){
   const execution=value?.execution,workflow=value?.workflow;
   if(!execution||!workflow||execution.schema_version!==1||workflow.schema_version!==2||execution.id!==expected.execution_id||workflow.id!==expected.workflow_id||execution.workflow_id!==workflow.id||execution.workspace_id!==expected.workspace_id||workflow.workspace_id!==expected.workspace_id||!equal(execution.target,expected.target)||workflow.project_id!==expected.target.project_id||!equal(execution.group,{id:expected.group_id,version:expected.group_version})||!equal(workflow.tool_group_refs,[{id:expected.group_id,version:expected.group_version}])||execution.execution_mode!=='manual_step_review'||workflow.execution_mode!=='manual_step_review'||!Number.isSafeInteger(execution.revision)||execution.revision<1||!Array.isArray(execution.steps))throw Error('Worker workflow identity, version or target differs');
   token(execution.id);token(workflow.id);
   if(execution.snapshot_sha256!==expected.snapshot_sha256)throw Error('Worker workflow snapshot identity changed');
   const bindings=execution.steps.map(step=>({id:step.id,tool_id:step.tool_id,package_version:step.package_version,function_id:step.function_id,configuration_id:step.configuration_id,execution_skill_id:step.execution_skill_id}));
   if(!equal(bindings,expected.step_bindings))throw Error('Worker step configuration or execution skill differs from the frozen selection');
+ }
+ function note(expected,value){
+  checkReceipt(expected,value);
+  const {execution}=value;
   return catalog.transaction(()=>{
    const fresh=catalog.get(INDEX,execution.id);
    if(fresh&&(!equal([fresh.execution_id,fresh.workflow_id,fresh.task_id,fresh.workspace_id,fresh.worker_binding,fresh.group_id,fresh.group_version,fresh.target,fresh.step_bindings,fresh.snapshot_sha256,fresh.creation_request_id,fresh.request_sha256],[expected.execution_id,expected.workflow_id,expected.task_id,expected.workspace_id,expected.worker_binding,expected.group_id,expected.group_version,expected.target,expected.step_bindings,expected.snapshot_sha256,expected.creation_request_id,expected.request_sha256])||execution.revision<fresh.last_revision))throw Error('Late or changed workflow authority reply');
@@ -43,35 +51,118 @@ export function createToolWorkflowController({catalog,groups,configurations,work
  async function request(value,route,extra={}){
   const expected=reference(value.task_id,value.execution_id),ticket=await verified(value.task_id,expected.worker_binding);
   if(ticket.workspace.id!==expected.workspace_id)throw Error('Restore this workflow’s original workspace before operating its steps');
-  const result=await worker.request('POST',route,{execution_id:value.execution_id,...extra});ticket.assert();return note(expected,result);
+  const result=await worker.request('POST',route,{execution_id:value.execution_id,...extra});ticket.assert();
+  return note(expected,result);
  }
- const recordsFor=(kind,taskId)=>catalog.recordsForTask?.(kind,taskId)??catalog.list(kind).filter(value=>value.task_id===taskId);
- const listFor=taskId=>recordsFor(INDEX,taskId).map(value=>structuredClone(value));
+ const recordsFor=(kind,taskId)=>catalog.recordsForTask?.(kind,taskId)??catalog.list(kind).filter(value=>value?.task_id===taskId);
+ const listFor=(taskId,{id,workerBinding})=>recordsFor(INDEX,taskId)
+  .filter(row=>row?.schema_version===1&&row.task_id===taskId&&row.workspace_id===id&&equal(row.worker_binding,workerBinding))
+  .map(row=>structuredClone(row));
  const intentKey=(binding,taskId,requestId)=>digest([binding,taskId,requestId]);
  const api={
   async context(value){
    exact(value,['task_id']);const ticket=await verified(value.task_id),owner_key=digest([ownerFacts(current()),currentTarget(),ticket.binding,worker.connectionEpoch,workspaceFacts(taskFor(value.task_id))]);
-   return {task_id:value.task_id,owner_key,workspace_id:ticket.workspace.id,worker_binding:ticket.binding,groups:groups.list({}),configurations:configurations.list({}).filter(item=>equal(item.worker_binding,ticket.binding)),workflows:listFor(value.task_id).filter(item=>item.workspace_id===ticket.workspace.id),creations:recordsFor(INTENT,value.task_id).filter(item=>item.source_request?.workspace_id===ticket.workspace.id&&equal(item.worker_binding,ticket.binding)).map(({request_id,status,name,group_id,group_version,execution_id,reason})=>({request_id,status,name,group_id,group_version,...execution_id?{execution_id}:{},...reason?{reason}:{}}))};
+   return {task_id:value.task_id,source_id:historySourceId(ticket.binding),owner_key,workspace_id:ticket.workspace.id,worker_binding:ticket.binding,groups:groups.list({}),configurations:configurations.list({}).filter(item=>equal(item.worker_binding,ticket.binding)),workflows:listFor(value.task_id,ticket.workspace),creations:recordsFor(INTENT,value.task_id).filter(item=>item.source_request?.workspace_id===ticket.workspace.id&&equal(item.worker_binding,ticket.binding)).map(({request_id,status,name,group_id,group_version,execution_id,reason})=>({request_id,status,name,group_id,group_version,...execution_id?{execution_id}:{},...reason?{reason}:{}}))};
   },
-  list(value){exact(value,['task_id']);const task=taskFor(value.task_id);return listFor(value.task_id).filter(item=>item.workspace_id===task.workspace.id);},
+  list(value){exact(value,['task_id']);const task=taskFor(value.task_id);return listFor(value.task_id,task.workspace);},
   async locateRun(value){
-   exact(value,['run_id']);token(value.run_id);const ticket=await scopes.verified(),run=await worker.request('POST','/api/run/status',{run_id:value.run_id});ticket.assert();
-   const binding=run?.studio_workflow_binding;
-   if(run?.id===value.run_id&&binding?.schema_version===2){
-    const ref=catalog.get('roadmap-execution-index',binding.execution_id);
-    if(!ref||!equal(ref.worker_binding,ticket.binding)||ref.snapshot_sha256!==binding.snapshot_sha256||ref.task_id!==binding.workflow_id)throw Error('Restore the original confirmed workflow and service');
-    const state=await worker.request('POST','/api/workflow/roadmap/status',{task_id:ref.task_id,execution_id:ref.id});ticket.assert();
-    const task=getTask(ref.task_id);
-    if(!task?.threadId||state.id!==ref.id||state.snapshot_sha256!==ref.snapshot_sha256||state.nodes?.[binding.step_id]?.run_id!==run.id)throw Error('Unexpected roadmap run identity');
-    return {roadmap:true,task_id:task.id,provider:task.provider,thread_id:task.threadId,conversation_id:task.provider+':'+task.threadId,workspace_id:task.workspace?.id||'',workflow_id:task.id,execution_id:ref.id,step_id:binding.step_id,run_id:run.id};
+   exact(value,['run_id','kind','origin','binding']);token(value.run_id);
+   const {kind,origin,binding}=value,roadmap=binding?.schema_version===2;
+   exact(origin,['sourceId',...(Object.hasOwn(origin??{},'generation')?['generation']:[])]);hex(origin.sourceId);
+   if(Object.hasOwn(origin,'generation')&&(typeof origin.generation!=='string'||!origin.generation||origin.generation.length>200||/[\r\n\0]/.test(origin.generation)))throw Error('Invalid original service generation');
+   if(!['local','cluster'].includes(kind)||!roadmap&&(kind!=='local'||binding?.schema_version!==1))throw Error('Expected an original workflow run binding');
+   exact(binding,['schema_version','workflow_id','execution_id','step_id','snapshot_sha256',...(roadmap?['tool_version']:['group_id','group_version','configuration_id','execution_skill_id','execution_skill_sha256'])]);
+   token(binding.workflow_id);token(binding.execution_id);token(binding.step_id);hex(binding.snapshot_sha256);
+   if(roadmap){if(typeof binding.tool_version!=='string'||!binding.tool_version||binding.tool_version.length>256)throw Error('Expected the original tool version');}
+   else{token(binding.group_id);hex(binding.group_version);token(binding.configuration_id);token(binding.execution_skill_id);hex(binding.execution_skill_sha256);}
+   const index=roadmap?'roadmap-execution-index':INDEX,ref=catalog.get(index,binding.execution_id);
+   const indexedSource=historySourceId(ref?.worker_binding),ssh=isSshWorkerBinding(ref?.worker_binding);
+   if(!ref||!indexedSource||((!roadmap||!ssh)&&indexedSource!==origin.sourceId)||ref.snapshot_sha256!==binding.snapshot_sha256)throw Error('Run binding does not match the original confirmed workflow reference and service');
+   const task=getTask(ref.task_id),owner=structuredClone(current());
+   if(task?.id!==ref.task_id||!task?.provider||!task.threadId)throw Error('The original workflow conversation is unavailable');
+   const {provider,threadId}=task;
+   const ownership=value=>[value?.id,value?.provider,value?.threadId,value?.workflowVersion,value?.authoring?.projectId??value?.projectId??null,...(roadmap?[taskWorkerSource(value)]:workspaceFacts(value??{}))];
+   const facts=structuredClone(ownership(task));
+   const readOriginalOwner=()=>originalOwner?.(provider,threadId);
+   const original=structuredClone(readOriginalOwner());
+   const originalFacts=value=>[value?.taskId,value?.provider,value?.threadId,value?.projectId??null];
+   const originalScope=originalFacts(original);
+   if(originalOwner&&(original?.taskId!==task.id||original?.provider!==provider||original?.threadId!==threadId))throw Error('The original workflow conversation is unavailable');
+   const immutable=row=>row&&Object.fromEntries(Object.entries(row).filter(([key])=>!['observation','last_revision','scientific_revision'].includes(key)));
+   const authority=structuredClone(immutable(ref));
+   const assertOwner=()=>{
+    if(!equal(current(),owner)||!equal(ownership(getTask(ref.task_id)),facts)||!equal(immutable(catalog.get(index,binding.execution_id)),authority)||
+      (originalOwner&&!equal(originalFacts(readOriginalOwner()),originalScope)))throw Error('Original workflow owner or index changed');
+   };
+   let transport,delegated,assertManual=()=>{};
+   if(roadmap){
+    if(task.workflowVersion!==2||ref.id!==binding.execution_id||ref.task_id!==binding.workflow_id||ref.id!==roadmapExecutionId(ref.task_id,ref.snapshot_sha256)||kind!==(ssh?'cluster':'local'))throw Error('Unexpected roadmap run identity');
+    const candidates=catalog.list('roadmap-submission-attempt').filter(row=>row.taskId===task.id&&row.executionId===ref.id);
+     if(candidates.length>1)throw Error('Unexpected original delegation');
+     delegated=candidates[0];
+    if(delegated){
+     if(!resolveObservedDelegation)throw Error('Original delegation is not available');
+     if(delegated.source?.sourceId!==origin.sourceId||indexedSource!==origin.sourceId)throw Error('Original workflow lease source changed');
+     const projectId=task.authoring?.projectId||task.projectId;
+     if(projectId&&projectId!==delegated.projectId)throw Error('Original delegation project changed');
+     const recordedOwner={provider:task.provider,threadId:task.threadId,taskId:task.id,projectId:delegated.projectId};
+     const leaseOwner=original??recordedOwner;
+     if((leaseOwner.projectId??null)!==(recordedOwner.projectId??null))throw Error('Original delegation owner changed');
+     const attempts=createRoadmapAttempts(catalog);
+     const guard=()=>{
+      assertOwner();
+      if(originalOwner&&!equal(readOriginalOwner(),leaseOwner))throw Error('Original delegation owner changed');
+      const saved=attempts.forOwner(delegated.id,leaseOwner);
+      if(!saved||saved.attemptToken!==delegated.attemptToken||saved.executionId!==ref.id||saved.snapshotSha256!==ref.snapshot_sha256||
+       !equal(saved.source,delegated.source)||!equal(saved.target,delegated.target)||!equal(saved.workspace,delegated.workspace)||!equal(saved.workspaceReceipt,delegated.workspaceReceipt)||
+       !equal(saved.source.binding,ref.worker_binding)||(ref.job_record_schema??1)!==saved.source.format||
+       saved.confirmedAt!==undefined&&saved.confirmedAt!==ref.confirmed_at)throw Error('Unexpected original delegation');
+     };
+     guard();const port=await resolveObservedDelegation(leaseOwner,task,delegated,guard,origin);
+     const assert=()=>{guard();port.assertCurrent();};assert();
+     const generation=port.proof?.generation;
+     if(port.proof?.sourceId!==origin.sourceId||!generation||(origin.generation!==undefined&&generation!==origin.generation))throw Error('Original workflow lease generation changed');
+     // Even an unpinned lookup must read both records through the original lease.
+     transport={generation,assert,async read(route,data){assert();try{return await port.worker.request('POST',route,data);}finally{assert();}}};
+    }else{
+     const authorized=taskWorkerSource(task)?.binding;
+     if(!equal(authorized,ref.worker_binding)&&!sameSshWorkerData(authorized,ref.worker_binding))throw Error('Restore the original authorized roadmap source');
+     assertManual=()=>{if(catalog.list('roadmap-submission-attempt').some(row=>row.taskId===task.id&&row.executionId===ref.id))throw Error('Original workflow authority changed');};
+    }
+   }else{
+    const step=ref.step_bindings?.find(step=>step.id===binding.step_id);
+    if(ref.schema_version!==1||ref.execution_id!==binding.execution_id||ref.workflow_id!==binding.workflow_id||ref.group_id!==binding.group_id||ref.group_version!==binding.group_version||!step||step.configuration_id!==binding.configuration_id||step.execution_skill_id!==binding.execution_skill_id)throw Error('Run binding does not match the original workflow reference');
+    if(task.workflowVersion!==2||task.workspaceChoice!=='workspace'||task.workspace?.id!==ref.workspace_id||!equal(task.workspace?.workerBinding,ref.worker_binding))throw Error('Select the original conversation and workspace for this retained workflow step');
    }
-   if(run?.id!==value.run_id||binding?.schema_version!==1)throw Error('This run is not a registered tool-group workflow step');
-   const expected=catalog.get(INDEX,binding.execution_id);if(!expected||expected.schema_version!==1)throw Error('The run is retained by the worker but its desktop workflow reference is unavailable');
-   if(!equal(expected.worker_binding,ticket.binding))throw Error('Restore this run’s original verified job service');
-   const result=await worker.request('POST','/api/workflow/read',{execution_id:expected.execution_id});ticket.assert();note(expected,result);const step=result.execution.steps.find(step=>step.id===binding.step_id);
-   if(!step||step.run_id!==run.id||binding.workflow_id!==expected.workflow_id||binding.snapshot_sha256!==expected.snapshot_sha256||binding.group_id!==expected.group_id||binding.group_version!==expected.group_version||binding.configuration_id!==step.configuration_id||binding.execution_skill_id!==step.execution_skill_id)throw Error('Run binding no longer matches its frozen workflow step');
-   const task=getTask(expected.task_id);if(!task?.provider||!task.threadId||task.workspace?.id!==expected.workspace_id)throw Error('Select the original conversation and workspace for this retained workflow step');
-   return {task_id:task.id,provider:task.provider,thread_id:task.threadId,conversation_id:task.provider+':'+task.threadId,workspace_id:expected.workspace_id,workflow_id:expected.workflow_id,execution_id:expected.execution_id,step_id:step.id,run_id:run.id};
+   transport??=await verifiedHistorySource({worker,current,currentTarget,getSettings,sources,binding:ref.worker_binding,origin,assertOwner:()=>{assertOwner();assertManual();},
+    checkSsh:roadmap&&ssh?(actual,health)=>{
+     const format=observedSshRoadmapFormat(ref.worker_binding,actual,health);
+     if(!canReadSshRoadmapReceipt(ref.worker_binding,ref.job_record_schema,actual,format))throw Error('Original job receipt format is not compatible');
+    }:undefined});
+   if(roadmap){
+    const state=await transport.read('/api/workflow/roadmap/status',{task_id:ref.task_id,execution_id:ref.id});
+    transport.assert();if(delegated)assertRoadmapReceipt(delegated,state);
+    if(state?.id!==ref.id||state.task_id!==ref.task_id||state.snapshot_sha256!==ref.snapshot_sha256||state.confirmed_at!==ref.confirmed_at||
+       !Object.hasOwn(state.nodes??{},binding.step_id)||state.nodes[binding.step_id]?.run_id!==value.run_id||
+       (delegated&&Object.keys(state.initial_private_versions??{}).length))throw Error('Unexpected roadmap run identity');
+   }
+   const route=kind==='cluster'?'/api/cluster/observation':'/api/run/status';
+   let run;
+   try{run=await transport.read(route,{run_id:value.run_id});}
+   catch{transport.assert();throw Error('Could not read the original job record');}
+   transport.assert();
+   if(run?.id!==value.run_id||(run.kind==='cluster-run')!==(kind==='cluster')||run.migration_origin||
+       delegated?.target&&(run.project_id!==delegated.target.project_id||run.cluster_id!==delegated.target.cluster_id)||
+       !equal(run.studio_workflow_binding,binding))throw Error('Run binding no longer matches its frozen workflow step');
+   if(!roadmap){
+    const result=await transport.read('/api/workflow/read',{execution_id:ref.execution_id});
+    transport.assert();checkReceipt(ref,result);const step=result.execution.steps.find(step=>step.id===binding.step_id);
+    if(step?.run_id!==run.id||step.review?.execution_skill_sha256&&step.review.execution_skill_sha256!==binding.execution_skill_sha256)throw Error('Run binding no longer matches its frozen workflow step');
+   }
+   transport.assert();
+   const generation=transport.generation;
+   return {...(roadmap?{roadmap:true}:{}),task_id:task.id,provider:task.provider,thread_id:task.threadId,conversation_id:task.provider+':'+task.threadId,
+    workspace_id:roadmap?'':ref.workspace_id,workflow_id:binding.workflow_id,execution_id:binding.execution_id,step_id:binding.step_id,run_id:run.id,source_id:origin.sourceId,...(generation?{source_generation:generation}:{}),snapshot_sha256:binding.snapshot_sha256};
   },
   async create(value){
    exact(value,['task_id','workspace_id','name','directory_name','group_id','group_version','configurations','request_id']);assertIdle();token(value.request_id);token(value.group_id);hex(value.group_version);

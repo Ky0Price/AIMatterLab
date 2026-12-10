@@ -249,7 +249,7 @@ export class ConversationAgentHub extends EventEmitter{
  retireDraft(entry){if(entry!==this.foreground&&entry.threadId===null&&!entry.operations&&!this.busy(entry))this.retire(entry);}
  retire(entry){
   if(entry.closed)return;
-  entry.closed=true;this.entries.delete(entry.id);
+  entry.closed=true;this.entries.delete(entry.id);this.clearRoadmapSend(entry);
   entry.computeChoice?.cancel();
   for(const approval of entry.operationApprovals.values())approval.cancel();
   if(this.byThread.get(key(entry.provider,entry.threadId))===entry)this.byThread.delete(key(entry.provider,entry.threadId));
@@ -259,7 +259,7 @@ export class ConversationAgentHub extends EventEmitter{
   if(!exactThreadId(threadId))throw Error('Invalid native conversation identity');
   const existing=this.byThread.get(key(entry.provider,threadId));
   if(existing&&existing!==entry)throw Error('Native conversation already belongs to another transport');
-  if(entry.threadId&&entry.threadId!==threadId){this.byThread.delete(key(entry.provider,entry.threadId));entry.liveTurn=null;entry.settledTurns.clear();}
+  if(entry.threadId&&entry.threadId!==threadId){this.clearRoadmapSend(entry);this.byThread.delete(key(entry.provider,entry.threadId));entry.liveTurn=null;entry.settledTurns.clear();}
   entry.threadId=threadId;this.byThread.set(key(entry.provider,threadId),entry);this.publishState(entry);
  }
 
@@ -276,10 +276,10 @@ export class ConversationAgentHub extends EventEmitter{
   }
   return this.scope.run(entry,()=>this.runSession(this.identity(entry),async()=>{
    entry.operations=(entry.operations||0)+1;
-   if(claimTurn){entry.preparing=true;entry.turnOrigin=origin;entry.workflowDraftTurn=null;entry.turnGeneration=(entry.turnGeneration||0)+1;this.publishState(entry);}
+   if(claimTurn){entry.preparing=true;entry.turnOrigin=origin;entry.workflowDraftTurn=null;this.clearRoadmapSend(entry);entry.turnGeneration=(entry.turnGeneration||0)+1;this.publishState(entry);}
    try{return await run();}finally{
     entry.operations--;
-    if(claimTurn){entry.preparing=false;if(!entry.turnId)entry.workflowDraftTurn=null;this.publishState(entry);}
+    if(claimTurn){entry.preparing=false;if(!entry.turnId){entry.workflowDraftTurn=null;this.clearRoadmapSend(entry);}this.publishState(entry);}
     this.retireDraft(entry);
    }
   }));
@@ -311,6 +311,76 @@ export class ConversationAgentHub extends EventEmitter{
   const entry=this.entries.get(sessionId);
   return entry&&!entry.closed&&entry.provider===provider&&entry.threadId===threadId&&entry.turnOrigin==='human'&&entry.turnId&&entry.turnId!==entry.interruptingTurn?entry.workflowDraftTurn:null;
  }
+ allowRoadmapSend(owner,admission){
+  const entry=this.scope.getStore(),context=entry?.hub.contexts.get(owner.provider);
+  if(!admission||!entry||entry.closed||entry.detached||!entry.preparing||entry.turnId||entry.turnOrigin!=='human'||
+    entry.provider!==owner.provider||entry.threadId!==owner.threadId||context?.threadId!==owner.threadId||
+    context?.taskId!==owner.taskId||context?.projectId!==owner.projectId)return;
+  const send={...admission,owner:Object.freeze({...owner}),context,generation:entry.turnGeneration,run:new AbortController()};
+  entry.roadmapSend=send;
+  return ()=>{if(entry.roadmapSend===send)this.clearRoadmapSend(entry);};
+ }
+ clearRoadmapSend(entry){
+   const send=entry.roadmapSend;entry.roadmapSend=null;
+   send?.run.abort();send?.invalidateDirection?.();
+ }
+ roadmapSendForTurn(scope){
+  const entry=this.entries.get(scope?.sessionId),send=entry?.roadmapSend;
+  if(!send||scope.isSubagent||entry.closed||entry.detached||entry.provider!==scope.provider||entry.threadId!==scope.threadId||
+     entry.turnOrigin!=='human'||!entry.turnId||entry.turnId!==send.turnId||entry.turnId===entry.interruptingTurn||entry.turnGeneration!==send.generation||
+     entry.hub.contexts.get(scope.provider)!==send.context||scope.taskId!==send.owner.taskId||scope.projectId!==send.owner.projectId||scope.checkCurrent?.()!==true)return null;
+  return Object.freeze({request:send.request,requestId:send.requestId,owner:send.owner,
+   generation:send.generation,turnId:entry.turnId,resource:send.resource,revision:send.revision,signal:send.run.signal,
+   checkResource:send.checkResource,direction:send.direction});
+ }
+
+ bindRoadmapDirection(entry,turnId){
+  const send=entry.roadmapSend;if(!send||Object.hasOwn(send,'direction')||entry.turnId!==turnId)return;
+  send.turnId=turnId;
+  try{send.direction=this.roadmapDirectionTransport(entry,send);}catch{send.direction=null;}
+ }
+ roadmapDirectionTransport(entry,send){
+  const {provider,threadId,turnId}=entry,bridge=entry.hub.bridge(provider),child=bridge?.process;
+  if(!child)return null;
+  const attached=()=>{
+   if(send.run.signal.aborted||entry.closed||entry.provider!==provider||entry.threadId!==threadId||entry.hub.bridge(provider)!==bridge||bridge.process!==child||entry.turnId!==turnId)
+    throw Error('Original provider turn changed');
+  };
+  if(provider==='codex'){
+   const {host}=bridge,selection=bridge.directionTurns?.get(threadId),authBinding=host?.captureDirectionAuth?.();
+   if(selection?.modelProvider!=='openai'||!selection.model||!selection.effort||!authBinding||!this.options.codexRoadmapDirection)return null;
+   const {executable,lifecycle,contextKey,compatibility}=bridge,installedVersion=compatibility?.installedVersion;
+   // Only the typed submit enters review; later ambiguity invalidates it.
+    let used=false;
+    const invalidate=()=>bridge.invalidateDirectionSelection?.(threadId,selection);
+    send.invalidateDirection=invalidate;
+    const assertCurrent=()=>{
+     try{
+      attached();
+      if(entry.roadmapSend!==send||entry.turnGeneration!==send.generation||entry.hub.contexts.get(provider)!==send.context)
+       throw Error('Original provider turn changed');
+      if(bridge.host!==host)throw Error('Original Codex account changed');
+      host.assertDirectionAuth(authBinding,used?undefined:selection);
+      if(bridge.directionTurns.get(threadId)!==selection||bridge.executable!==executable||bridge.lifecycle!==lifecycle||
+         bridge.contextKey!==contextKey||bridge.compatibility?.installedVersion!==installedVersion)
+       throw Error('Original Codex model changed');
+      send.checkResource?.();send.resource?.assertCurrent();
+     }catch(error){invalidate();throw error;}
+    };
+   return {assertCurrent,run:async(data,{signal,assertCurrent:check})=>{
+     if(used)throw Error('Original Codex turn was already interpreted');
+     const current=()=>{signal.throwIfAborted();assertCurrent();check();};
+     try{
+      current();
+      await bridge.recheckDirectionAuth?.(authBinding,selection,current,signal);
+      if(used)throw Error('Original Codex turn was already interpreted');
+      used=true;current();
+     }catch(error){invalidate();throw error;}
+     return this.options.codexRoadmapDirection({executable,installedVersion,authBinding,...selection,data,signal,assertCurrent:current});
+    }};
+  }
+  return bridge.captureRoadmapDirection?.(threadId,turnId,attached)??null;
+ }
  turnOrigin(provider,threadId){return this.byThread.get(key(provider,threadId))?.turnOrigin;}
  contextBusy(){return [...this.entries.values()].some(entry=>this.busy(entry));}
  assertContextIdle(){
@@ -335,10 +405,10 @@ export class ConversationAgentHub extends EventEmitter{
   rememberLiveTurn(entry,event.method,params);
   const tagged={...event,provider:entry.provider,params:{...params,...threadId?{threadId}:{}}};
   if(event.method==='studio/accountUpdated'&&entry.hub.loginStatus[entry.provider]?.modelAccess==='passed')this.auth.loginStatus[entry.provider]={...this.auth.loginStatus[entry.provider],modelAccess:'passed'};
-  if(started)entry.turnId=turnId;
+  if(started){entry.turnId=turnId;this.bindRoadmapDirection(entry,turnId);}
   if(completed){
    entry.settledTurns.add(turnId);
-   entry.turnId=null;entry.workflowDraftTurn=null;
+   entry.turnId=null;entry.workflowDraftTurn=null;this.clearRoadmapSend(entry);
    entry.computeChoice?.cancel();
    for(const approval of entry.operationApprovals.values())approval.cancel();
    entry.declinedOperations.clear();
@@ -350,7 +420,7 @@ export class ConversationAgentHub extends EventEmitter{
    tagged.params.studioTurnBusy=this.busy(entry);
   }
   if(event.method==='studio/codexDisconnected'){
-   entry.turnId=null;entry.workflowDraftTurn=null;entry.computeChoice?.cancel();
+   entry.turnId=null;entry.workflowDraftTurn=null;this.clearRoadmapSend(entry);entry.computeChoice?.cancel();
    for(const approval of entry.operationApprovals.values())approval.cancel();
    entry.declinedOperations.clear();entry.requests.clear();
   }
@@ -516,9 +586,12 @@ export class ConversationAgentHub extends EventEmitter{
     if(entry.closed||this.auth.deleted(provider,params.threadId))throw Error('Conversation was deleted');
     return this.decorateRead(entry,result);
    }
-   if(method==='turn/interrupt'||method==='turn/steer'){
+   if(method==='model/select'&&entry.roadmapSend&&entry.turnId)this.clearRoadmapSend(entry);
+    if(method==='turn/interrupt'||method==='turn/steer'){
     const turnId=method==='turn/interrupt'?params.turnId:params.expectedTurnId;
     if(!turnId||turnId!==entry.turnId)throw Error('The specified reply is no longer active in this conversation');
+    // Steering changes the original instruction; no old submission can survive it.
+    this.clearRoadmapSend(entry);
     if(method==='turn/interrupt'){
      entry.interruptingTurn=turnId;
      for(const approval of entry.operationApprovals.values())approval.cancel();
@@ -535,7 +608,7 @@ export class ConversationAgentHub extends EventEmitter{
    if(method==='thread/start'&&result.thread?.id)this.adopt(entry,result.thread.id);
    if(provider==='kimi'&&['thread/start','thread/resume'].includes(method)&&result.thread)this.rememberKimiHistory(result.thread);
    if(method==='turn/start'&&result.turn?.id&&!entry.settledTurns.has(result.turn.id)&&!terminalTurn(result.turn)){
-    entry.turnId=result.turn.id;this.publishState(entry);
+    entry.turnId=result.turn.id;this.bindRoadmapDirection(entry,result.turn.id);this.publishState(entry);
    }
    if(method==='thread/read')return this.decorateRead(entry,result);
    return result;

@@ -298,11 +298,26 @@ const original={id:'codex:original',provider:'codex',threadId:'original',name:'C
 const task={id:original.taskId,provider:'codex',threadId:'original',name:'CPU reference flow',workflowVersion:2,projectId:'workspace',parameters:{},steps:[],artifacts:[],workspaceChoice:'workspace',workspace:{id:'workspace',root:'/worker/projects/workspace/inputs',workerBinding:sshBinding}};
 const binding={schema_version:1,workflow_id:'workflow',execution_id:'execution',step_id:'first',snapshot_sha256:'a'.repeat(64),group_id:'group',group_version:'b'.repeat(64),configuration_id:'configuration',execution_skill_id:'skill',execution_skill_sha256:'c'.repeat(64)};
 const run={id:'bound-run',name:'First step',engine:'installation.check',status:'draft',project_id:'compute',environment_id:'env',directory:'/worker/owned-step',inputs:{'run.py':'/worker/private/run.py'},command:['/python','run.py'],validation:{status:'not_run'},gpu:0,max_seconds:30,created_at:1,updated_at:1,studio_workflow_binding:binding};
-const location={task_id:task.id,provider:'codex',thread_id:'original',conversation_id:original.id,workspace_id:'workspace',workflow_id:'workflow',execution_id:'execution',step_id:'first',run_id:run.id};
+const location={task_id:task.id,provider:'codex',thread_id:'original',conversation_id:original.id,workspace_id:'workspace',workflow_id:'workflow',execution_id:'execution',step_id:'first',run_id:run.id,source_id:sshSourceId,snapshot_sha256:binding.snapshot_sha256};
+ const lookup={run_id:run.id,kind:'local',origin:{sourceId:sshSourceId},binding};
 function fixture({locate=()=>location,select=value=>value,legacy=false}={}){
- const storage=memoryStorage();storage.setItem('studio.conversation',ordinary.id);storage.setItem('studio.section','home');const record=legacy?{...run,id:'legacy-run',engine:'pydyn.md',studio_workflow_binding:undefined}:run;
- const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [original,ordinary];if(method==='task.list')return [task];if(method==='conversation.select')return data.id===original.id?select(original):ordinary;if(method==='tools.workflows.locateRun'){assert.equal(data.run_id,record.id);return locate();}if(method==='worker.request'&&data.target==='/api/run/status')return record;if(method==='worker.request'&&data.target==='/api/runs')return [record];return standard(method,data);}});
- return {...h,record,clickJob:()=>h.find(node=>node.type==='./JobsPage').props.onOpen({location:'local',run:record})};
+ const storage=memoryStorage();storage.setItem('studio.conversation',ordinary.id);storage.setItem('studio.section','home');
+ const record=legacy?{...run,id:'legacy-run',engine:'pydyn.md',studio_workflow_binding:undefined}:run;
+ let serviceSource=sshSourceId;
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [original,ordinary];
+  if(method==='task.list')return [{...task,workerSourceId:sshSourceId}];
+  if(method==='conversation.select')return data.id===original.id?select(original):ordinary;
+  if(method==='worker.status'||method==='worker.restore')return available({...data,sourceId:serviceSource});
+  if(method==='tools.workflows.locateRun'){assert.deepEqual(data,lookup);return locate();}
+  if(method==='worker.request'&&data.target==='/api/run/status'){
+   assert.deepEqual(data,{method:'POST',target:'/api/run/status',data:{run_id:record.id},expectedSourceId:serviceSource});return record;
+  }
+  if(method==='worker.request'&&data.target==='/api/runs')return [record];
+  return standard(method,data);
+ }});
+ return {...h,record,clickJob:()=>h.find(node=>node.type==='./JobsPage').props.onOpen({location:'local',run:record}),
+  switchSource:()=>{serviceSource='f'.repeat(64);h.emit({method:'studio/workerConnected'});}};
 }
 const privileged=h=>h.calls.filter(call=>call.method==='worker.request'&&/\/api\/run\/(?:submit|validate|revise|resume)|\/api\/runs\/prepare/.test(call.data.target)||call.method.startsWith('tools.workflows.')&&!['tools.workflows.locateRun'].includes(call.method));
 
@@ -313,10 +328,26 @@ test('actual Jobs opens bound run details while preserving the current conversat
 test('explicit associated workflow action during an Agent reply waits for acknowledgement and publishes exact step focus',async()=>{
  const ack=defer(),h=fixture({select:()=>ack.promise});await h.flush();h.clickJob();await h.flush();
  h.find(node=>node.type==='./Agent').props.onBusyChange(true);await h.flush();
- h.find(node=>node.type==='./RunReview').props.onOpenWorkflow(run.id);await h.flush();assert.equal(h.storage.getItem('studio.section'),'task:'+run.id);assert.equal(h.calls.filter(call=>call.method==='tools.workflows.locateRun').length,1);
+ const review=h.find(node=>node.type==='./RunReview').props;assert.deepEqual(review.workflowOrigin,lookup.origin);review.onOpenWorkflow(lookup);await h.flush();assert.equal(h.storage.getItem('studio.section'),'task:'+run.id);assert.equal(h.calls.filter(call=>call.method==='tools.workflows.locateRun').length,1);
  assert.equal(h.storage.getItem('studio.conversation'),ordinary.id);
  assert.equal(h.calls.filter(call=>call.method==='conversation.select'&&call.data.id===original.id).length,1);
- ack.resolve(original);await h.flush();const page=h.find(node=>node.type==='./AgentTaskPage'&&node.props.task.id===task.id);assert.deepEqual({...page.props.toolWorkflowFocus,nonce:'fresh'},{task_id:task.id,execution_id:'execution',step_id:'first',nonce:'fresh'});assert.equal(h.storage.getItem('studio.section'),'agent-task:'+task.id);assert.deepEqual(privileged(h),[]);h.unmount();
+ ack.resolve(original);await h.flush();const page=h.find(node=>node.type==='./AgentTaskPage'&&node.props.task.id===task.id);assert.deepEqual({...page.props.toolWorkflowFocus,nonce:'fresh'},{task_id:task.id,execution_id:'execution',step_id:'first',nonce:'fresh',run_id:run.id,source_id:sshSourceId,snapshot_sha256:binding.snapshot_sha256});assert.equal(h.storage.getItem('studio.section'),'agent-task:'+task.id);assert.deepEqual(privileged(h),[]);h.unmount();
+});
+
+test('a late exact workflow location and the old detail CTA cannot jump from a replacement service with the same run ID',async()=>{
+ const pending=defer(),h=fixture({locate:()=>pending.promise});
+ try{
+  await h.flush();h.clickJob();await h.flush();
+  const old=h.find(n=>n.type==='./RunReview').props.onOpenWorkflow;
+  old(lookup);await h.flush();assert.equal(h.calls.filter(c=>c.method==='tools.workflows.locateRun').length,1);
+  h.switchSource();await h.flush();pending.resolve(location);await h.flush();
+  assert.equal(h.storage.getItem('studio.section'),'runs');assert.equal(h.storage.getItem('studio.conversation'),ordinary.id);
+  h.clickJob();await h.flush();const replacement=h.find(n=>n.type==='./RunReview').props;
+  assert.equal(replacement.run.id,run.id);assert.deepEqual(replacement.workflowOrigin,{sourceId:'f'.repeat(64)});
+  old(lookup);await h.flush();
+  assert.equal(h.calls.filter(c=>c.method==='tools.workflows.locateRun').length,1);
+  assert(!h.calls.some(c=>c.method==='conversation.select'&&c.data.id===original.id));assert.deepEqual(privileged(h),[]);
+ }finally{h.unmount();}
 });
 
 test('legacy jobs still open the original review route without querying tool-workflow ownership',async()=>{

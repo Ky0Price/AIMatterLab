@@ -1,12 +1,12 @@
-# AIMatterLab 0.3.7 单 prompt 源码安装
+# AIMatterLab 0.3.9 单 prompt 源码安装
 
-复制下面的提示词给可以使用本机终端和 Git 的 Agent。0.3.7 源码目标在本地 `main` 准备；验证候选版使用用户指定的本地仓库和已核对提交。只有 GitHub 主仓库 `https://github.com/tensor4627/AIMatterLab.git` 发布 `refs/tags/v0.3.7` 后，才按该标签在线安装。签名附件以对应 GitHub Release 为准，不以本页作为发布证明。
+复制下面的提示词给可以使用本机终端和 Git 的 Agent。验证 0.3.9 源码候选时，使用用户指定的本地仓库和已核对提交。只有 GitHub 主仓库 `https://github.com/tensor4627/AIMatterLab.git` 发布 `refs/tags/v0.3.9` 并经核对后，才按该标签在线安装。签名附件以对应 GitHub Release 为准，不以本页作为发布证明。
 
 ```text
-请在我的 Windows 电脑准备 AIMatterLab 0.3.7 源码桌面。验证候选版时，只用我指定的本地仓库和已核对的完整提交 ID；从 GitHub 安装时，只用已发布并核对的 refs/tags/v0.3.7，找不到就报告阻塞，不改用 main 或其他版本。在新目录读取 INSTALL_AGENT.md 并核对安装清单。需要计算时只配置我选定的 SSH 连接，不启用本地 WSL 计算。报告实际启动和核对结果；未完成的安装验收不得标成通过。
+请在我的 Windows 电脑准备 AIMatterLab 0.3.9 源码桌面。验证候选版时，只用我指定的本地仓库和已核对的完整提交 ID；从 GitHub 安装时，只用已发布并核对的 refs/tags/v0.3.9，找不到就报告阻塞，不改用 main 或其他版本。在新目录读取 INSTALL_AGENT.md 并核对安装清单。需要计算时只配置我选定的 SSH 连接，不启用本地 WSL 计算。报告实际启动和核对结果；未完成的安装验收不得标成通过。
 ```
 
-如果本版尚未发布而需要正式分发，可明确改选 [0.3.6 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.6)，使用它自己的指南，不自动降版。
+如果本版尚未发布而需要正式分发，可明确改选 [0.3.7 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.7)，使用它自己的指南，不自动降版。
 
 完整指令见 [INSTALL_AGENT.md](../INSTALL_AGENT.md)。[安装清单](../installation/manifest.json)列出官方仓库、本版版本号和发布引用。需要登录仓库时由用户在本机 Git 凭据界面完成。
 
@@ -46,7 +46,7 @@ flowchart LR
 
 安装后的托管 SSH 用法是在桌面完成认证，在普通聊天按名称取得对话租约，再按委托范围查看队列或配置环境。作业服务项目访问独立核对。安装验收短例继续遵循下文的 `smoke` 审阅规则。[SSH 集群管理](ssh-cluster-management.md)
 
-0.3.7 桌面仅提供 SSH 计算连接；WSL OpenSSH 仍可作为明确选用的 SSH 客户端，不是本地计算目标。安装 Agent 收集所选来源、用户名和密钥引用等必要设置。密码、私钥和验证码由用户在对应界面处理。使用真实 SSH 站点时，分别记录登录结果、所选资源的执行授权和计算节点短例的结果。日常运行继续使用登记环境和运行时收据。
+0.3.9 桌面仅提供 SSH 计算连接；WSL OpenSSH 仍可作为明确选用的 SSH 客户端，不是本地计算目标。安装 Agent 收集所选来源、用户名和密钥引用等必要设置。密码、私钥和验证码由用户在对应界面处理。使用真实 SSH 站点时，分别记录登录结果、所选资源的执行授权和计算节点短例的结果。日常运行继续使用登记环境和运行时收据。
 
 ## Kimi / Qwen 按需安装
 
@@ -94,7 +94,7 @@ SSH compute 配置增加 connection 与 resources。connection 包括 host、use
 
 `desktop` 在独立 profile 核对 Electron 渲染器的隔离边界，并验证所选 provider 的真实零工具调用回复；不连接计算 worker，worker 记为 `not_run`。`target-probe` 和各个 `smoke` 分别记录所选算力的观测与短例证据。需要认证时，由用户登录后重验。Windows 用户双击 `Launch-AIMatterLab.cmd` 进入验收过的同一 profile，另有兼容 PS1 启动文件。finalize 绑定当前配置和源码指纹，要求三个阶段均通过且选定的短例集合完整。
 
-本版开发与验收见 [0.3.7 变更与验证记录](releases/aimatterlab-0.3.7.md)；上一次正式分发的证据见 [0.3.6 变更与验证记录](releases/aimatterlab-0.3.6.md)。开发者工具包与 CPU 适配器的既有验收见 [0.1.0 发布说明](releases/aimatterlab-0.1.0.md)。第三方工具从「工作区 → 算力与管理 → 第三方工具包」单独登记，示例的使用步骤见[开发者快速开始](../developer/README.md)。
+当前版本核对状态见 [0.3.9 变更与验证记录](releases/aimatterlab-0.3.9.md)；先前版本记录见 [0.3.8](releases/aimatterlab-0.3.8.md) 与 [0.3.7](releases/aimatterlab-0.3.7.md)。开发者工具包与 CPU 适配器的既有验收见 [0.1.0 发布说明](releases/aimatterlab-0.1.0.md)。第三方工具从「工作区 → 算力与管理 → 第三方工具包」单独登记，示例的使用步骤见[开发者快速开始](../developer/README.md)。
 同一配置/源码已通过的 smoke 可复用明确标注的旧收据。修改配置后若旧安装任务未解决，阻止创建新请求。已有 worker 正在托管时不抢占权威锁、不杀服务；通过 AIMatterLab 核对任务，或选择独立安装 root。
 
 Agent 需要为独立 worker 选择空闲本机端口；端口冲突应修改私有配置后重做 probe/smoke，不抢占其他安装的服务。

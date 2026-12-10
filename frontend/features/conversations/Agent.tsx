@@ -60,7 +60,7 @@ import MessageSelectionMenu from './MessageSelectionMenu';
 import ConversationOutline from './ConversationOutline';
 import {ConversationHistoryToolbar,OlderConversationPage} from './ConversationHistory';
 import {recoverConversation} from '../../api/agent';
-import {type RpcEvent,type AgentProvider,type Conversation} from '../../../contracts/dto/agent';
+import {type RpcEvent,type AgentProvider,type Conversation,type ComposerSendSource} from '../../../contracts/dto/agent';
 import {type AgentIntent,type DiagnosticAttachmentTag,type SkillAttachment,type MissingWorkflowToolQuestion} from './agent-types';
 type ModelCall={requestId:string;provider:AgentProvider;model:string;threadId:string;turnId:string|null;output:boolean;status:string};
 type Message=ChatMessageValue;
@@ -980,6 +980,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
   const text=textOverride??(draft.text.trim()?draft.text:attachmentPrompt(fileRefs));if(needsAuth&&!reconnectHistory){openAccounts();return;}if(!text.trim()||busy||observedTurn.current?.busy||requestsRef.current.some(isUserInputRequest)||sendOwner.current||activeSend.current)return;
   // Text can request a separate workflow only when one already exists.
   const fresh=!!workflowId&&explicitNewWorkflow(text);
+  const source:ComposerSendSource|undefined=manual&&draft.text.trim()&&!action.reviewMode&&!fresh?{kind:'composer-send'}:undefined;
   const operation=manual?(fresh?'chat.send-new-workflow':'chat.send'):undefined;
   const turnPlanning=planningRef.current;
   if(applying||connecting||selectionPending.current||historyHidden||handledSelection.current!==sessionNonceRef.current){setSendNotice(t('正在恢复会话，请稍后发送。'));return;}
@@ -999,11 +1000,13 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
    return true;
   }
   if(!reconnectHistory&&!checkTurnResource())return;
+  const requestId=crypto.randomUUID();
+  if(source)window.studio?.reserveComposerSend?.(requestId);
   const attachment=manual?(selectedSkill??draft.guide):selectedSkill,selectedProvider=providerRef.current,seq=selectionSeq.current,nonce=sessionNonceRef.current,resourceSelection=resourceRef.current?.selectionId||null;
   let resourceWorkflow=resourceRef.current?.workflowReady===true,resourceGranted=resourceRef.current?.agentReady===true;
   let route=toolsRef.current.scope;const routeState=(resource:ComputeResourceState|null|undefined)=>resource?.kind==='ssh-connection'?JSON.stringify(route==='terminal-only'?resource.capabilities?.terminal:resource.capabilities?.service):null;let resourceRoute=routeState(resourceRef.current);
   const current=()=>seq===selectionSeq.current&&selectedProvider===providerRef.current&&nonce===sessionNonceRef.current&&resourceSelection===(resourceRef.current?.selectionId||null)&&(waitingForConnection||(resourceRef.current?.kind==='ssh-connection'?acquiring||route===toolsRef.current.scope&&resourceRoute===routeState(resourceRef.current):resourceWorkflow===(resourceRef.current?.workflowReady===true)&&resourceGranted===(resourceRef.current?.agentReady===true)));
-  const selectedRpc=(method:string,params?:any)=>invoke<any>('agent.rpc',{provider:selectedProvider,method,params});
+  const selectedRpc=(method:string,params?:any)=>invoke<any>('agent.rpc',{provider:selectedProvider,method,params,...method==='turn/start'&&source?{source}:{}});
   const owner=Symbol(),flight:SendFlight={owner,provider:selectedProvider,threadId:threadRef.current,turnId:null,operation,phase:'preparing',cancelled:false,interrupting:false,interruptSent:false,settled:false,draftAccepted:false,manual,current,draft,text};
   sendOwner.current=owner;activeSend.current=flight;
   const preparing=()=>activeSend.current===flight&&current()&&!flight.cancelled;
@@ -1024,7 +1027,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
     if(!checkTurnResource()){retainRequest();return;}
    }
    const shouldCreateWorkflow=()=> fresh&&!action.reviewMode&&(!turnTerminal||resourceRef.current?.workflowReady)&&(toolsRef.current.managedCompute===true||toolsRef.current.status!=='blocked'&&toolsRef.current.scope!=='terminal-only');
-   if(!id){const r=await selectedRpc('thread/start',{model:turnModel||undefined,...shouldCreateWorkflow()?{studioPlanningThread:true}:{},...fileRefs.length?{studioAttachmentDraftId:drafts.attachmentOwner().draftId}:{},...(turnTerminal && projectId ? {studioInitialProjectId:projectId} : {})});if(!preparing())return;id=r.thread.id;}
+   if(!id){const r=await selectedRpc('thread/start',{model:turnModel||undefined,...source?{studioComposerRequestId:requestId}:{},...shouldCreateWorkflow()?{studioPlanningThread:true}:{},...fileRefs.length?{studioAttachmentDraftId:drafts.attachmentOwner().draftId}:{},...(turnTerminal && projectId ? {studioInitialProjectId:projectId} : {})});if(!preparing())return;id=r.thread.id;}
    else if(acquiring){const r=await selectedRpc('thread/resume',{threadId:id});if(!preparing())return;if(r.studioRecovery?.status==='required'){setRecovery({threadId:id});return;}id=r.thread.id;}
    flight.threadId=id;
    if(acquiring){
@@ -1045,7 +1048,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
    setWorkflowId(taskId||null);
     followLatest();setMessages(prev=>[...prev,{id:(optimisticId=crypto.randomUUID()),role:'user',text,...fileRefs.length?{files:fileRefs}:{},justSent:true}]);
    const input:any[]=[{type:'text',text},{type:'text',text:workspaceContextHeader+'\n'+context}];if(attachment&&'path' in attachment)input.push({type:'skill',name:attachment.name,path:attachment.path});
-   const call:ModelCall={requestId:crypto.randomUUID(),provider:selectedProvider,model:turnModel,threadId:id!,turnId:null,output:false,status:'in_progress'};modelCallRef.current=call;setModelCall({...call});
+   const call:ModelCall={requestId,provider:selectedProvider,model:turnModel,threadId:id!,turnId:null,output:false,status:'in_progress'};modelCallRef.current=call;setModelCall({...call});
    if(!preparing())return;flight.phase='submitted';
    const r=await selectedRpc('turn/start',{studioTurnRequestId:call.requestId,...fileRefs.length?{studioAttachments:fileRefs.map(file=>file.id)}:{},...attachment&&'functionId' in attachment?{studioSkillId:attachment.functionId}:{},planningMode:turnPlanning,reviewMode:!!action.reviewMode,...taskId?{studioTaskId:taskId}:{},threadId:id,input,model:turnModel||undefined,effort:turnEffort||undefined});
    if(typeof r.turn?.id==='string'&&r.turn.id){

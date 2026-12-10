@@ -254,19 +254,19 @@ async function upgradeRiskCases({check,out}){
 
 async function desktopCompatibilityCase({check,out}){
  await check('worker-upgrade-confirmation-desktop-compatibility-before-install',async page=>{
-  const note='集群离线时按版本判断：若原服务版本低于 0.3.2，连接后先更新该作业服务。';
+  const note='0.3.7 停用桌面内置的本地 WSL 作业服务。已有记录可继续查看。';
   await page.evaluate(async compatibility=>{
    const f=window.__test,original=window.studio.invoke;
-   const state={currentVersion:'0.3.1',version:'0.3.2',workerCompatibility:compatibility};
+   const state={currentVersion:'0.3.6',version:'0.3.7',desktopCompatibility:[{zh:compatibility,en:'The 0.3.7 desktop retires local WSL compute.'}]};
    f.desktopUpdateCalls=[];f.desktopUpdateState={...state,phase:'available',sequence:1};
-   f.publishUpdatePhase=phase=>{f.desktopUpdateState={...state,phase,sequence:f.desktopUpdateState.sequence+1};
+   f.publishUpdatePhase=(phase,next=state)=>{f.desktopUpdateState={...next,phase,sequence:f.desktopUpdateState.sequence+1};
     f.events.forEach(fn=>fn({method:'studio/update',params:f.desktopUpdateState}));return f.desktopUpdateState;};
    window.studio.invoke=async(method,data)=>{
     if(method==='worker.restore'||method==='worker.status')return {...data,status:'disconnected',checkedAt:1};
     if(method==='updates.status')return f.desktopUpdateState;
     if(method==='updates.run'){
      f.desktopUpdateCalls.push(f.desktopUpdateState.phase);
-     return f.publishUpdatePhase(f.desktopUpdateState.phase==='available'?'downloading':'preparing');
+     return f.publishUpdatePhase(f.desktopUpdateState.phase==='available'?'downloading':'preparing',f.desktopUpdateState);
     }
     return original(method,data);
    };
@@ -295,7 +295,15 @@ async function desktopCompatibilityCase({check,out}){
   await modal.getByRole('button',{name:'重启更新',exact:true}).click();
   await modal.getByText('正在准备重启…',{exact:true}).waitFor();
   assert.deepEqual(await actions(),['available','ready']);
-  await writeFile(path.join(out,'desktop-update-worker-compatibility.json'),JSON.stringify({phasesConfirmed:await actions()},null,2)+'\n');
+  const phasesConfirmed=await actions();
+  // A subsequent ordinary patch replaces the previous notice, even with the modal still mounted.
+  await page.evaluate(()=>window.__test.publishUpdatePhase('available',{currentVersion:'0.3.7',version:'0.3.8',desktopCompatibility:[]}));
+  await modal.getByText('有新版本可用。',{exact:true}).waitFor();assert.equal(await warning.count(),0);
+  await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});
+  await trigger.click();await page.waitForFunction(()=>window.__test.desktopUpdateState.phase==='downloading');
+  await modal.getByText('正在下载更新…',{exact:true}).waitFor();assert.equal(await warning.count(),0);
+  assert.deepEqual(await actions(),['available','ready','available']);
+  await writeFile(path.join(out,'desktop-update-worker-compatibility.json'),JSON.stringify({phasesConfirmed,noStaleWarning:true,normalClickCount:1},null,2)+'\n');
  });
 }
 
@@ -394,7 +402,7 @@ export async function frontendWorkerUpgradeCases({check,out}){
    const workerBinding={kind:'ssh',version:2,profileId:'saved-ssh',profileVersion:1,root:'/fixture/jobs',hostIdentity:{hostname:'fixture',uid:1000,machineId:'fixture-machine'},runtime:'/fixture/jobs/old-worker',runtimeId:'old-worker'};
    const task=f.task={id:'historical-graph',name:'Saved cluster workflow',provider:'codex',threadId:'historical-graph-chat',workflowVersion:2,projectId:'project',parameters:{},parameterRevision:1,steps:[],artifacts:[],roadmap,deployment:{revision:1,workerBinding,config:{target:'cluster',projectId:'project',targetId:'slurm',maxSeconds:60,resources:{}}}};
    const chat={id:'codex:'+task.threadId,name:task.name,provider:task.provider,threadId:task.threadId,projectId:task.projectId,taskId:task.id};
-   const state={id:'a'.repeat(64),snapshot_sha256:'b'.repeat(64),task_id:task.id,status:'passed',confirmed_at:1,nodes:{},goals:[]};
+   const state={id:'a'.repeat(64),snapshot_sha256:'b'.repeat(64),task_id:task.id,status:'passed',confirmed_at:1,nodes:{},goals:[],history_origin:{sourceId:'c'.repeat(64),generation:'original-lease',kind:'cluster'}};
    f.graphCalls=[];f.historyOnline=false;
    localStorage.setItem('studio.section','agent-task:'+task.id);localStorage.setItem('studio.conversation',chat.id);
    window.studio.invoke=async(method,data)=>{
@@ -406,9 +414,9 @@ export async function frontendWorkerUpgradeCases({check,out}){
      if(data.taskId!==task.id)throw Error('Wrong graph owner');
      if(method==='task.roadmap.list'){
       if(!f.historyOnline)throw Error('Fixture SSH service is starting');
-      return [state];
+      return {rows:[state],unavailable:false};
      }
-     if(method==='task.roadmap.snapshot'&&data.executionId===state.id)return {snapshot_sha256:state.snapshot_sha256,snapshot:{task_id:task.id,original_request:'Original frozen calculation request',target:{project_id:'project',cluster_id:'slurm',max_seconds:60},steps:[],initial:{},goals:[]}};
+     if(method==='task.roadmap.snapshot'&&data.executionId===state.id&&data.snapshotSha256===state.snapshot_sha256&&data.sourceId===state.history_origin.sourceId&&data.generation===state.history_origin.generation)return {snapshot_sha256:state.snapshot_sha256,snapshot:{task_id:task.id,original_request:'Original frozen calculation request',target:{project_id:'project',cluster_id:'slurm',max_seconds:60},steps:[],initial:{},goals:[]}};
      throw Error('Unexpected execution request');
     }
     return invoke(method,data);
@@ -418,9 +426,9 @@ export async function frontendWorkerUpgradeCases({check,out}){
   const panel=page.getByTestId('roadmap-execution');
   await page.getByTestId('workflow-offline').waitFor();await panel.locator(':scope > summary').click();
   const historyError=panel.locator('.aml-error-state');
-  await historyError.getByRole('alert').filter({hasText:'暂时无法读取执行回执'}).waitFor();
-  await historyError.locator('summary').click();
-  await historyError.getByText('Fixture SSH service is starting',{exact:true}).waitFor();
+  await historyError.getByRole('alert').filter({hasText:'暂时无法读取原作业服务的部分或全部执行回执'}).waitFor();
+  assert.equal(await historyError.locator('summary').count(),0);
+  assert.equal(await historyError.getByText('Fixture SSH service is starting',{exact:true}).count(),0);
   assert.equal(await panel.getByText('这张流程图暂无执行回执。',{exact:true}).count(),0);
   await page.evaluate(()=>{window.__test.historyOnline=true;});
   await panel.getByRole('button',{name:'重试读取回执',exact:true}).click();

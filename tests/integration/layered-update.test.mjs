@@ -8,9 +8,9 @@ import {gzipSync,gunzipSync} from 'node:zlib';
 import {appHelperPath,appOwnershipPath,createAppPayload,formatAppInventory,parseAppInventory,readAppPayload,runtimeMarkerPath} from '../../desktop/platform/app-payload.mjs';
 import {beginApplicationUpdate,finishApplicationUpdate,readJournal,stagedPayload,transactionPaths,updatePaths} from '../../desktop/platform/app-update-transaction.mjs';
 import {createLayeredWorkspaceUpdate,prepareLayeredStartup} from '../../desktop/platform/layered-update.mjs';
-import {appPayloadName,appPayloadSigningPayload,readSignedRelease,setupName,signingPayload,workerNoticeSigningPayload} from '../../desktop/platform/update-release.mjs';
+import {appPayloadName,appPayloadSigningPayload,applicableDesktopNotices,desktopNoticeSigningPayload,readSignedRelease,setupName,signingPayload,workerNoticeSigningPayload} from '../../desktop/platform/update-release.mjs';
 import {runtimeAbiVersion} from '../../scripts/workspace-installer-files.mjs';
-import {installerNoticeSource,readWorkerCompatibility} from '../../scripts/worker-compatibility-notice.mjs';
+import {installerNoticeSource,readDesktopCompatibility,readPackagedDesktopCompatibility} from '../../scripts/worker-compatibility-notice.mjs';
 
 const {privateKey,publicKey} = generateKeyPairSync('rsa',{modulusLength:2048});
 const hash = bytes => createHash('sha512').update(bytes).digest('base64');
@@ -29,30 +29,65 @@ test('the offline worker compatibility notice is publisher-signed and bound to t
  assert.throws(()=>decodeManifest(compiled({...info,workerCompatibility:'different target'})),/notice signature/);
 });
 
-test('the legacy installer and signed manifest use the same versioned worker notice',async t=>{
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-worker-notice-'));
- t.after(()=>fs.rm(root,{recursive:true,force:true}));
- const metadata=path.join(root,'app.asar.unpacked/worker/pyproject.toml');
- const guide=path.join(root,'studio-skills/studio-compute-workflow/references/job-service-connection.md');
- for(const file of [metadata,guide])await fs.mkdir(path.dirname(file),{recursive:true});
- await fs.writeFile(metadata,'[project]\r\nversion = "0.14.0"\r\n');
- const zh='请先升级桌面，再升级作业服务。';
- const en='Update the desktop before updating the job service.';
- await fs.writeFile(guide,['# Job services','## Worker 0.13.0 compatibility','An older change.','## Worker 0.14.0 compatibility',zh,en,'## Service setup'].join('\r\n\r\n'));
- const notice=readWorkerCompatibility(root);
- assert.deepEqual(notice,{zh,en});
- assert.match(installerNoticeSource(notice),new RegExp('LangString WorkerCompatibility 2052 "'+zh+'"'));
- assert.match(installerNoticeSource(notice),new RegExp('LangString WorkerCompatibility 1033 "'+en+'"'));
- await fs.writeFile(metadata,'[project]\nversion = "0.15.0"\n');
- assert.equal(readWorkerCompatibility(root),null);
- assert.equal(installerNoticeSource(null),'');
+test('desktop compatibility is explicit, localized and signed without a legacy warning',()=>{
+ const entries=readDesktopCompatibility('0.3.7');
+ assert.deepEqual(entries.map(entry=>entry.introducedIn),['0.3.2','0.3.5','0.3.7']);
+ assert.deepEqual(readDesktopCompatibility('0.3.1'),[]);
+ assert.deepEqual(readDesktopCompatibility('0.3.4'),entries.slice(0,1));
+ assert.deepEqual(readDesktopCompatibility('0.3.6'),entries.slice(0,2));
+ const info={...release(Buffer.from('fixture'),fingerprint,'0.3.7'),desktopCompatibility:entries};
+ info.desktopCompatibilitySignature=signature(desktopNoticeSigningPayload(info));
+ const verified=decodeManifest(compiled(info));
+ assert.equal(verified.workerCompatibility,undefined,'older update panels never display an unconditional legacy field');
+ assert.equal(verified.appPayload.url,appPayloadName('0.3.7'));
+ for(const [current,expected] of [['0.3.1',entries],['0.3.2',entries.slice(1)],['0.3.4',entries.slice(1)],['0.3.5',entries.slice(2)],['0.3.6',entries.slice(2)],['0.3.7-beta.1',entries.slice(2)],['0.3.7',[]],['0.3.8',[]]])
+  assert.deepEqual(applicableDesktopNotices(verified,current),expected,current);
+ for(const update of [{introducedIn:'0.3.6'},{introducedIn:'0.3.8'},{zh:'different impact'}])
+  assert.throws(()=>decodeManifest(compiled({...info,desktopCompatibility:[entries[0],{...entries[1],...update}]})),/compatibility notice/);
+ assert.throws(()=>decodeManifest(compiled({...info,desktopCompatibilitySignature:undefined})),/signature/);
+ const nsi=installerNoticeSource(entries);
+ assert.match(nsi,/LangString DesktopCompatibility0 2052/);assert.match(nsi,/LangString DesktopCompatibility1 1033/);
+ for(const {introducedIn} of entries)assert(nsi.includes('"${INSTALLED}" "'+introducedIn+'"'));
+ const next={version:'0.3.8',desktopCompatibility:readDesktopCompatibility('0.3.8')};
+ assert.deepEqual(applicableDesktopNotices(next,'0.3.7'),[],'a plain later patch has no stale review');
+ assert.equal(installerNoticeSource([]),'');
 });
 
-function release(bytes,runtimeAbiVersion=fingerprint) {
-  const url = setupName(version), sha512 = hash(Buffer.from('fixture signed NSIS bytes'));
-  const info = {version,files:[{url,size:25,sha512}],path:url,sha512,
+test('companion signing requires the exact packaged desktop compatibility bytes',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'aimatterlab-notice-'));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const registry=path.join(root,'installation','desktop-compatibility.json');
+ const file=path.join(root,'.studio','installer',`${version}-desktop-compatibility.nsh`);
+ for(const name of [registry,file]) await fs.mkdir(path.dirname(name),{recursive:true});
+ const entries=[{id:'fixture',introducedIn:version,zh:'兼容性提示',en:'Compatibility notice'}];
+ const writeRegistry=value=>fs.writeFile(registry,JSON.stringify(value));
+ const source=installerNoticeSource(entries);
+ const bom=Buffer.from([0xef,0xbb,0xbf]);
+ const bytes=Buffer.concat([bom,Buffer.from(source)]);
+ const read=()=>readPackagedDesktopCompatibility(root,version);
+ await writeRegistry(entries);
+ assert.throws(read,/Cannot read packaged desktop compatibility notice/);
+ await fs.writeFile(file,bytes);
+ assert.deepEqual(read(),entries);
+ await fs.writeFile(file,source);
+ assert.throws(read,/differs from the registry/,'UTF-8 BOM is required');
+ await fs.writeFile(file,bytes);
+ const future={id:'future',introducedIn:'0.3.0',zh:'未来版本需要迁移',en:'A future release requires migration'};
+ await writeRegistry([...entries,future]);
+ assert.deepEqual(read(),entries,'a future notice does not change the packaged target or its returned notices');
+ await writeRegistry([{...entries[0],zh:'改过的提示'},future]);
+ assert.throws(read,/differs from the registry/,'registry text changed after packaging');
+ await writeRegistry([]);
+ assert.throws(read,/differs from the registry/,'a removed notice must not be signed out either');
+ await fs.writeFile(file,bom);
+ assert.deepEqual(read(),[]);
+});
+
+function release(bytes,runtimeAbiVersion=fingerprint, releaseVersion=version) {
+  const url = setupName(releaseVersion), sha512 = hash(Buffer.from('fixture signed NSIS bytes'));
+  const info = {version:releaseVersion,files:[{url,size:25,sha512}],path:url,sha512,
     blockMap:{size:8,sha512:hash(Buffer.from('blockmap'))},runtimeAbiVersion,
-    appPayload:{url:appPayloadName(version),size:bytes.length,sha512:hash(bytes)}};
+    appPayload:{url:appPayloadName(releaseVersion),size:bytes.length,sha512:hash(bytes)}};
   info.signature=signature(signingPayload(info));
   info.appPayloadSignature=signature(appPayloadSigningPayload(info));
   return info;

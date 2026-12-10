@@ -41,9 +41,33 @@ export function nativeCheckEnvironment(env,profile){
 export function mainPreloadBinding(source){
  const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),windows=[];
  function visit(node){if(ts.isNewExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='BrowserWindow')windows.push(node);ts.forEachChild(node,visit);}visit(ast);
+ assert.equal(ast.parseDiagnostics.length,0,'Expected valid production main source');
  assert.equal(windows.length,1,'Expected one production BrowserWindow constructor');
- const property=(object,name)=>{assert(ts.isObjectLiteralExpression(object),'Expected literal BrowserWindow options');assert(object.properties.filter(ts.isSpreadAssignment).every(spread=>name==='webPreferences'&&spread.expression.getText(ast).replace(/\s/g,'')==='brandIcon.isEmpty()?{}:{icon:brandIcon}'),'Dynamic BrowserWindow options require a separate review');const item=object.properties.find(item=>ts.isPropertyAssignment(item)&&item.name.getText(ast)===name);assert(item,'Missing BrowserWindow '+name);return item.initializer;};
- const preload=property(property(windows[0].arguments?.[0],'webPreferences'),'preload');
+ function isOptionalBrandIcon(spread){
+  // Only the production icon conditional: each literal branch has a fixed set of own keys.
+  const choice=spread.expression;
+  if(!ts.isConditionalExpression(choice))return false;
+  const {condition,whenTrue,whenFalse}=choice;
+  if(!ts.isCallExpression(condition)||condition.questionDotToken||condition.arguments.length!==0)return false;
+  const method=condition.expression;
+  if(!ts.isPropertyAccessExpression(method)||method.questionDotToken||method.name.text!=='isEmpty'||!ts.isIdentifier(method.expression)||method.expression.text!=='brandIcon')return false;
+  if(!ts.isObjectLiteralExpression(whenTrue)||whenTrue.properties.length!==0||!ts.isObjectLiteralExpression(whenFalse)||whenFalse.properties.length!==1)return false;
+  const icon=whenFalse.properties[0];
+  return ts.isPropertyAssignment(icon)&&ts.isIdentifier(icon.name)&&icon.name.text==='icon'&&ts.isIdentifier(icon.initializer)&&icon.initializer.text==='brandIcon';
+ }
+ function property(object,name,allowBrandIcon=false){
+  assert(object&&ts.isObjectLiteralExpression(object),'Expected literal BrowserWindow options');
+  const matches=[],review='Dynamic BrowserWindow options require a separate review';
+  for(const item of object.properties){
+   if(ts.isSpreadAssignment(item)){assert(allowBrandIcon&&isOptionalBrandIcon(item),review);continue;}
+   const key=item.name;
+   assert(key&&(ts.isIdentifier(key)||ts.isStringLiteral(key)||ts.isNumericLiteral(key))&&key.text!=='__proto__',review);
+   if(key.text===name)matches.push(item);
+  }
+  assert(matches.length===1&&ts.isPropertyAssignment(matches[0]),'Expected one explicit BrowserWindow '+name);
+  return matches[0].initializer;
+ }
+ const preload=property(property(windows[0].arguments?.[0],'webPreferences',true),'preload');
  assert(ts.isCallExpression(preload)&&preload.expression.getText(ast)==='path.join'&&preload.arguments.length===2&&preload.arguments[0].getText(ast)==='here'&&ts.isStringLiteralLike(preload.arguments[1])&&preload.arguments[1].text==='preload.cjs','Unexpected production preload binding');
  const here=ast.statements.filter(ts.isVariableStatement).flatMap(node=>[...node.declarationList.declarations]).find(node=>node.name.getText(ast)==='here');
  assert(here?.initializer?.getText(ast)==='path.dirname(fileURLToPath(import.meta.url))','Production main directory must derive from its own file');
@@ -98,7 +122,7 @@ export function readNativeRendererEvidence({app,assert,fs,createHash},config,own
 }
 
 function nativeHarness(config){
- const receipt={schema_version:1,scope:'Real Electron window, production React/preload/main IPC; DOM-triggered input/click, no physical pointer/keyboard audit',status:'running',version:config.version,profile:config.profile,checks:[],ipc:[],network:[],errors:[],not_run:['provider authentication','model calls','compute or scientific execution','physical keyboard/pointer interaction','packaged executable acceptance']};
+ const receipt={schema_version:1,scope:'Real Electron window, production React/preload/main IPC; DOM-triggered input/click/shortcut, no physical pointer/keyboard audit',status:'running',version:config.version,profile:config.profile,checks:[],ipc:[],network:[],errors:[],not_run:['provider authentication','model calls','compute or scientific execution','physical keyboard/pointer interaction','packaged executable acceptance']};
  let started=false,windowCount=0,mainWindow;
  const {save,finish,isFinished}=nativeCheckLifecycle({app,process,fs},config,receipt,
   {timeout:'Native conversation acceptance timed out',finishedAt:true});
@@ -106,17 +130,19 @@ function nativeHarness(config){
  fs.mkdirSync(config.profile);fs.mkdirSync(config.sessionData);fs.mkdirSync(config.appData);
  app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
  // Observe real registrations and replies. Forbidden routes fail before external work.
- const allowed=new Set([...config.startupObservations.map(name=>'studio:'+name),'studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
+ const allowed=new Set([...config.startupObservations.map(name=>'studio:'+name),'studio:state','studio:onboarding.progress','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
  const register=ipcMain.handle.bind(ipcMain);
  ipcMain.handle=(channel,handler)=>register(channel,async(event,...args)=>{
   const row={id:receipt.ipc.length+1,channel,startedAt:Date.now(),argumentKeys:args[0]&&typeof args[0]==='object'?Object.keys(args[0]):[]};receipt.ipc.push(row);
   try{
    assert(allowed.has(channel),'Native acceptance refuses unexpected IPC: '+channel);
    if(channel==='studio:conversation.select')assert.deepEqual(args[0],{new:true});
+   if(channel==='studio:onboarding.progress')assert.deepEqual(args[0],{page:'complete'});
    if(channel==='studio:diagnostics.performance')assert(['renderer-interactive','workspace-observed'].includes(args[0]?.phase));
    if(channel==='studio:worker.restore')assert.deepEqual(args[0],{scope:'global'});
    const result=await handler(event,...args);row.completedAt=Date.now();
    if(channel==='studio:conversation.select'){assert.deepEqual(result,{fresh:true});row.reply={fresh:true};}
+   if(channel==='studio:onboarding.progress'){assert.equal(result.page,'complete');row.reply={page:result.page};}
    if(channel==='studio:worker.restore'){assert.equal(result.status,'disconnected');assert.equal(result.reason,'explicit_binding_missing');row.reply={status:result.status,reason:result.reason};}
    if(channel==='studio:worker.status')row.reply=nativeWorkerStatusEvidence(result);
    if(channel==='studio:compute.managed.snapshot')assert.deepEqual(result,{resources:[],conversations:[],sources:[],runConversations:[],notices:[]});
@@ -145,7 +171,7 @@ function nativeHarness(config){
  const snapshot=()=>evaluate(`(()=>{
   const text=document.querySelector('.agent-panel .composer textarea'),plan=document.querySelector('[data-testid="agent-planning-mode"]'),send=document.querySelector('.agent-panel .composer .send');
   const drafts=Object.fromEntries(Object.keys(localStorage).filter(key=>key.startsWith('studio.composer.v1.')).sort().map(key=>[key,localStorage.getItem(key)]));
-  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.matches(':disabled,[aria-disabled=true]'),section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
+  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningActive:plan?.closest('label')?.dataset.active==='true',planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.matches(':disabled,[aria-disabled=true]'),section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
  })()`);
  const record=(name,details)=>{receipt.checks.push({name,status:'passed',...details});save();};
  async function click(selector){
@@ -156,42 +182,56 @@ function nativeHarness(config){
   return until('actual React draft update',async()=>{const value=await snapshot();return value.prompt===text&&Object.values(value.drafts).some(raw=>{try{return JSON.parse(raw).text===text;}catch{return false;}})&&value;});
  }
  const freshAcknowledgements=()=>receipt.ipc.filter(row=>row.channel==='studio:conversation.select'&&row.completedAt&&row.reply?.fresh===true);
- async function newChat(testId,planning,priorDraft){
-  const count=freshAcknowledgements().length,before=await snapshot();await click('[data-testid="'+testId+'"]');
+ async function newChat(priorDraft){
+  const count=freshAcknowledgements().length,before=await snapshot();await click('[data-testid="new-conversation"]');
   await until('real main fresh selection ACK',()=>freshAcknowledgements().length===count+1);
-  const after=await until('React publishes acknowledged fresh selection',async()=>{const value=await snapshot();return value.ready&&value.planning===planning&&!value.planningDisabled&&value.inputBusy==='false'&&value.prompt===''&&value;});
+  const after=await until('React publishes acknowledged fresh selection',async()=>{const value=await snapshot();return value.ready&&!value.planning&&!value.planningActive&&!value.planningDisabled&&value.inputBusy==='false'&&value.prompt===''&&value;});
   assert.equal(after.selectedConversation,null);assert.equal(after.sendDisabled,true);assert.equal(after.section,'home');assert.equal(after.connectPresent,true);assert(!after.toast);
   assert(Object.values(after.drafts).some(raw=>{try{return JSON.parse(raw).text===priorDraft;}catch{return false;}}),'New chat must preserve the prior unsent draft');
   assert.notEqual(after.drafts['studio.composer.v1.new.codex'],before.drafts['studio.composer.v1.new.codex'],'A new blank draft must have its own identity');
-  record(planning?'new computation after real main ACK':'ordinary new chat after real main ACK',{ackId:freshAcknowledgements().at(-1).id,planning:after.planning,prompt:after.prompt,sendDisabled:after.sendDisabled,priorDraftRetained:true,blankIdentityChanged:true});
+  const ackId=freshAcknowledgements().at(-1).id;
+  const worker=await until('fresh chat readonly worker observation',()=>receipt.ipc.find(row=>row.id>ackId&&row.channel==='studio:worker.status'&&row.reply?.status==='disconnected'));
+  record(before.planning?'ordinary new chat resets planning after real main ACK':'ordinary new chat after real main ACK',{ackId,workerStatusId:worker.id,planning:after.planning,prompt:after.prompt,sendDisabled:after.sendDisabled,priorDraftRetained:true,blankIdentityChanged:true});
+  return ackId;
  }
  async function check(owner){
   const renderer=readNativeRendererEvidence({app,assert,fs,createHash},config,owner,'Production main artifact changed after preparation');
   assert.equal(app.getVersion(),config.version);
   await until('production React and real preload',async()=>{const value=await snapshot();return value.ready&&value.bridge==='function'&&value.node==='undefined'&&value.process==='undefined'&&value.connectPresent&&!value.planningDisabled&&value;});
+  await until('fresh profile setup guide',()=>evaluate(`!!document.querySelector('[data-testid="setup-assistant"]')?.getClientRects().length`));
+  await evaluate(`(()=>{const skip=[...document.querySelectorAll('[data-testid="setup-assistant"] button')].find(button=>['跳过引导','Skip setup'].includes(button.textContent.trim()));if(!skip||skip.disabled||!skip.getClientRects().length)throw Error('Visible Skip setup action required');skip.click();})()`);
+  await until('real main setup ACK and interactive workspace',async()=>receipt.ipc.some(row=>row.channel==='studio:onboarding.progress'&&row.reply?.page==='complete')&&await evaluate(`!!document.querySelector('.shell:not([inert])')&&!document.querySelector('[data-testid="setup-assistant"]')`));
   const initial=await snapshot();assert.equal(initial.prompt,'');assert.equal(initial.planning,false);assert.equal(initial.sendDisabled,true);assert.equal(initial.selectedConversation,null);
   const empty=await evaluate(`Promise.all(['conversation.list','task.list','workflow.list'].map(method=>window.studio.invoke(method))).then(values=>values.map(value=>value.length))`);assert.deepEqual(empty,[0,0,0]);
   record('fresh isolated native main/preload with secure renderer',{version:app.getVersion(),renderer,preloadBinding:config.preloadBinding,mainSha256:config.mainSha256,realBridgeAndTypedIpcRoundtrip:true,emptyConversationTaskWorkflowCounts:empty});
   const draft='Native acceptance: preserve this unsent blank draft.';const edited=await type(draft);assert.equal(edited.sendDisabled,true);record('real React input updates a durable unsent blank draft',{sendDisabled:true});
   await openNativeSkillLibrary(click,until,evaluate);
   await until('actual skills route',async()=>{const value=await snapshot();return value.skills&&value.section==='skills'&&value;});
-  await click('[data-testid="navigate-home"]');await click('button[aria-keyshortcuts="Control+K"]');
+  await openNativeCommandPalette(evaluate);
   await until('real command palette',()=>evaluate(`!!document.querySelector('.command-list')`));
   await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['工作区','Workspace'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Workspace return command absent');node.click();})()`);
   const returned=await until('real workspace route return',async()=>{const value=await snapshot();return value.section==='home'&&!value.skills&&value.prompt===draft&&value;});assert.equal(returned.planning,false);assert.equal(returned.sendDisabled,true);assert(!returned.toast);record('skills navigation and command-palette workspace return preserve unsent draft',{section:returned.section,draftRetained:true,sendDisabled:true});
-  await newChat('new-computation',true,draft);
-  const planningDraft='Native acceptance: preserve the planning draft too.';await type(planningDraft);await newChat('new-conversation',false,planningDraft);
+  const ackId=await newChat(draft);
+  await click('[data-testid="agent-planning-mode"]');
+  const planned=await until('React enables planning on the acknowledged blank chat',async()=>{const value=await snapshot();return value.planning&&value.planningActive&&!value.planningDisabled&&value;});
+  assert.equal(planned.prompt,'');assert.equal(planned.selectedConversation,null);assert.equal(planned.sendDisabled,true);assert.equal(planned.connectPresent,true);assert(!planned.toast);
+  assert.equal(freshAcknowledgements().at(-1).id,ackId);
+  record('workflow planning enabled on the acknowledged fresh chat',{ackId,planning:true,prompt:planned.prompt,sendDisabled:planned.sendDisabled});
+  const planningDraft='Native acceptance: preserve the planning draft too.';const editedPlanning=await type(planningDraft);assert.equal(editedPlanning.planningActive,true);assert.equal(editedPlanning.sendDisabled,true);await newChat(planningDraft);
   const finalDraft='Native acceptance: disconnected send remains disabled.';await type(finalDraft);const calls=receipt.ipc.length;await evaluate(`document.querySelector('.agent-panel .composer .send').click()`);await new Promise(resolve=>setTimeout(resolve,100));const final=await snapshot();assert.equal(final.prompt,finalDraft);assert.equal(final.sendDisabled,true);assert.equal(receipt.ipc.length,calls);
   assert.equal(freshAcknowledgements().length,2);assert.equal(receipt.network.length,0);assert(receipt.ipc.every(row=>!row.error));assert.equal(receipt.errors.length,0);record('disconnected disabled send cannot dispatch a turn',{sendDisabled:true,ipcDispatches:0,draftRetained:true});
  }
  save();return import(config.mainUrl).catch(finish);
 }
 
-export async function openNativeSkillLibrary(click,until,evaluate){
-  await click('[data-testid="navigate-home"]');
-  await until('workspace directory',()=>evaluate(`!!document.querySelector('[data-testid="tool-directory-resources"] summary')`));
-  await evaluate(`(()=>{const group=document.querySelector('[data-testid="tool-directory-resources"]');if(!group.open)group.querySelector('summary').click();})()`);
-  await click('[data-testid="open-directory-skills"]');
+function openNativeCommandPalette(evaluate){
+ return evaluate(`(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}))`);
+}
+
+export async function openNativeSkillLibrary(_click,until,evaluate){
+  await openNativeCommandPalette(evaluate);
+  await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
+  await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
 }
 
 export async function clickNativeToolControl(evaluate,selector){
@@ -263,11 +303,11 @@ function harnessSource(config,harness,helpers,electronImports='app,ipcMain,sessi
 }
 
 export function nativeHarnessSource(config){
- return harnessSource(config,nativeHarness,[openNativeSkillLibrary,nativeWorkerStatusEvidence]);
+ return harnessSource(config,nativeHarness,[openNativeCommandPalette,openNativeSkillLibrary,nativeWorkerStatusEvidence]);
 }
 
 export function finishNativeToolCheck(prepared,harness,describe,{config=prepared.config,dialog=false}={}){
- const source=harnessSource(config,harness,[openNativeSkillLibrary,nativeOfflineLifecycle,clickNativeToolControl],
+ const source=harnessSource(config,harness,[openNativeCommandPalette,openNativeSkillLibrary,nativeOfflineLifecycle,clickNativeToolControl],
   dialog?'app,ipcMain,session,dialog':undefined);
  fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);
  prepared.config=config;
@@ -281,7 +321,8 @@ export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeout
  if(!['desktop/entry.mjs','desktop/main.mjs'].includes(pkg.main)||typeof pkg.version!=='string')throw Error('Expected the AIMatterLab checkout package');
  const main=path.join(root,'desktop/main.mjs'),preload=path.join(root,'desktop/preload.cjs'),index=path.join(root,'dist/index.html');
  for(const file of [main,preload,index])if(!fs.statSync(file).isFile())throw Error('Required native acceptance input missing: '+file);
- const preloadBinding=mainPreloadBinding(fs.readFileSync(main,'utf8')),mainSha256=createHash('sha256').update(fs.readFileSync(main)).digest('hex'),preloadSha256=createHash('sha256').update(fs.readFileSync(preload)).digest('hex');
+ const mainBytes=fs.readFileSync(main),preloadBinding=mainPreloadBinding(mainBytes.toString('utf8'));
+ const mainSha256=createHash('sha256').update(mainBytes).digest('hex'),preloadSha256=createHash('sha256').update(fs.readFileSync(preload)).digest('hex');
  const files=[];
  function collect(directory){if(!fs.existsSync(directory))return;for(const item of fs.readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,item.name);if(item.isSymbolicLink())throw Error('Linked build/source input refused: '+file);if(item.isDirectory())collect(file);else if(item.isFile())files.push(file);}}
  for(const directory of ['frontend','shared','contracts'])collect(path.join(root,directory));files.push(path.join(root,'package.json'));

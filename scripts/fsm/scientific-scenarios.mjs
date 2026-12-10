@@ -7,64 +7,37 @@ export async function scientificViewCases({check}) {
       const {default:roadmap}=await import('/tests/fixtures/workflow-roadmap.json');
       const test=window.__test,original=window.studio.invoke;
       window.studio.invoke=async(method,data)=>method==='task.input.read'?{path:data.path,sha256:'f'.repeat(64),size:14,text:'sample: copper'}:original(method,data);
-      const task={id:'fixture-review',name:'Synthetic trajectory review',workflowVersion:2,provider:'codex',threadId:'fixture',parameterRevision:1,updatedAt:1,
-        roadmap,parameters:{files:['/fixture/source.txt']},steps:[{id:'files',title:'Inputs',fields:[{key:'files',label:'Input files',type:'files',required:true}]}],
+      const workerSourceId='e'.repeat(64);
+      const task={id:'fixture-review',name:'Synthetic trajectory review',workflowVersion:2,provider:'codex',threadId:'fixture',projectId:test.run.project_id,workerSourceId,parameterRevision:1,updatedAt:1,
+        roadmap,parameters:{source_file:'/fixture/source.txt',steps:100},steps:[
+          {id:'md',title:'Trajectory sampling',fields:[{key:'steps',label:'Steps',type:'integer',required:false,advanced:false}]},
+          {id:'files',title:'Inputs',fields:[{key:'source_file',label:'Input file',type:'file',required:true}]}],
         artifacts:[{id:'run',kind:'run',preparedRevision:1}]};
       test.run={...test.run,status:'succeeded'};
-      await window.renderTest('AgentTaskPage',{task,worker:true,environments:[],onError:e=>{throw e;},onRefresh(){}});
+      await window.renderTest('AgentTaskPage',{task,runSourceScope:JSON.stringify(['worker-source',workerSourceId]),worker:true,environments:[],onError:e=>{throw e;},onRefresh(){}});
     });
     const figure=page.getByTestId('workflow-roadmap');
     await figure.waitFor();
     if(await figure.getAttribute('data-roadmap-size')==='compact')await figure.getByTestId('roadmap-size-toggle').click();
-    const node=figure.locator('.roadmap-node.step[role=button]').first(),details=page.locator('.roadmap-node-detail');
+    const node=figure.locator('[data-node-key="step:md"][role=button]'),details=page.locator('.roadmap-node-detail');
     const move=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
-    await move('work.roadmap','work.roadmap_node','点击节点',async()=>{await node.focus();await node.press('Enter');await details.waitFor();});
-    await move('work.roadmap_node','work.roadmap_edit','编辑步骤依赖与组件',async()=>{await details.getByRole('button',{name:'编辑步骤依赖与组件'}).click();await page.locator('.roadmap-step-editor').waitFor();});
+    await move('work.roadmap','work.task_primary','点击节点',async()=>{
+      await node.focus();await node.press('Enter');
+      const invocation=page.getByTestId('roadmap-invocation-editor');
+      await invocation.locator('[data-field="steps"] input').waitFor();
+      assert.equal(await invocation.locator('[data-field="steps"] input').inputValue(),'100');
+    });
+    await move('work.task_primary','work.roadmap_edit','编辑步骤依赖与组件',async()=>{await details.getByRole('button',{name:'编辑步骤依赖与组件'}).click();await page.locator('.roadmap-step-editor').waitFor();});
     await move('work.roadmap_edit','work.roadmap_edit','添加组件 / 移除',async()=>{await page.getByRole('button',{name:'添加组件',exact:true}).click();await page.locator('.roadmap-component-fields input').last().waitFor();});
-    await move('work.roadmap_edit','work.roadmap_node','取消',async()=>{await page.locator('.roadmap-step-editor').getByRole('button',{name:'取消',exact:true}).click();await page.locator('.roadmap-step-editor').waitFor({state:'detached'});});
+    await move('work.roadmap_edit','work.roadmap_node','取消',async()=>{await page.locator('.roadmap-step-editor').getByRole('button',{name:'取消',exact:true}).click();await page.locator('.roadmap-step-editor').waitFor({state:'detached'});await details.waitFor();});
     await move('work.roadmap_node','work.roadmap','关闭节点详情',async()=>{await details.getByRole('button',{name:'关闭节点详情'}).click();await details.waitFor({state:'hidden'});});
     const preview=page.getByRole('button',{name:'预览实际文件 source.txt',exact:true});
-    if(!await preview.isVisible())await page.locator('.visual-step-heading').first().click();
-    await move('work.task','work.task_file','预览文件',async()=>{await preview.click();await page.getByTestId('task-input-preview').getByText('sample: copper',{exact:true}).waitFor();});
+    if(!await preview.isVisible())await move('work.task','work.task_primary','展开模块卡',async()=>{
+      await page.locator('[data-task-step="files"] .visual-step-heading').click();await preview.waitFor();
+    });
+    await move('work.task_primary','work.task_file','预览实际文件',async()=>{await preview.click();await page.getByTestId('task-input-preview').getByText('sample: copper',{exact:true}).waitFor();});
     await page.getByTestId('task-input-preview').getByRole('button',{name:'关闭预览'}).click();
     await page.getByTestId('workflow-run-history').scrollIntoViewIfNeeded();await captureState(page,'work.task_run_observation');
-  });
-
-  await check('fsm-science-existing-serial-workflow-input-review',async page=>{
-    await page.evaluate(async()=>{
-      const {default:Tools}=await import('/frontend/features/workflows/ToolWorkflowsPanel.tsx');
-      const id='review-flow',workspace='fixture-workspace',execution='frozen-execution',group={id:'cpu-checks',version:'a'.repeat(64)},target={environment_id:'fixture-env',project_id:'fixture-project'};
-      const ref={name:'Synthetic CPU check',task_id:id,workspace_id:workspace,execution_id:execution,group_id:group.id,group_version:group.version};
-      const context={task_id:id,workspace_id:workspace,owner_key:'fixture',worker_binding:{distribution:'fixture',root:'/synthetic',port:0},groups:[],creations:[],configurations:[],workflows:[ref]};
-      const step={id:'inspect',tool_id:'fixture',function_id:'installation.check',package_version:'1.0',configuration_id:'fixture-config',execution_skill_id:'fixture-skill',status:'pending',eligible:true};
-      const data={workflow:{schema_version:2,id:'workflow',name:ref.name,workspace_id:workspace,root:'/synthetic/cpu-checks',execution_ids:[execution]},execution:{
-        id:execution,schema_version:1,workflow_id:'workflow',workspace_id:workspace,execution_mode:'manual_step_review',target,group,revision:1,root:'/synthetic/attempt',
-        snapshot_sha256:'b'.repeat(64),status:'pending',steps:[step]}};
-      window.receiptCalls=[];
-      window.studio.invoke=async(method,request)=>{
-        window.receiptCalls.push(method);
-        if(method==='tools.workflows.context')return structuredClone(context);
-        if(method==='tools.workflows.read'||method==='tools.workflows.status')return structuredClone(data);
-        if(method==='tools.workflows.prepareStep'){
-          Object.assign(step,{status:'prepared',eligible:false,run_id:'fixture-step',run_status:'draft',review:{target,run_id:'fixture-step',
-           directory:'/synthetic/attempt/inspect',working_directory:'/synthetic/attempt/inspect',max_seconds:30,package_id:'fixture',package_version:'1.0',function_id:step.function_id,
-           group_id:group.id,group_version:group.version,configuration_id:step.configuration_id,execution_skill_id:step.execution_skill_id,
-           execution_skill_sha256:'0'.repeat(64),argv:['fixture'],inputs:[],criteria:{kind:'synthetic'},review_sha256:'1'.repeat(64)}});
-          data.execution.revision++;return structuredClone(data);
-        }
-        throw Error('Unexpected request '+method);
-      };
-      window.renderWithProviders(window.React.createElement(Tools,{worker:true,busy:false,task:{id,workspace:{id:workspace}}}));
-    });
-    const group=page.getByTestId('tool-workflows-panel'),picker=group.getByLabel('工具组执行快照');
-    await picker.locator('option[value="frozen-execution"]').waitFor({state:'attached'});
-    await captureTransition(page,{from:'work.group',to:'work.group_steps',button:'此工作区已保存流程',action:async()=>{
-      await picker.selectOption('frozen-execution');await group.getByTestId('tool-step-prepare-inspect').waitFor();
-    }});
-    await captureTransition(page,{from:'work.group_steps',to:'work.group_review',button:'准备此步骤输入',action:async()=>{
-      await group.getByTestId('tool-step-prepare-inspect').click();await group.getByTestId('tool-step-review').getByText('fixture-step',{exact:true}).waitFor();
-    }});
-    assert(!await page.evaluate(()=>window.receiptCalls.includes('tools.workflows.executeStep')));
   });
 
   await check('fsm-science-private-formula-code-numeric-and-empty-composition',async page=>{

@@ -38,25 +38,70 @@ function steerDshAgent(agent,text){
  agent.steer({id:randomUUID(),role:'user',source:{kind:'user'},content:[{type:'text',text}]});
 }
 
-function installTurnControl(ctx,steer){
+// Parent-only one-shot call on the same registered provider adapter. This does
+// not create an Agent/session, assemble a system prompt, load tools or append a
+// transcript. The pinned adapter owns credentials, routing and cancellation.
+export async function streamRoadmapDirection(llm,{provider,model,effort,system,data,signal}){
+ // Keep in sync with directionMaxTokens. This policy also ships standalone.
+ const tokenLimit=1536;
+ const prepared=await llm.prepareCall({provider,model,...effort?{reasoningEffort:effort}:{},maxTokens:tokenLimit},signal);
+ if(prepared.config.provider!==provider||prepared.config.model!==model||prepared.config.maxTokens!==tokenLimit||
+    effort!==undefined&&prepared.config.reasoningEffort!==effort)throw Error('Classifier route differs');
+ signal.throwIfAborted();let answer='',chars=0,finished=false,usageSeen=false;
+ for await(const chunk of prepared.stream({...prepared.config,system,messages:[{role:'user',content:[{type:'text',text:data}]}],signal})){
+  if(finished)throw Error('Unexpected classifier stream');
+  switch(chunk.type){
+   case 'block-start':if(!['text','reasoning'].includes(chunk.blockType))throw Error('Unexpected classifier content');break;
+   case 'block-end':if(!['text','reasoning'].includes(chunk.block?.type))throw Error('Unexpected classifier content');break;
+   case 'text-delta':case 'reasoning-delta':
+    if(typeof chunk.text!=='string'||(chars+=chunk.text.length)>4096)throw Error('Classifier output limit');
+    if(chunk.type==='text-delta')answer+=chunk.text;break;
+   case 'usage':if(!Number.isSafeInteger(chunk.usage?.outputTokens)||chunk.usage.outputTokens<0||chunk.usage.outputTokens>tokenLimit)throw Error('Classifier token limit');usageSeen=true;break;
+   case 'finish':if(chunk.reason?.kind!=='stop')throw Error('Classifier did not complete');finished=true;break;
+   default:throw Error('Unexpected classifier stream');
+  }
+ }
+ if(!finished||!usageSeen||!answer)throw Error('Incomplete classifier response');
+ signal.throwIfAborted();return answer;
+}
+
+function installTurnControl(ctx,steer,config){
+ const directions=new Map();
  const openTurns=new WeakMap();
  ctx.on('session/event',(session,event)=>{
   if(event.type==='turn/start')openTurns.set(session,{turn:event.data.turn,stopping:false,calls:new Map()});
   const active=openTurns.get(session),data=event.data;
   if(active&&data?.turn===active.turn&&event.type==='tool/call')active.calls.set(data.callId,dshToolCallId(String(session.id),data.turn,data.step,data.callId));
   if(active&&event.type==='tool/result')active.calls.delete(data.message?.source?.callId);
-  if(event.type==='turn/end'&&openTurns.get(session)?.turn===event.data.turn)openTurns.delete(session);
+  if(event.type==='turn/end'&&openTurns.get(session)?.turn===event.data.turn){openTurns.get(session).direction?.abort();openTurns.delete(session);}
  });
  if(typeof process.send!=='function')return openTurns;
- // The pinned SDK does not expose cancellation over stdio. The parent-only
- // IPC channel can reach the existing Agent without adding a model tool.
+ // This existing parent-only bridge handles live turn controls and the
+ // bounded one-shot adapter call. Nothing here is registered as a tool.
  const receive=async request=>{
   if(request?.method!==DSH_CONTROL_METHOD||!Number.isSafeInteger(request.id))return;
   const {action,sessionId,turn,text}=request.params||{};
   const response={jsonrpc:'2.0',id:request.id};
   try{
    if(typeof sessionId!=='string')throw Error('Invalid session');
+   if(action==='cancelRoadmapDirection'){
+    const pending=directions.get(request.params.requestId);if(pending?.sessionId===sessionId)pending.controller.abort();
+    response.result={cancelled:true};process.stdout.write(JSON.stringify(response)+'\n');return;}
    const agent=ctx.agents.roots().find(candidate=>String(candidate.session.id)===sessionId);
+   if(action==='roadmapDirection'){
+    const active=agent&&openTurns.get(agent.session),{model,effort,system,data}=request.params;
+    if(config.subagentMode||!active||active.stopping||!Number.isSafeInteger(turn)||active.turn!==turn||active.direction||directions.has(request.id)||!config.models?.includes(model)||
+       typeof system!=='string'||!system||system.length>4096||typeof data!=='string'||!data||Buffer.byteLength(data)>12288||
+       effort!==undefined&&typeof effort!=='string')throw Error('Classifier scope changed');
+    const controller=new AbortController();active.direction=controller;directions.set(request.id,{sessionId,controller});
+    try{
+     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(45000)]);
+     const text=await streamRoadmapDirection(ctx.llm,{provider:config.modelProvider||'deepseek-official',model,effort,system,data,signal});
+     if(openTurns.get(agent.session)!==active||active.stopping)throw Error('Classifier scope changed');
+     response.result={text};
+    }finally{directions.delete(request.id);}
+    process.stdout.write(JSON.stringify(response)+'\n');return;
+   }
    if(action==='toolReceipts'&&agent){
     const ids=request.params.toolCallIds;
     if(!Array.isArray(ids)||ids.length>128||ids.some(id=>!/^dsh-call-[a-f0-9]{64}$/.test(id)))throw Error('Invalid recovery selection');
@@ -80,8 +125,8 @@ function installTurnControl(ctx,steer){
    const active=agent&&openTurns.get(agent.session);
    const applied=active?.turn===turn&&(action!=='steer'||!active.stopping);
    if(applied){
-    if(action==='interrupt'){agent.cancel({kind:'user'});active.stopping=true;}
-    else steer(agent,text);
+    if(action==='interrupt'){agent.cancel({kind:'user'});active.stopping=true;active.direction?.abort();}
+    else{active.direction?.abort();steer(agent,text);}
    }
    response.result={applied};
   }catch{
@@ -91,7 +136,7 @@ function installTurnControl(ctx,steer){
  };
  ctx.effect(()=>{
   process.on('message',receive);
-  return ()=>process.off('message',receive);
+  return ()=>{process.off('message',receive);for(const {controller} of directions.values())controller.abort();};
  },'studio-dsh.turn-control');
  return openTurns;
 }
@@ -114,7 +159,7 @@ export async function apply(ctx,config){
 }
 
 async function installPolicy(ctx,config){
- const expected=new Set(),openTurns=installTurnControl(ctx,steerDshAgent);let next=0;
+ const expected=new Set(),openTurns=installTurnControl(ctx,steerDshAgent,config);let next=0;
  let delegationDepthOf=null;
  if(config.subagents){
   for(const toolName of DSH_SUBAGENT_TOOLS)expected.add(toolName);

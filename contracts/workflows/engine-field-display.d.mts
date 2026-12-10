@@ -1,2 +1,3 @@
 import type {TaskFieldDisplay} from './task-fields.mjs';
-export function engineFieldDisplay(engine:unknown,key:string):TaskFieldDisplay|undefined;
+import type {ScientificAdapterContext} from './scientific-parameter-view.mjs';
+export function engineFieldDisplay(engine:unknown,key:string,context?:ScientificAdapterContext):TaskFieldDisplay|undefined;

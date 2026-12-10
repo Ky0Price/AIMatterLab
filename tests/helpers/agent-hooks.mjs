@@ -1,6 +1,6 @@
 // Deterministic source-level Agent hook harness. No browser, desktop or model service.
 import fs from 'node:fs';
-import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,loadFrontendI18n,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import * as codexVersion from '../../contracts/agent/codex-version.mjs';
@@ -13,6 +13,7 @@ const account={...accountOwner0,...accountOwner1};
 import * as drafts from "../../frontend/features/conversations/composer-drafts.mjs";
 import * as followUps from '../../frontend/features/conversations/follow-ups.mjs';
 import * as chatAttachments from '../../contracts/agent/chat-attachments.mjs';
+import * as roadmapDelegation from '../../agent/sessions/roadmap-delegation.mjs';
 import * as messageMapping from '../../frontend/features/conversations/message-mapping.mjs';
 import * as readingPositions from '../../frontend/features/conversations/reading-position.mjs';
 
@@ -45,7 +46,7 @@ export function appConversationRecorder(storage){
  const onConversation=value=>{h.current().conversationChanged(value);h.render();selections.push(h.current().selectedConversationId);rows.splice(0,rows.length,...h.current().conversations);};
  return {onConversation,selectedConversationRef,selections,rows};
 }
-export function agentHarness({storage=memoryStorage(),props={},override,historyEnabled=false}={}){
+export function agentHarness({storage=memoryStorage(),props={},override,historyEnabled=false,reserveComposerSend}={}){
  const hooks=[],pending=[],events=[],calls=[],errors=[],conversations=[],toasts=[],intervals=new Map();let cursor=0,dirty=false,tree,currentProps,disposed=false,nextInterval=0;
  const noticeHooks=new Map();
  let activeHooks=hooks;
@@ -85,7 +86,7 @@ export function agentHarness({storage=memoryStorage(),props={},override,historyE
   throw Error('Unexpected source fixture call '+method+' '+JSON.stringify(data));
  };
  const invoke=async(method,data)=>{calls.push({method,data});return override?override(method,data,standard):standard(method,data);};
- const operationDiagnostics=loadOperationDiagnostics(invoke);
+ const operationDiagnostics=loadOperationDiagnostics(invoke),i18n=loadFrontendI18n(storage);
  const require=name=>{
   if(name==='react')return {useState,useRef,useEffect,useId,useLayoutEffect:useEffect,useSyncExternalStore,useImperativeHandle,Fragment:'fragment',memo:component=>component};
   if(name==='react/jsx-runtime'){const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});return {jsx,jsxs:jsx,Fragment:'fragment'};}
@@ -128,11 +129,12 @@ export function agentHarness({storage=memoryStorage(),props={},override,historyE
    page:args=>invoke('conversation.history.page',args),locate:args=>invoke('conversation.history.locate',args)
   }};
   if(name==='./ConversationHistory')return {ConversationHistoryToolbar:'ConversationHistoryToolbar',OlderConversationPage:'OlderConversationPage'};
-  if(name==="../../ui/i18n"||name==='./i18n')return {t:value=>value,tr:value=>value};
+  if(name==="../../ui/i18n"||name==='./i18n')return i18n;
+  if(name.endsWith('/roadmap-delegation.mjs'))return roadmapDelegation;
   return {default:name};
  };
  const module={exports:{}};
- new Function('require','module','exports','localStorage','window','crypto','setInterval','clearInterval',compiled)(require,module,module.exports,storage,{studio:{onEvent:fn=>{events.push(fn);return()=>events.splice(events.indexOf(fn),1);}}},{randomUUID},fn=>{const id=++nextInterval;intervals.set(id,fn);return id;},id=>intervals.delete(id));
+ new Function('require','module','exports','localStorage','window','crypto','setInterval','clearInterval',compiled)(require,module,module.exports,storage,{studio:{reserveComposerSend,onEvent:fn=>{events.push(fn);return()=>events.splice(events.indexOf(fn),1);}}},{randomUUID},fn=>{const id=++nextInterval;intervals.set(id,fn);return id;},id=>intervals.delete(id));
  currentProps={planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:error=>errors.push(String(error)),onConversation:value=>{conversations.push(value);if(value)storage.setItem('studio.conversation',value.id);else storage.removeItem('studio.conversation');},...props};
  function render(changes={}){currentProps={...currentProps,...changes};cursor=0;dirty=false;tree=module.exports.default(currentProps);return tree;}
  async function flush(){for(let i=0;i<18;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
@@ -140,7 +142,7 @@ export function agentHarness({storage=memoryStorage(),props={},override,historyE
  const textarea=()=>find(node=>node.type==='textarea');
  function type(text){textarea().props.onChange({target:{value:text}});render();}
  function click(testId){find(node=>node.props?.['data-testid']===testId).props.onClick();}
- function send(){find(node=>node.type==='button'&&node.props?.['aria-label']==='发送').props.onClick();}
+ function send(){find(node=>node.type==='button'&&node.props?.['aria-label']===i18n.t('发送')).props.onClick();}
  function emit(event){for(const listener of [...events])listener(event);}
  function tick(){for(const callback of [...intervals.values()])callback();}
  function unmount(){disposed=true;for(const hook of [...hooks,...Array.from(noticeHooks.values()).flat()])hook?.cleanup?.();}

@@ -223,3 +223,24 @@ test('installer-selected workspace overrides a surrounding checkout and uses its
  assert.deepEqual(discoverSources({workspaceSources:layout.sources,ids:['pydyn']}).map(s=>s.root),[path.join(layout.sources,'pydyn')]);
  assert.deepEqual(discoverSources({workspaceSources:layout.sources,ids:[]}),[]);
 });
+test('app-integrity.json is valid across Install, PrepareUpgrade strips only its legacy hot entry, and Remove still deletes it',{skip:process.platform!=='win32'},t=>{
+ const {payload,workspace,run,manifest}=fixture(t);
+ const recordName='resources/studio-updater/app-files.txt';
+ const current='resources/studio-skills/current.md';
+ const integrity='resources/app-integrity.json';
+ create(payload,current);create(payload,integrity,'{}');
+ create(payload,recordName,'D|resources\\studio-skills\nF|resources\\studio-skills\\current.md\nF|resources\\app-integrity.json\nF|resources\\app.asar\n');
+ fs.writeFileSync(manifest,workspaceManifest(payload));
+ assert.equal(run('Install').status,0);
+ fs.cpSync(payload,workspace,{recursive:true});
+ create(workspace,'AGENTS.md','personal');
+ assert.equal(run('Install').status,0);
+ assert.equal(run('PrepareUpgrade').status,0);
+ const prepared=fs.readFileSync(path.join(workspace,recordName),'utf8');
+ assert.doesNotMatch(prepared,/app-integrity\.json/);
+ assert.match(prepared,/F\|resources\\studio-skills\\current\.md/);
+ assert.equal(run('Remove').status,0);
+ assert.equal(fs.existsSync(path.join(workspace,integrity)),false);
+ assert.equal(fs.existsSync(path.join(workspace,current)),false);
+ assert.equal(fs.readFileSync(path.join(workspace,'AGENTS.md'),'utf8'),'personal');
+});
