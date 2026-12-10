@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 恢复草稿项目时，如果这项任务已有整图提交尝试、派发认领或执行记录，保留原项目，不因还没有节点作业号而改绑。[修复与验证范围](docs/releases/unreleased-draft-original-project.md)
 - 定位草稿参数、会话消息、规划记录或 pyGAS 缺项时，只滚动对应面板，保留目标焦点，不把工作台标题栏和侧栏带出窗口。[修复与验证范围](docs/releases/unreleased-pane-navigation.md)
 
 ## 0.3.9
