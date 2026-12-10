@@ -65,7 +65,7 @@ function harness(config){
 
   await pick('magus-calculator','emt');await click(byId('magus-load-preset'));
   await toggle('magus-template-parameters');
-  await evaluate(`(()=>{const box=[...document.querySelectorAll('${editor} label')].find(l=>l.textContent.includes('使用配置文件中的计算方法')).querySelector('input');box.click();})()`);
+  await evaluate(`(()=>{const box=[...document.querySelectorAll('${editor} label')].find(l=>l.textContent.includes('直接按 config.yaml 中的计算方法运行')).querySelector('input');box.click();})()`);
   const plugins=await until('plugin selector',()=>evaluate(`(()=>{const s=[...document.querySelectorAll('${editor} select')].find(s=>s.options.length===41);return s&&Array.from(s.options,o=>o.value)})()`));assert(plugins.includes('share-trainset')&&plugins.includes('emt'));
   await toggle('magus-template-json');await until('visible JSON editor',()=>visible(`${editor} textarea.json-input`));
   const text=await json();assert.equal(JSON.parse(text).parameters.native_plugin,'emt');

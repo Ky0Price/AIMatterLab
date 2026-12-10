@@ -190,7 +190,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    assert.equal(await editor.count(),0);
    assert.deepEqual(await actions.locator('button strong').allTextContents(),['结构生成','结构计算','结构搜索']);
    await page.getByTestId('magus-select-resource').waitFor();
-   const workflow=page.getByRole('button',{name:'用 MAGUS 生成并计算晶体结构',exact:true});
+   const workflow=page.getByRole('button',{name:'先生成结构再计算能量（MAGUS）',exact:true});
    await workflow.waitFor();await snapshot(page,'magus-tool-page');
    assert.equal(await actions.getByRole('button').count(),3);
    const op=id=>actions.getByTestId('magus-template-magus.'+id);

@@ -18,7 +18,7 @@
       "context": "MAGUS input templates"
     },
     "editor.calculationNote": {
-      "zh": "单点计算不改变结构；结构弛豫按配置优化原子位置，是否优化晶胞由配置决定。",
+      "zh": "单点计算只计算当前结构的能量和力；结构弛豫会优化原子坐标，是否同时优化晶胞由 config.yaml 控制。",
       "en": "Single-point calculations keep the geometry fixed. Relaxation optimizes the atomic positions; the configuration controls whether the cell is relaxed.",
       "context": "MAGUS input templates"
     },
@@ -33,7 +33,7 @@
       "context": "MagusSearchSeeds.tsx"
     },
     "editor.export": {
-      "zh": "导出模板 JSON",
+      "zh": "导出设置 JSON",
       "en": "Export template JSON",
       "context": "editor"
     },
@@ -53,17 +53,17 @@
       "context": "editor"
     },
     "editor.invalidJson": {
-      "zh": "无法应用：请检查 JSON 格式，并保留当前操作、输入文件路径和参数。",
+      "zh": "JSON 格式有误，未能应用修改：请确认保留了当前操作名、输入文件路径和参数字段。",
       "en": "Could not apply changes. Check the JSON syntax and keep the current operation, input paths and parameters.",
       "context": "editor"
     },
     "editor.json": {
-      "zh": "查看或编辑模板 JSON",
+      "zh": "查看或修改设置 JSON",
       "en": "View or edit template JSON",
       "context": "editor"
     },
     "editor.offline": {
-      "zh": "这里只填写文件路径和参数，不会提交作业。导出的 JSON 用来记录这些设置，不是 MAGUS 读取的 YAML 配置。",
+      "zh": "本页只用于记录文件路径和参数，不会连接集群或提交作业。导出的 JSON 用于保存工作台设置，不是 MAGUS 的 config.yaml。",
       "en": "This form records file paths and parameters without submitting a job. The exported JSON stores these settings; it is not the YAML configuration that MAGUS reads.",
       "context": "editor"
     },
@@ -73,7 +73,7 @@
       "context": "editor"
     },
     "editor.prepare": {
-      "zh": "打开输入模板",
+      "zh": "编辑输入设置",
       "en": "Open input template",
       "context": "editor"
     },
@@ -88,12 +88,12 @@
       "context": "input"
     },
     "input.offlinePath": {
-      "zh": "填写文件路径（可稍后再填）",
+      "zh": "填写文件路径（可先留空）",
       "en": "Enter a file path (optional for now)",
       "context": "input"
     },
     "input.remotePath": {
-      "zh": "填写计算项目可读取的集群文件路径",
+      "zh": "填写集群上的文件路径（需计算项目有读取权限）",
       "en": "Enter a cluster file path readable by the compute project",
       "context": "input"
     },
@@ -108,7 +108,7 @@
       "context": "MAGUS 输入、作业和结果"
     },
     "manifest.help": {
-      "zh": "清单中的相对路径以清单所在目录为准。预览作业时，系统会保存项目有权读取的输入文件副本。",
+      "zh": "清单中的相对路径按清单所在目录解析；预览作业时，系统会保存项目有权读取的输入文件副本。",
       "en": "Resolve relative paths from the manifest directory. The job preview stores copies of project-readable input files.",
       "context": "MagusProjectManifest.tsx"
     },
@@ -118,17 +118,17 @@
       "context": "MagusProjectManifest.tsx"
     },
     "manifest.title": {
-      "zh": "输入文件清单",
+      "zh": "输入文件清单（manifest）",
       "en": "Input file manifest",
       "context": "MagusProjectManifest.tsx, MagusResourceJobs.tsx"
     },
     "manifest.use": {
-      "zh": "用清单指定所有输入文件",
+      "zh": "通过清单文件指定全部输入",
       "en": "Specify all input files with a manifest",
       "context": "MagusProjectManifest.tsx"
     },
     "method.asConfigured": {
-      "zh": "沿用配置文件中的计算器",
+      "zh": "沿用 config.yaml 中的设置",
       "en": "Use the calculator from the configuration file",
       "context": "MagusExternalOptions.tsx"
     },
@@ -138,12 +138,12 @@
       "context": "MagusExternalOptions.tsx"
     },
     "method.fixedRelax": {
-      "zh": "用已有势函数弛豫",
+      "zh": "使用已有势函数做结构弛豫",
       "en": "Relaxation with an existing potential",
       "context": "MagusDraftTemplates.tsx"
     },
     "method.fixedSinglePoint": {
-      "zh": "用已有势函数做单点计算",
+      "zh": "使用已有势函数做单点计算",
       "en": "Single-point calculation with an existing potential",
       "context": "ClusterResults.tsx, MagusChgnet.tsx, MagusDraftTemplates.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusResourceJobs.tsx"
     },
@@ -158,12 +158,12 @@
       "context": "MagusExternalOptions.tsx"
     },
     "native.enable": {
-      "zh": "使用配置文件中的计算方法",
+      "zh": "直接按 config.yaml 中的计算方法运行",
       "en": "Use the method specified in the MAGUS configuration",
       "context": "MagusNativeOptions.tsx"
     },
     "native.help": {
-      "zh": "在 MAGUS 配置文件中设置计算器或连接器。所需的模板、模型和数据文件可在输入文件清单中列出。",
+      "zh": "计算器或连接器由 config.yaml 决定；所需的模板、模型或数据文件可在下方文件清单中指定。",
       "en": "Set the calculator or connector in the MAGUS configuration. List any required templates, models and data in the input manifest.",
       "context": "MagusNativeOptions.tsx, MagusResourceInputs.tsx"
     },
@@ -173,12 +173,12 @@
       "context": "MagusNativeOptions.tsx"
     },
     "native.models": {
-      "zh": "从所选计算资源已登记的模型中选择；不会自动下载。",
+      "zh": "只能选用该计算资源上已配置好的势模型，不会自动下载。",
       "en": "Choose among models already registered on the selected resource. Nothing is downloaded automatically.",
       "context": "MagusNativeOptions.tsx"
     },
     "native.title": {
-      "zh": "按 MAGUS 配置选择计算方法",
+      "zh": "按 config.yaml 指定计算方法",
       "en": "Select a method from the MAGUS configuration",
       "context": "MagusNativeOptions.tsx"
     },
@@ -198,7 +198,7 @@
       "context": "Tool overview and input templates"
     },
     "operation.clean": {
-      "zh": "清理作业副本",
+      "zh": "清理运行临时文件",
       "en": "Clean the job copy",
       "context": "Tool overview and input templates"
     },
@@ -248,12 +248,12 @@
       "context": "Tool overview and input templates"
     },
     "operation.tool": {
-      "zh": "表面建模与逐代统计",
+      "zh": "表面建模与逐代统计工具",
       "en": "Surface modeling and generation statistics",
       "context": "Tool overview and input templates"
     },
     "operation.update": {
-      "zh": "在独立环境中更新 MAGUS",
+      "zh": "在独立目录更新 MAGUS",
       "en": "Update MAGUS in an isolated environment",
       "context": "Tool overview and input templates"
     },
@@ -283,7 +283,7 @@
       "context": "overview"
     },
     "overview.hint": {
-      "zh": "选择一项操作准备输入。运行作业时，请在 SSH 计算资源中选择项目、环境和队列。",
+      "zh": "点选下方操作可直接准备输入。如果要提交到集群运行，请先选定 SSH 计算资源，再配置计算项目、环境和队列。",
       "en": "Choose an operation to prepare its inputs. To run a job, select a project, environment and queue on an SSH compute resource.",
       "context": "overview"
     },
@@ -303,12 +303,12 @@
       "context": "Tools and workflows"
     },
     "overview.workflow": {
-      "zh": "组合工作流",
+      "zh": "组合流程",
       "en": "Combined workflow",
       "context": "overview"
     },
     "preset.apply": {
-      "zh": "使用此示例",
+      "zh": "套用示例",
       "en": "Use this example",
       "context": "preset"
     },
@@ -318,17 +318,17 @@
       "context": "preset"
     },
     "preset.field": {
-      "zh": "计算方法示例",
+      "zh": "常用体系与计算方法示例",
       "en": "Example calculation setup",
       "context": "preset"
     },
     "preset.mlSearch": {
-      "zh": "用已有机器学习势搜索（-m）",
+      "zh": "用已有机器学习势加速搜索（-m）",
       "en": "Search with an existing ML potential (-m)",
       "context": "MagusDraftTemplates.tsx"
     },
     "preset.more": {
-      "zh": "其他计算方法",
+      "zh": "更多计算方法",
       "en": "Other calculation methods",
       "context": "preset"
     },
@@ -338,7 +338,7 @@
       "context": "preset"
     },
     "preset.nepHelp": {
-      "zh": "请使用覆盖体系中全部元素的 NEP 势文件。配置示例：calculator: nep-noselect，jobPrefix: NEP，mode: serial。",
+      "zh": "请确保 NEP 势文件涵盖体系内的所有元素。config.yaml 示例：calculator: nep-noselect，jobPrefix: NEP，mode: serial。",
       "en": "Use a NEP potential that covers all elements in your system. Example settings: calculator: nep-noselect, jobPrefix: NEP, mode: serial.",
       "context": "preset"
     },
@@ -358,12 +358,12 @@
       "context": "MagusDraftTemplates.tsx, MagusQeTraining.tsx"
     },
     "preset.replacement": {
-      "zh": "使用示例会替换当前模板中的文件路径和参数。",
+      "zh": "应用示例会覆盖当前填好的文件路径和参数。",
       "en": "Applying an example replaces the current template’s file paths and parameters.",
       "context": "preset"
     },
     "preset.select": {
-      "zh": "选择示例（可选）",
+      "zh": "套用参考配置（可选）",
       "en": "Choose an example (optional)",
       "context": "preset"
     },
@@ -373,7 +373,7 @@
       "context": "preset"
     },
     "preset.vaspHelp": {
-      "zh": "请提供本次计算的 INCAR。VASP 和 PAW 赝势需在所选计算资源上配置。",
+      "zh": "请提供本次计算的 INCAR 文件；VASP 可执行程序与 PAW 赝势库需在目标计算资源上预先配置。",
       "en": "Provide the INCAR for this calculation. Configure VASP and its PAW datasets on the selected compute resource.",
       "context": "preset"
     },
@@ -383,7 +383,7 @@
       "context": "MagusPressure.tsx"
     },
     "restart.generation": {
-      "zh": "从第几代重新计算",
+      "zh": "从第几代续算",
       "en": "Generation to restart",
       "context": "ClusterResults.tsx, MagusResourceJobs.tsx, RunDetail.tsx"
     },
@@ -418,7 +418,7 @@
       "context": "MagusKim.tsx, MagusOptimization.tsx"
     },
     "source.sshHint": {
-      "zh": "在所选 SSH 资源上测试 MAGUS 环境与队列。",
+      "zh": "在选定的 SSH 资源上测试 MAGUS 环境与调度队列。",
       "en": "Test the MAGUS environment and queue on the selected SSH resource.",
       "context": "MAGUS 输入、作业和结果"
     },
@@ -428,22 +428,22 @@
       "context": "ssh"
     },
     "ssh.jobsHint": {
-      "zh": "选择已在此资源上测试过的方法，再指定本次作业的输入文件。",
+      "zh": "选择已在当前资源测试通过的方法，填写输入路径并核对队列参数。",
       "en": "Choose a method tested on this resource, then specify the input files for this job.",
       "context": "ssh"
     },
     "ssh.method": {
-      "zh": "计算项目、方法、环境和队列",
+      "zh": "计算项目、方法、环境与队列",
       "en": "Compute project, method, environment and queue",
       "context": "ssh"
     },
     "ssh.noChoices": {
-      "zh": "没有可用的作业配置。请先在目标队列测试所需方法，再确认计算项目有权使用该方法。",
+      "zh": "当前没有可用的作业配置。请先在目标队列测试所需方法，并确认计算项目有权限使用。",
       "en": "No job configurations are available. Test the required method on the target queue and make sure the compute project can use it.",
       "context": "ssh"
     },
     "ssh.noChoicesForOperation": {
-      "zh": "此资源上没有可用的「{operation}」配置。请检查所需方法是否已在目标队列通过测试，以及项目是否有权使用。",
+      "zh": "当前资源上没有可用的「{operation}」配置。请确认该方法已在目标队列通过测试，且所属计算项目有权使用。",
       "en": "No {operation} configuration is available on this resource. Check whether the method has passed a test on the target queue and whether the project has access.",
       "context": "ssh"
     },
@@ -458,7 +458,7 @@
       "context": "ssh"
     },
     "ssh.reviewTest": {
-      "zh": "预览测试作业",
+      "zh": "预览测试脚本",
       "en": "Preview test job",
       "context": "ssh"
     },
@@ -468,17 +468,17 @@
       "context": "ssh"
     },
     "ssh.selected": {
-      "zh": "在此资源准备 MAGUS 作业",
+      "zh": "在当前资源提交 MAGUS 作业",
       "en": "Prepare a MAGUS job on this resource",
       "context": "ssh"
     },
     "ssh.technical": {
-      "zh": "作业标识与输入文件记录",
+      "zh": "作业 ID 与输入文件校验记录",
       "en": "Job identifiers and input file records",
       "context": "MAGUS input templates"
     },
     "ssh.testHint": {
-      "zh": "填写测试用的输入。预览只显示将提交的测试作业，不会立即运行。",
+      "zh": "填写用于环境测试的最小输入。点击预览只会生成提交脚本，不会立即提交作业。",
       "en": "Fill in the test inputs. Previewing shows the test job without running it.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -488,7 +488,7 @@
       "context": "ssh"
     },
     "ssh.testPanel": {
-      "zh": "测试 MAGUS 环境与队列",
+      "zh": "测试集群上的 MAGUS 环境与队列",
       "en": "Test MAGUS on an environment and queue",
       "context": "ssh"
     },
@@ -498,17 +498,17 @@
       "context": "ssh"
     },
     "ssh.unsupported": {
-      "zh": "当前作业服务不支持 MAGUS。请核对所选资源的作业服务版本。",
+      "zh": "该计算资源上的作业服务版本不支持 MAGUS，请检查服务版本。",
       "en": "The current job service does not support MAGUS. Check the job service version on the selected resource.",
       "context": "ssh"
     },
     "stages.order": {
-      "zh": "请让阶段名与计算器的顺序分别对应 MAGUS 配置中的 jobPrefix 和 calculator。",
+      "zh": "注意：各阶段的名称与计算器排列顺序，必须与 config.yaml 中的 jobPrefix 和 calculator 列表一致。",
       "en": "Match the order of stage names and methods to jobPrefix and calculator in the MAGUS configuration.",
       "context": "MagusStageChain.tsx"
     },
     "stages.title": {
-      "zh": "分阶段弛豫",
+      "zh": "多阶段串联弛豫（naive）",
       "en": "Staged relaxation",
       "context": "MagusDraftTemplates.tsx, MagusStageChain.tsx"
     },
@@ -613,17 +613,17 @@
       "context": "validate"
     },
     "validate.target": {
-      "zh": "检查哪类输入",
+      "zh": "待检查的操作类型",
       "en": "Inputs to check",
       "context": "validate"
     },
     "validate.title": {
-      "zh": "检查 MAGUS 输入",
+      "zh": "检查输入配置（magus validate）",
       "en": "Check MAGUS input files",
       "context": "MagusValidateOptions.tsx"
     },
     "validate.useConfig": {
-      "zh": "使用 MAGUS 默认模式",
+      "zh": "沿用 config.yaml 默认模式",
       "en": "Use the MAGUS default mode",
       "context": "MAGUS input templates"
     },
@@ -638,12 +638,12 @@
       "context": "Tools and workflows"
     },
     "workflow.calculate.help": {
-      "zh": "用上一步生成的结构轨迹作为输入，选择单点计算或结构弛豫所需的配置和势函数文件。",
+      "zh": "将上一步生成的结构轨迹作为输入，再指定单点计算或结构弛豫所需的配置文件和势函数。",
       "en": "Use the trajectory from the previous step and select the configuration and potential files needed for single-point calculations or relaxations.",
       "context": "workflow"
     },
     "workflow.description": {
-      "zh": "先生成候选晶体结构，再用 EMT 或 Lennard–Jones 势逐帧计算 ASE 轨迹。",
+      "zh": "先按组成生成候选晶体结构，再用 EMT 或 Lennard–Jones 势逐帧计算所生成轨迹的能量和力。",
       "en": "Generate candidate crystals, then evaluate each frame of the ASE trajectory with EMT or a Lennard–Jones potential.",
       "context": "workflow"
     },
@@ -658,7 +658,7 @@
       "context": "workflow"
     },
     "workflow.title": {
-      "zh": "用 MAGUS 生成并计算晶体结构",
+      "zh": "先生成结构再计算能量（MAGUS）",
       "en": "Generate and calculate crystal structures with MAGUS",
       "context": "Tools and workflows"
     },
@@ -668,7 +668,7 @@
       "context": "ClusterResults.tsx"
     },
     "copy.00f404bbc707": {
-      "zh": "应力以拉伸为正，单位为 GPa。原子编号从 1 开始，按输出顺序列出对应的输入原子。",
+      "zh": "此处应力以拉伸为正（GPa）；原子编号从 1 开始，按输出顺序列出对应的初始输入原子序号。",
       "en": "Tensile stress is positive (GPa). Input atom indices are one-based and listed in output order.",
       "context": "MagusLammps.tsx"
     },
@@ -703,12 +703,12 @@
       "context": "MagusQeTraining.tsx"
     },
     "copy.03e9db10f1ee": {
-      "zh": "续算沿用原项目、环境、输入和计算器，从中断的那一代重新开始。工作台将检查日志、种群轨迹和选择记录，复制到新作业，不改原作业。",
+      "zh": "续算会沿用原作业的计算项目、环境、输入和计算器设置，从中断的那一代继续搜索。工作台会核对并复制原日志、种群轨迹和筛选记录到新作业，不会修改原作业。",
       "en": "Restart the interrupted generation using the original project, environment, inputs and calculator. The workbench checks and copies the log, populations and selection records into a new run, leaving the parent unchanged.",
       "context": "ResumeParametersEditor.tsx"
     },
     "copy.03ffd7978c22": {
-      "zh": "将下方 YAML 加入项目配置。示例峰表请替换为本次目标数据。",
+      "zh": "将下方 YAML 配置写入项目的 config.yaml，并将示例中的峰位和强度替换为你的目标 XRD 数据。",
       "en": "Add this YAML to the project configuration. Replace the example peaks with your target data.",
       "context": "MagusSearchFitness.tsx"
     },
@@ -778,7 +778,7 @@
       "context": "MagusSelfTest.tsx"
     },
     "copy.0c48c38294c2": {
-      "zh": "使用已登记的固定提交，在独立目录安装候选版本。不联网、不替换现有环境。",
+      "zh": "从已登记的本地提交记录安装候选版本到独立目录，不联网，也不会覆盖当前在用环境。",
       "en": "Install the registered revision into a separate candidate directory, offline. The current environment will not change.",
       "context": "MagusUpdate.tsx"
     },
@@ -808,7 +808,7 @@
       "context": "MagusKim.tsx, MagusResourceJobs.tsx"
     },
     "copy.0d87b7f8b682": {
-      "zh": "强制重新安装，不重装依赖",
+      "zh": "强制重装 MAGUS（跳过依赖检查）",
       "en": "Force reinstall without reinstalling dependencies",
       "context": "MagusUpdate.tsx"
     },
@@ -883,7 +883,7 @@
       "context": "MagusSharedMtp.tsx"
     },
     "copy.172f80468af7": {
-      "zh": "绑定元素组成池，在配置中填写 spg_miner 或 frag_gen。需要支持 pymatgen 的计算环境。",
+      "zh": "需提供元素组成池（formula-pool.txt），并在 config.yaml 中配置 spg_miner 或 frag_gen。计算环境须安装 pymatgen。",
       "en": "Bind an elemental composition pool and set spg_miner or frag_gen in the configuration. The selected environment needs pymatgen.",
       "context": "MagusResourceInputs.tsx, MagusSmfr.tsx"
     },
@@ -893,7 +893,7 @@
       "context": "MagusExternalOptions.tsx"
     },
     "copy.179756cfd133": {
-      "zh": "全部回收文件",
+      "zh": "查看全部回收文件",
       "en": "All collected files",
       "context": "ClusterResults.tsx"
     },
@@ -908,7 +908,7 @@
       "context": "MagusParallelSearch.tsx"
     },
     "copy.1c938ad484c0": {
-      "zh": "全部原生套件",
+      "zh": "全部自测套件",
       "en": "All native suites",
       "context": "MagusSelfTest.tsx"
     },
@@ -948,7 +948,7 @@
       "context": "MagusTernary.tsx"
     },
     "copy.23928e2ac531": {
-      "zh": "安装到候选环境的用户目录",
+      "zh": "安装到独立环境的用户目录",
       "en": "Install into the candidate user directory",
       "context": "MagusUpdate.tsx"
     },
@@ -968,12 +968,12 @@
       "context": "MagusSearchFitness.tsx"
     },
     "copy.256b8579c47d": {
-      "zh": "将示例加入绑定的项目配置。formula 的每一行定义一种公式单元；组成池各列给出对应单元的数量。",
+      "zh": "将下方示例写入项目的 config.yaml。formula 中每一行对应一种分子或结构单元，formula-pool.txt 各列按顺序写明对应单元的数目。",
       "en": "Use these fields in your project configuration. Each formula row defines a unit; each pool column counts that unit.",
       "context": "MagusGenerateOptions.tsx"
     },
     "copy.26afa6e7ea80": {
-      "zh": "下表为当代去重后保留结构的分数范围。各项目标分别比较，不计算加权总分。",
+      "zh": "下表列出每代去重筛选后保留结构的目标得分范围。多目标采用非支配排序独立比较，不计算加权总分。",
       "en": "Score ranges are for surviving structures in each generation. Objectives are compared separately without a weighted sum.",
       "context": "MagusSearchFitness.tsx"
     },
@@ -983,7 +983,7 @@
       "context": "ClusterResults.tsx, RunDetail.tsx"
     },
     "copy.2720a9486153": {
-      "zh": "MAGUS 输入模板",
+      "zh": "MAGUS 参数与输入设置",
       "en": "MAGUS input templates",
       "context": "MagusDraftTemplates.tsx"
     },
@@ -1013,7 +1013,7 @@
       "context": "MagusKim.tsx"
     },
     "copy.28517da756a4": {
-      "zh": "使用计算节点系统集合中已安装的 Portable Model。配置测试将绑定该势及其驱动；项目不能替换为同名文件。",
+      "zh": "使用计算节点系统库中已安装的 OpenKIM Portable Model；环境测试将锁定该势模型及其驱动，不可在项目中用同名文件替换。",
       "en": "Use a Portable Model installed in the compute node’s system collection. The configuration test binds the model and driver; project files cannot replace them.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -1028,12 +1028,12 @@
       "context": "MagusSharedMtp.tsx"
     },
     "copy.29f49a0e0854": {
-      "zh": "此配置测试会实际训练新势。请使用小型已标注数据，先核对设备和训练步数。",
+      "zh": "注意：此项配置测试会真实运行势函数拟合。建议先用小规模标注数据集，并核对计算设备与训练步数。",
       "en": "This configuration test trains a new potential. Use a small labeled dataset and review the device and training length first.",
       "context": "MagusResourceInputs.tsx"
     },
     "copy.2a0d5ec9ced2": {
-      "zh": "绑定共享训练 CFG 和两份初始势，不需要预测轨迹。",
+      "zh": "请提供共享训练集（shared-train.cfg）以及 Robust / Accurate 两份初始势文件，无需提供待预测轨迹。",
       "en": "Bind the shared training CFG and both starting potentials; no prediction trajectory is required.",
       "context": "MagusSharedMtp.tsx"
     },
@@ -1058,7 +1058,7 @@
       "context": "MagusDraftTemplates.tsx, MagusExternalOptions.tsx, MagusNativeOptions.tsx"
     },
     "copy.2bbe2c3669c0": {
-      "zh": "此测试会提交父搜索和生成子作业。请登记 bwrap，在配置中选择相同队列、numCore: 1 和 numParallel: 2。默认最多 4 个子作业。",
+      "zh": "注意：此测试会提交主搜索作业以及负责生成候选结构的子作业。请预先登记 bwrap，并在 config.yaml 中设置相同的队列名、numCore: 1 和 numParallel: 2（默认最多 4 个子作业）。",
       "en": "This test submits a parent search and generation jobs. Register bwrap and configure the same queue, numCore: 1 and numParallel: 2. The default total is at most four child jobs.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -1083,7 +1083,7 @@
       "context": "MagusBinaryHull.tsx"
     },
     "copy.2d58b3364b00": {
-      "zh": "测试方法",
+      "zh": "自测项目",
       "en": "Test method",
       "context": "MagusSelfTest.tsx"
     },
@@ -1123,12 +1123,12 @@
       "context": "ClusterResults.tsx"
     },
     "copy.351d127ff320": {
-      "zh": "末态来源",
+      "zh": "能量来源与几何文件",
       "en": "Final geometry source",
       "context": "MagusExternalResults.tsx"
     },
     "copy.35a2a76c2781": {
-      "zh": "应用 JSON",
+      "zh": "应用 JSON 修改",
       "en": "Apply JSON",
       "context": "MagusDraftTemplates.tsx"
     },
@@ -1153,7 +1153,7 @@
       "context": "MagusQeScf.tsx"
     },
     "copy.37af306796e7": {
-      "zh": "逐原子势能分解",
+      "zh": "单原子局域势能分解",
       "en": "Per-atom energy decomposition",
       "context": "MagusQuip.tsx"
     },
@@ -1213,7 +1213,7 @@
       "context": "MagusDraftInputs.tsx"
     },
     "copy.3ad2d99c4121": {
-      "zh": "标记成功的用例行",
+      "zh": "记录为通过的条目",
       "en": "Case rows marked successful",
       "context": "MagusSelfTest.tsx"
     },
@@ -1228,7 +1228,7 @@
       "context": "MagusQeScf.tsx"
     },
     "copy.3bdfa1a47993": {
-      "zh": "拉应力与原子顺序",
+      "zh": "应力张量与原子序号映射",
       "en": "Tensile stress and atom order",
       "context": "MagusLammps.tsx"
     },
@@ -1293,7 +1293,7 @@
       "context": "MagusDraftTemplates.tsx"
     },
     "copy.4248c70d2652": {
-      "zh": "能隙取所用 k 点的最低空态与最高占据态之差；部分占据时不列。",
+      "zh": "能隙为所采 k 点上的最低未占态与最高占据态之差；若存在分数占据则不计算能隙。",
       "en": "The gap is the lowest empty minus the highest occupied level on this k grid; not reported for partial occupations.",
       "context": "MagusDftb.tsx"
     },
@@ -1323,7 +1323,7 @@
       "context": "MagusTernary.tsx"
     },
     "copy.4653aaed788b": {
-      "zh": "第一代是初始种群。后续各代的基础权重不等于抽取次数，主客算子还要求亲本符合条件。",
+      "zh": "第 1 代为初始随机/种子种群；后续各代的基础权重不直接等于实际抽取次数，例如主客体变异算子仅在亲本满足条件时触发。",
       "en": "Generation one is the initial population. Base weights are not numbers of draws; host–guest operators also need eligible parents.",
       "context": "MagusSearchOperators.tsx"
     },
@@ -1348,7 +1348,7 @@
       "context": "MagusAnalysis.tsx"
     },
     "copy.47dadac51241": {
-      "zh": "输入须含每个端元的参考结构；各帧的每原子焓应使用相同计算方法、能量参照和压力。",
+      "zh": "输入必须包含各纯元素/端元的参考结构；所有帧的每原子焓须来自相同的计算方法、能量参照与外压条件。",
       "en": "Include a reference structure for every endmember. Use the same method, energy reference and pressure for all per-atom enthalpies.",
       "context": "MagusTernary.tsx"
     },
@@ -1373,7 +1373,7 @@
       "context": "MagusXtb.tsx"
     },
     "copy.4ac5df0f5eba": {
-      "zh": "输入须含每个纯元素端元；各帧的每原子焓应使用相同计算方法、能量参照和压力。",
+      "zh": "输入必须包含各纯元素端元的参考结构；所有帧的每原子焓须来自相同的计算方法、能量参照与外压条件。",
       "en": "Include each pure element and per-atom enthalpies obtained with the same method, energy reference and pressure.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -1408,7 +1408,7 @@
       "context": "MagusStagePotentials.tsx"
     },
     "copy.4f87cb393152": {
-      "zh": "公式单元计数由产物和组成池匹配得到，不是抽样日志。",
+      "zh": "各分子的单元数目是通过分析生成结构并与 formula-pool.txt 匹配反推得到的，并非直接读取采样日志。",
       "en": "Unit counts are inferred from the product and pool, not a record of which row was drawn.",
       "context": "MagusMolecularGeometry.tsx"
     },
@@ -1418,12 +1418,12 @@
       "context": "MagusSearchSimilarity.tsx"
     },
     "copy.516da6d05644": {
-      "zh": "候选安装已核验",
+      "zh": "候选安装版本已核验",
       "en": "Candidate installation verified",
       "context": "MagusUpdate.tsx"
     },
     "copy.51b75ac7c9ac": {
-      "zh": "所有生成进程使用同一次 CPU 分配，不提交子作业。",
+      "zh": "所有并行生成进程均在本次申请的 CPU 分配内运行，不向调度器另行提交子作业。",
       "en": "All processes share one CPU allocation; no child jobs are submitted.",
       "context": "MagusGenerateOptions.tsx"
     },
@@ -1443,7 +1443,7 @@
       "context": "MagusSharedMtp.tsx, MagusAni.tsx, MagusBinaryHull.tsx, MagusChgnet.tsx, MagusDftb.tsx, MagusExternalResults.tsx, MagusKim.tsx, MagusLammps.tsx, MagusLayerGeometry.tsx, MagusMatterSim.tsx, MagusMolecularGeometry.tsx, MagusPressure.tsx, MagusQuip.tsx, MagusTernary.tsx"
     },
     "copy.54f639cc6f7c": {
-      "zh": "插件参数与环境版本",
+      "zh": "去重插件与环境版本",
       "en": "Plugin settings and environment versions",
       "context": "MagusSearchSimilarity.tsx"
     },
@@ -1488,7 +1488,7 @@
       "context": "MagusAnalysis.tsx"
     },
     "copy.5877a55ced48": {
-      "zh": "真空间隙为晶胞高度减去最外侧原子中心的法向间距。仅面内周期。",
+      "zh": "真空间隙为晶胞垂直高度减去最外侧两层原子的法向间距（仅面内二维周期）。",
       "en": "The vacuum gap is the cell height minus the normal span of the outermost atomic centers. Only in-plane directions are periodic.",
       "context": "MagusLayerGeometry.tsx"
     },
@@ -1573,7 +1573,7 @@
       "context": "MagusExternalResults.tsx"
     },
     "copy.662c79af7c4d": {
-      "zh": "绘图算子标签（可选，逗号分隔）",
+      "zh": "要标出的算子名称（可选，逗号分隔）",
       "en": "Plot operator labels (optional, comma-separated)",
       "context": "MagusAnalysis.tsx"
     },
@@ -1583,7 +1583,7 @@
       "context": "MagusMolecularGeometry.tsx"
     },
     "copy.67132513c307": {
-      "zh": "取消已核对的队列作业？",
+      "zh": "确认取消这个正在排队或运行的队列作业？",
       "en": "Cancel the verified scheduler job?",
       "context": "MagusResourceJobs.tsx"
     },
@@ -1598,7 +1598,7 @@
       "context": "MagusChgnet.tsx, MagusExternalResults.tsx, MagusKim.tsx, MagusMatterSim.tsx, MagusQeScf.tsx, MagusQeSearch.tsx, MagusTblite.tsx, MagusXtb.tsx"
     },
     "copy.69026bfc4e43": {
-      "zh": "绘制焓凸包并导出结构（2–4 个端元）",
+      "zh": "绘制焓凸包并导出结构（2–4 元体系）",
       "en": "Build an enthalpy hull and export structures (2–4 endmembers)",
       "context": "ClusterResults.tsx, MagusDraftTemplates.tsx, MagusTernary.tsx"
     },
@@ -1613,12 +1613,12 @@
       "context": "MagusTernary.tsx"
     },
     "copy.69f19650a0fd": {
-      "zh": "队列分配一张 GPU；在同一环境登记 pw、nep 和 bwrap。",
+      "zh": "此任务会为父作业申请 1 张 GPU；请在同一计算环境中配置 pw、nep 和 bwrap。",
       "en": "Request one scheduler GPU; register pw, nep and bwrap in the same environment.",
       "context": "MagusResourceInputs.tsx"
     },
     "copy.6a35e2f04a6d": {
-      "zh": "该功能在队列分配的一张 GPU 上训练。请先在所选队列环境中登记名为 nep 的 GPUMD 训练程序。",
+      "zh": "训练过程将在申请的 1 张 GPU 上运行。请确保目标计算环境中已配置名为 nep 的 GPUMD 可执行程序。",
       "en": "Training uses one scheduler-assigned GPU. Register the GPUMD trainer as nep in the selected queue environment.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -1643,7 +1643,7 @@
       "context": "ClusterResults.tsx, RunDetail.tsx"
     },
     "copy.6c6c01a3bd07": {
-      "zh": "留空时沿用配置；阶段压力优先于命令行，EMT 模板中的压力最后生效。",
+      "zh": "留空则沿用配置文件设置；实际优先级顺序为：各阶段独立设置 > 命令行参数 > EMT 模板设置。",
       "en": "Leave blank to use the configuration. Stage pressure overrides the command line; the EMT template takes final precedence.",
       "context": "MagusPressure.tsx"
     },
@@ -1678,7 +1678,7 @@
       "context": "MagusResourceJobs.tsx"
     },
     "copy.6f5397fb3efa": {
-      "zh": "在队列环境登记 pw（pw.x）和 bwrap。选择 PW 输入模板、结构轨迹和 UPF 赝势；作业只进行电子自洽计算。",
+      "zh": "请确保目标环境中已配置 pw（pw.x）和 bwrap，并指定 PW 输入模板、待算轨迹与 UPF 赝势；本作业仅运行电子自洽计算（SCF）。",
       "en": "Register pw (pw.x) and bwrap on the queue. Bind the PW template, structures and UPF pseudopotential for a single-point calculation.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -1693,7 +1693,7 @@
       "context": "MagusResourceJobs.tsx"
     },
     "copy.6fcfda34d472": {
-      "zh": "使用表面配置、层轨迹和参考板层生成 VASP 结构。",
+      "zh": "根据表面切分配置、层轨迹和参考板层，合并生成用于 VASP 计算的表面结构。",
       "en": "Assemble a VASP structure from the surface configuration, layer trajectory and reference slab.",
       "context": "MagusStructureOptions.tsx"
     },
@@ -1703,12 +1703,12 @@
       "context": "MagusDftb.tsx"
     },
     "copy.70f329021b21": {
-      "zh": "把所需字段加入项目配置。未指定权重的默认算子共享剩余概率。",
+      "zh": "将下方字段加入 config.yaml。未显式指定权重的其他算子将平分剩余的变异概率。",
       "en": "Add the fields you need to the project configuration. Default operators without explicit weights share the remaining probability.",
       "context": "MagusSearchOperators.tsx"
     },
     "copy.7168a8d64973": {
-      "zh": "匹配次数不是去重结构数；读取已缓存的指纹不计入计算次数。",
+      "zh": "匹配次数仅代表比对命中次数，不等同于去重后剩下的结构数；读取缓存的指纹不计入实际计算次数。",
       "en": "Matches do not count discarded structures; reading a cached fingerprint does not count as a new evaluation.",
       "context": "MagusSearchSimilarity.tsx"
     },
@@ -1758,7 +1758,7 @@
       "context": "MagusQuip.tsx"
     },
     "copy.777e0ddf10dd": {
-      "zh": "按资源登记的模型编号和 SHA-256 选择冻结图。",
+      "zh": "从当前资源已登记的冻结模型列表中按编号和 SHA-256 选择势函数。",
       "en": "Select a registered frozen graph by model ID and SHA-256.",
       "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
     },
@@ -1783,7 +1783,7 @@
       "context": "MagusMatterSim.tsx"
     },
     "copy.79167740eccd": {
-      "zh": "SW 和 GAP 都使用原生 quip 计算器。请为每个阶段绑定配置和势文件。",
+      "zh": "SW 和 GAP 势均通过 QUIP 计算器调用，请分别为对应阶段提供配置文件和势函数 XML 文件。",
       "en": "SW and GAP both use the native quip calculator. Bind the settings and potential files for each stage.",
       "context": "MagusStageChain.tsx"
     },
@@ -1803,7 +1803,7 @@
       "context": "MagusBinaryHull.tsx"
     },
     "copy.7b54c8b61bee": {
-      "zh": "查看续算结果",
+      "zh": "查看续算状态与结果",
       "en": "View restart result",
       "context": "ClusterResults.tsx"
     },
@@ -1888,12 +1888,12 @@
       "context": "MagusGenerateOptions.tsx"
     },
     "copy.865bbc1791ad": {
-      "zh": "多进程生成需要在队列环境登记 bwrap，并为每个生成进程分配一个 CPU。",
+      "zh": "多进程生成需要在计算环境中配置 bwrap，且按每个生成进程 1 个 CPU 核心申请资源。",
       "en": "Register bwrap in the queue environment and allocate one CPU per generator process.",
       "context": "MagusResourceInputs.tsx"
     },
     "copy.869353730857": {
-      "zh": "确定性推断次数",
+      "zh": "模型推理总次数",
       "en": "Deterministic evaluations",
       "context": "MagusExternalResults.tsx"
     },
@@ -1973,7 +1973,7 @@
       "context": "MagusResourceInputs.tsx, MagusXtb.tsx"
     },
     "copy.91d50f8bd2b0": {
-      "zh": "未计算 R²；未核实评估数据是否独立于训练集。",
+      "zh": "未计算 R²；且无法确认传入的评估轨迹是否独立于训练集。",
       "en": "R² was not computed; independence from the training data was not established.",
       "context": "MagusSharedMtp.tsx"
     },
@@ -2013,7 +2013,7 @@
       "context": "MagusQueuedSearch.tsx"
     },
     "copy.9bc56c50253d": {
-      "zh": "线段为原生下凸包四面体的投影；图中交叉不表示两相共存。",
+      "zh": "连线为下凸包四面体的二维投影；投影线条相交不代表存在两相共存关系。",
       "en": "Lines are projected edges of native lower-hull tetrahedra. Projected crossings do not indicate phase coexistence.",
       "context": "MagusTernary.tsx"
     },
@@ -2028,12 +2028,12 @@
       "context": "MagusResourceJobs.tsx"
     },
     "copy.9e12d077a4a9": {
-      "zh": "当前项目仍使用原环境。",
+      "zh": "当前项目仍继续使用原有的稳定环境。",
       "en": "This project still uses its original environment.",
       "context": "MagusUpdate.tsx"
     },
     "copy.9e703bcc38d4": {
-      "zh": "选择已有文件，或填写项目可访问的文件路径。",
+      "zh": "从已有文件中选择，或填写项目可访问的文件路径。",
       "en": "Choose an existing file or enter a path the project can access.",
       "context": "MagusDraftInputs.tsx"
     },
@@ -2058,7 +2058,7 @@
       "context": "MagusLayerGeometry.tsx"
     },
     "copy.a1667b519b39": {
-      "zh": "项目指定的遗传参数",
+      "zh": "生效的遗传算法参数",
       "en": "Requested genetic parameters",
       "context": "MagusSearchOperators.tsx"
     },
@@ -2068,7 +2068,7 @@
       "context": "MagusChgnet.tsx, MagusQuip.tsx"
     },
     "copy.a2791aa0f025": {
-      "zh": "使用有受限势补丁的 VASP；PAW 留在计算资源。",
+      "zh": "使用带有限域势（confined potential）补丁的 VASP；PAW 赝势保留在集群环境侧。",
       "en": "Use VASP with the confinement patch; PAW files stay on the compute resource.",
       "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
     },
@@ -2103,7 +2103,7 @@
       "context": "ClusterResults.tsx"
     },
     "copy.a6c0e7331a3e": {
-      "zh": "集群上项目已授权的文件路径",
+      "zh": "填写计算项目有权读取的集群文件路径",
       "en": "File path within an authorized project root on the cluster",
       "context": "MagusResourceJobs.tsx"
     },
@@ -2128,12 +2128,12 @@
       "context": "MagusStructureOptions.tsx, MagusSymmetry.tsx"
     },
     "copy.a903907ef41f": {
-      "zh": "原生焓值取自应力迹，不是外压焓。",
+      "zh": "注意：此处的焓由应力张量的迹计算得到，而非基于设定外压的焓值（E+PV）。",
       "en": "The native enthalpy uses the stress trace, not the applied pressure.",
       "context": "MagusExternalResults.tsx"
     },
     "copy.a936f9ecf457": {
-      "zh": "每个生成子作业独立申请 1 CPU，内存和时间上限沿用父作业。配置文件的 generator 应为：",
+      "zh": "每个结构生成子作业固定申请 1 CPU，内存和运行时间上限与父作业相同。config.yaml 中的 generator 应写为：",
       "en": "Each generation job requests one CPU and the same memory and time budget as the parent. Set generator in the configuration to:",
       "context": "MagusQueuedSearch.tsx"
     },
@@ -2143,7 +2143,7 @@
       "context": "MagusQeScf.tsx"
     },
     "copy.a94deb9a9455": {
-      "zh": "每个子作业",
+      "zh": "单个子作业配额",
       "en": "Each child job",
       "context": "MagusQueuedSearch.tsx"
     },
@@ -2218,17 +2218,17 @@
       "context": "MagusStagePotentials.tsx"
     },
     "copy.b42fa8d5d8ab": {
-      "zh": "没有独立参考标签；差异不能解释为预测误差。",
+      "zh": "因没有第一性原理等参考标签，两级模型的预测差异不能直接等同于预测误差。",
       "en": "No independent reference labels: these differences are not prediction errors.",
       "context": "MagusSharedMtp.tsx"
     },
     "copy.b51787449ee6": {
-      "zh": "返回作业列表和方法选择",
+      "zh": "返回方法选择列表",
       "en": "Back to jobs and method selection",
       "context": "MagusResourceJobs.tsx"
     },
     "copy.b63746d2984f": {
-      "zh": "初始训练池（mlpool）由 CPU 子作业生成。参考计算、NEP 训练及 ML 弛豫在父作业的 GPU 分配中运行。",
+      "zh": "初始训练池（mlpool）由提交到 CPU 队列的子作业生成；随后的 DFT 参考计算、NEP 拟合和 ML 势弛豫均在父作业的 GPU 上执行。",
       "en": "CPU jobs generate the initial training pool (mlpool). Reference calculations, NEP training and ML relaxation run in the GPU parent allocation.",
       "context": "MagusQueuedSearch.tsx"
     },
@@ -2263,7 +2263,7 @@
       "context": "MagusSearchSeeds.tsx"
     },
     "copy.b93b96bac8ca": {
-      "zh": "原生算法曾因组成不足加入人工参考点。",
+      "zh": "因采样中缺少部分纯元素端元，程序自动插入了人工参考点以构建凸包。",
       "en": "MAGUS inserted artificial references because the compositions did not span the binary system.",
       "context": "MagusBinaryHull.tsx"
     },
@@ -2283,12 +2283,12 @@
       "context": "MagusTernary.tsx"
     },
     "copy.baa05fd5ac9e": {
-      "zh": "请先核对原作业状态，不要重新准备或提交。",
+      "zh": "当前提交结果未确认，请先刷新原作业状态，不要重复准备或重新提交。",
       "en": "Check the original job status before preparing or submitting another job.",
       "context": "MagusResourceJobs.tsx"
     },
     "copy.bb6063f7e714": {
-      "zh": "隔离更新",
+      "zh": "独立环境更新",
       "en": "Isolated update",
       "context": "MagusUpdate.tsx"
     },
@@ -2333,12 +2333,12 @@
       "context": "MagusMolecularGeometry.tsx"
     },
     "copy.c0aea224a6b5": {
-      "zh": "搜索生成子作业",
+      "zh": "并行生成候选结构的子作业",
       "en": "Search generation jobs",
       "context": "MagusQueuedSearch.tsx"
     },
     "copy.c0c9485d9ea6": {
-      "zh": "在项目清单中添加种子的原生文件名。",
+      "zh": "请在输入文件清单中写出种子文件的标准路径（如 Seeds/POSCARS_1）。",
       "en": "Add native seed filenames to the project input manifest.",
       "context": "MagusSearchSeeds.tsx"
     },
@@ -2348,7 +2348,7 @@
       "context": "MagusLayerGeometry.tsx"
     },
     "copy.c23ffd6f86e8": {
-      "zh": "原生搜索目标",
+      "zh": "多目标优化指标（Fitness）",
       "en": "Native search objectives",
       "context": "MagusSearchFitness.tsx"
     },
@@ -2368,7 +2368,7 @@
       "context": "MagusFrameViewer.tsx"
     },
     "copy.c340ed2ebe4c": {
-      "zh": "投影到图内的端元",
+      "zh": "投影入图内的端元",
       "en": "Endmember projected into the interior",
       "context": "MagusTernary.tsx"
     },
@@ -2378,12 +2378,12 @@
       "context": "MagusAnalysis.tsx"
     },
     "copy.c472997e2759": {
-      "zh": "独立变异等概率抽取勾选的算子；振幅、位移范围等参数在项目配置中设置。",
+      "zh": "单独运行变异时，将从勾选的算子中等概率随机抽取；振幅、位移步长等具体参数由 config.yaml 控制。",
       "en": "Standalone mutation draws equally from the selected operators. Set amplitudes and displacement ranges in the project configuration.",
       "context": "MagusStructureOptions.tsx"
     },
     "copy.c4b6f1d7da61": {
-      "zh": "种子附加到该代的随机或遗传结构中。同一代先读 XDATCAR，再读 ASE 轨迹。",
+      "zh": "种子结构会并入指定代的随机或遗传种群。同一代同时存在两种文件时，MAGUS 优先读取 XDATCAR，再读取 ASE 轨迹。",
       "en": "Seeds are added to the random or genetic population. Within a generation MAGUS reads XDATCAR first, then the ASE trajectory.",
       "context": "MagusSearchSeeds.tsx"
     },
@@ -2463,7 +2463,7 @@
       "context": "ClusterResults.tsx"
     },
     "copy.d0b7d9864b0b": {
-      "zh": "选择已有参考能量、力和应力的周期轨迹。仅评估，不拟合；评估泛化误差时请提供未参与训练的结构。",
+      "zh": "请选择带有能量、力和应力标签的周期轨迹。本操作只做评估、不训练模型；要评估泛化误差，请传入未参与训练的独立测试集。",
       "en": "Select a periodic trajectory with reference energies, forces and stresses. No fitting is done. Supply held-out structures to assess generalization.",
       "context": "MagusSharedMtp.tsx"
     },
@@ -2488,7 +2488,7 @@
       "context": "MagusExternalOptions.tsx, MagusResourceInputs.tsx, MagusResourceJobs.tsx"
     },
     "copy.d24203e72454": {
-      "zh": "产物检查",
+      "zh": "输出文件校验",
       "en": "Output checks",
       "context": "ClusterResults.tsx"
     },
@@ -2518,7 +2518,7 @@
       "context": "MagusStructureOptions.tsx"
     },
     "copy.d737f8f5a2ac": {
-      "zh": "原子类型映射",
+      "zh": "LAMMPS 原子类型映射",
       "en": "Atom type mapping",
       "context": "MagusLammps.tsx"
     },
@@ -2593,7 +2593,7 @@
       "context": "MagusTernary.tsx"
     },
     "copy.e01c2d3c47d2": {
-      "zh": "按所需顺序勾选比较器，再将下方配置加入项目输入。",
+      "zh": "按判别顺序勾选比较器，并将生成的 YAML 片段加入项目的 config.yaml。",
       "en": "Select comparators in the desired order, then add the configuration below to the project input.",
       "context": "MagusSearchSimilarity.tsx"
     },
@@ -2673,7 +2673,7 @@
       "context": "MagusGenerateOptions.tsx"
     },
     "copy.e7c502bc854b": {
-      "zh": "初始池使用 pw.scf，每一代使用 pw.relax；训练集追加选中的离子弛豫末态。",
+      "zh": "初始池结构使用 pw.scf 做单点计算，演化各代使用 pw.relax 做弛豫；训练集会自动收集弛豫末态结构。",
       "en": "The initial pool uses pw.scf; each generation uses pw.relax. Selected ionic endpoints are added to training.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -2683,7 +2683,7 @@
       "context": "MagusQueuedSearch.tsx"
     },
     "copy.eabe4dcc3d09": {
-      "zh": "关键字字典版本",
+      "zh": "关键字兼容版本",
       "en": "keyword dictionary version",
       "context": "MagusExternalResults.tsx"
     },
@@ -2703,7 +2703,7 @@
       "context": "MagusXtb.tsx"
     },
     "copy.ec69f54a6d38": {
-      "zh": "各阶段按从上到下的顺序弛豫，上一阶段的结构传给下一阶段。",
+      "zh": "多阶段弛豫按从上到下的顺序执行，前一阶段的末态结构直接传给下一阶段。",
       "en": "Relaxation runs the stages in order, passing the structures to the next stage.",
       "context": "MagusStageChain.tsx"
     },
@@ -2718,7 +2718,7 @@
       "context": "MagusSharedMtp.tsx"
     },
     "copy.ed9ec47ef08b": {
-      "zh": "MAGUS 原生代际统计图",
+      "zh": "MAGUS 逐代能量演化统计图",
       "en": "Native MAGUS generation statistics plot",
       "context": "MagusAnalysis.tsx"
     },
@@ -2728,12 +2728,12 @@
       "context": "MagusSearchOperators.tsx"
     },
     "copy.f0af9a6e2f3c": {
-      "zh": "各代保留候选的合并凸包",
+      "zh": "各代保留结构的合并凸包",
       "en": "Combined hull of generation survivors",
       "context": "MagusBinaryHull.tsx"
     },
     "copy.f1161a1b1a45": {
-      "zh": "配置使用纯碳的周期结构与 C-C 参数文件。项目可另选 H、C 或 H+C；不自动下载参数。",
+      "zh": "默认测试使用纯碳周期结构与 C–C 参数文件；实际计算可在项目中自选 H、C 或 H+C（不会自动联网下载参数）。",
       "en": "Use periodic carbon and a C-C parameter file for setup. Projects can select H, C, or H+C; parameters are not downloaded.",
       "context": "MagusResourceInputs.tsx"
     },
@@ -2763,7 +2763,7 @@
       "context": "MagusQuip.tsx"
     },
     "copy.f63f25c40c62": {
-      "zh": "两级势在相同结构上的预测差异",
+      "zh": "两级势函数（Accurate 与 Robust）在相同结构上的预测差异",
       "en": "Prediction differences between potentials on identical structures",
       "context": "MagusSharedMtp.tsx"
     },
@@ -2793,7 +2793,7 @@
       "context": "MagusQeTraining.tsx"
     },
     "copy.f880a1cf4d35": {
-      "zh": "两级拟合使用的数据",
+      "zh": "两级势函数训练所用的数据集",
       "en": "Training data used at each level",
       "context": "MagusSharedMtp.tsx"
     },
@@ -2808,7 +2808,7 @@
       "context": "MagusKim.tsx, MagusOptimization.tsx"
     },
     "copy.fa001c81ce64": {
-      "zh": "按输入原子顺序列出 QUIP 的位点势能（eV），其和为总势能。",
+      "zh": "按输入原子顺序列出 QUIP 划分的各原子能量（eV），累加即为体系总势能。",
       "en": "QUIP site energies (eV) are shown in input atom order and sum to the total potential energy.",
       "context": "MagusQuip.tsx"
     },
@@ -2853,12 +2853,12 @@
       "context": "MagusSearchSimilarity.tsx"
     },
     "copy.fef661de16c1": {
-      "zh": "实际使用的赝势",
+      "zh": "实际使用的赝势文件",
       "en": "Pseudopotentials used",
       "context": "MagusExternalResults.tsx"
     },
     "copy.ff09f877cb22": {
-      "zh": "结构去重与聚类指纹",
+      "zh": "结构相似性去重与聚类指纹",
       "en": "Structure comparison and clustering fingerprints",
       "context": "MagusSearchSimilarity.tsx"
     },
@@ -2868,12 +2868,12 @@
       "context": "MagusSymmetry.tsx"
     },
     "copy.ff7e46fb9695": {
-      "zh": "PaMagus 测试使用一次双 CPU 分配。请登记 bwrap，并在配置中设置 num_para_generator: 2 和 num_para_calc: 2。",
+      "zh": "PaMagus 测试只申请一次包含 2 个 CPU 的分配。请在环境配置 bwrap，并在 config.yaml 中设置 num_para_generator: 2 和 num_para_calc: 2。",
       "en": "The PaMagus test uses a single allocation with two CPUs. Register bwrap and set num_para_generator: 2 and num_para_calc: 2 in the configuration.",
       "context": "MagusResourceInputs.tsx"
     },
     "copy.ffcfea1dc5d5": {
-      "zh": "各代保留的候选结构；焓的单位为 eV/atom。",
+      "zh": "各代保留的候选结构（焓单位：eV/atom）",
       "en": "Candidates retained in each generation; enthalpies are in eV/atom.",
       "context": "MagusBinaryHull.tsx"
     }
@@ -2916,7 +2916,7 @@
       "en": "MAGUS calculate · castep"
     },
     "magus-calculate-external-confine": {
-      "zh": "结构计算 · VASP 受限势",
+      "zh": "结构计算 · 限域势 VASP（confine）",
       "en": "MAGUS calculate · confine"
     },
     "magus-calculate-external-dp": {
@@ -3004,7 +3004,7 @@
       "en": "MAGUS checkpack"
     },
     "magus-clean": {
-      "zh": "清理作业副本",
+      "zh": "清理运行临时文件",
       "en": "MAGUS clean"
     },
     "magus-dataset-dp-otf": {
@@ -3064,7 +3064,7 @@
       "en": "MAGUS generate · 2D atomic layers"
     },
     "magus-generate-molecular-pool": {
-      "zh": "用两种分子构件生成晶体结构",
+      "zh": "用两类分子构件生成晶体结构",
       "en": "MAGUS generate · two molecular building blocks"
     },
     "magus-generate-seed": {
@@ -3120,7 +3120,7 @@
       "en": "MAGUS · share-trainset · fit-predict-robust"
     },
     "magus-mtp-shared-fit-select": {
-      "zh": "共享训练集的 MTP · 训练后选择构型",
+      "zh": "共享训练集的 MTP · 训练后主动选点",
       "en": "MAGUS · share-trainset · fit-select"
     },
     "magus-mtp-shared-predict": {
@@ -3132,7 +3132,7 @@
       "en": "MAGUS · share-trainset · predict-robust"
     },
     "magus-mtp-shared-select": {
-      "zh": "共享训练集的 MTP · 选择构型",
+      "zh": "共享训练集的 MTP · 主动选点",
       "en": "MAGUS · share-trainset · select"
     },
     "magus-mutate": {
@@ -3140,19 +3140,19 @@
       "en": "MAGUS mutate"
     },
     "magus-native-calculate-cpu": {
-      "zh": "结构计算 · 按 MAGUS 配置选择方法 · CPU",
+      "zh": "结构计算 · 按 config.yaml 配置 · CPU",
       "en": "MAGUS · native calculate · CPU"
     },
     "magus-native-calculate-cuda": {
-      "zh": "结构计算 · 按 MAGUS 配置选择方法 · GPU",
+      "zh": "结构计算 · 按 config.yaml 配置 · GPU",
       "en": "MAGUS · native calculate · CUDA"
     },
     "magus-native-search-cpu": {
-      "zh": "结构搜索 · 按 MAGUS 配置选择方法 · CPU",
+      "zh": "结构搜索 · 按 config.yaml 配置 · CPU",
       "en": "MAGUS · native search · CPU"
     },
     "magus-native-search-cuda": {
-      "zh": "结构搜索 · 按 MAGUS 配置选择方法 · GPU",
+      "zh": "结构搜索 · 按 config.yaml 配置 · GPU",
       "en": "MAGUS · native search · CUDA"
     },
     "magus-prepare": {
@@ -3244,7 +3244,7 @@
       "en": "MAGUS summary"
     },
     "magus-summary-phase": {
-      "zh": "焓凸包与结构导出（2–4 个端元）",
+      "zh": "绘制焓凸包与结构导出（2–4 元体系）",
       "en": "MAGUS summary · 2–4 endmember phase diagram"
     },
     "magus-test": {
