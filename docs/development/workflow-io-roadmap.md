@@ -44,7 +44,7 @@ Agent 可在原会话的委托范围内按目的自主分组，例如两相温�
 - **处理实时耦合。** MD 过程每步调用受力模型或在线偏置时，在 MD 调用框的上下中点标注同次运行内的组件。独立训练、模型导出和偏置构建各自有产物端口。用已导出的模型做 MD 时，模型文件走左侧输入，运行时的加载与求力留在框内。
 - **跟随用户修改。** 初始资源引用当前表单字段。共享文件列表可按确切 basename 绑定，重排列不改变来源，多个同名候选需要消歧。推测的目标可在图中定位并回到原会话确认。用户改参数后，图与下一轮上下文按最新值重新判断缺项。
 
-版本化 `roadmap` 通过原 `present_task` 保存到同一任务。只改表单时可以省略该字段。路径在表单中有唯一匹配即显示为已填写，文件内容仍由输入快照和消费者检查。图中的确认按钮把具体产物或输入写入原会话的消息草稿，用户可以修改后发送。旧草稿显示已知的当前引擎和文件，并提示补充目标。选中冻结的工具组后，总览也可直接查看该版本的原始端口连接、默认输入和固定值。[数据契约](../../contracts/workflows/roadmap.schema.json) · [按目标追溯](../../contracts/workflows/roadmap.mjs) · [Agent 规划 skill](../../agent/builtin-skills/studio-workflow-roadmap/SKILL.md)
+在原会话保存版本化 `roadmap` 时，[按任务绑定情况选入口](cluster-resource-workflows.md#在原对话继续规划)：未绑定任务用 `save_calculation_workflow` 首次保存；已有绑定草稿用 `present_task` 指定原 `task_id` 更新。只改表单时可以省略 `roadmap`。路径在表单中有唯一匹配即显示为已填写，文件内容仍由输入快照和消费者检查。图中的确认按钮把具体产物或输入写入原会话的消息草稿，用户可以修改后发送。旧草稿显示已知的当前引擎和文件，并提示补充目标。选中冻结的工具组后，总览也可直接查看该版本的原始端口连接、默认输入和固定值。[数据契约](../../contracts/workflows/roadmap.schema.json) · [按目标追溯](../../contracts/workflows/roadmap.mjs) · [Agent 规划 skill](../../agent/builtin-skills/studio-workflow-roadmap/SKILL.md)
 
 ## 规划完成后怎样交给确定性执行
 
