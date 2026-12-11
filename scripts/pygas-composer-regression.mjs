@@ -79,6 +79,43 @@ try{
  });
  await check('actual-catalog-and-source-defaults-not-executable',async p=>{assert.equal(await p.locator('.pg-kinds button').count(),4);assert.match(await p.locator('.pg-kinds').innerText(),/16/);const node=await expandNode(p,'wtmetad');assert.equal(await node.locator('.pg-details').evaluate(element=>element.open),false);assert.equal(await node.locator('[data-param="wtmetad.sigma"]').isVisible(),true);assert.equal(await node.locator('[data-param="wtmetad.bias_factor"]').isVisible(),false);await node.locator('.pg-details>summary').click();const reference=node.locator('[data-param="wtmetad.bias_factor"]');await disclose(reference.locator('.pg-parameter-technical'));await disclose(reference.locator('.pg-source-default'));assert.match(await node.locator('[data-param="wtmetad.bias_factor"]').innerText(),/1000/);assert.equal(await p.locator('textarea').count(),0);assert.equal(await p.evaluate(()=>window.control.calls.length),0);});
  await check('missing-dot-focus-typed-array-existing-canonical-edit',async p=>{await p.getByRole('button',{name:'定位缺项 torsion',exact:true}).click();await p.waitForFunction(()=>document.activeElement.getAttribute('aria-label')==='torsion.atom_idx [2]');assert.equal(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),'torsion.atom_idx [2]');await p.getByLabel('torsion.atom_idx [2]',{exact:true}).fill('2');const graph=await p.evaluate(()=>window.ledger.changes.at(-1));assert.deepEqual(graph.nodes.find(node=>node.id==='torsion').params.atom_idx,[0,1,2,3]);assert.equal(Array.isArray(graph.nodes.find(node=>node.id==='torsion').params.atom_idx),true);await checkCompleteNode(p,'torsion');assert.equal(graph.settings.pt_path,'bias.pt');assert.deepEqual(graph.nodes.map(n=>n.id),await p.evaluate(()=>window.fixture.graph.nodes.map(n=>n.id)));});
+ await check('pygas-missing-fields-stay-in-workspace-pane',async p=>{
+  const {expectPaneLocation,outerScrollRoom,panePosition}=await import(pathToFileURL(path.resolve('scripts/fixtures/pane-navigation.mjs')).href);
+  await p.evaluate(()=>{
+   const root=document.getElementById('root');
+   root.classList.add('workspace-content');root.style.cssText='height:380px;margin-top:120px;overflow:auto';
+   const graph=structuredClone(window.fixture.graph),catalog=structuredClone(window.catalog);
+   graph.mode='opes';graph.settings.opes={};
+   // Put the same source-bound field in the advanced disclosure to exercise reveal + focus.
+   catalog.settings_schema.fields.find(field=>field.key==='opes.mode').group='details.opes';
+   window.renderComposer({graph,catalog});
+  });
+  const pane='.workspace-content',settings=p.locator('.pg-settings-advanced');
+  async function locate(name,target){
+   const button=p.getByRole('button',{name,exact:true});
+   await outerScrollRoom(p,80);
+   await button.evaluate(node=>{
+    const pane=node.closest('.workspace-content'),view=pane.getBoundingClientRect(),rect=node.getBoundingClientRect();
+    if(rect.top<view.top)pane.scrollTop+=rect.top-view.top-12;
+    else if(rect.bottom>view.bottom)pane.scrollTop+=rect.bottom-view.bottom+12;
+    node.focus({preventScroll:true});
+   });
+   const before=await panePosition(p,pane);
+   await p.keyboard.press('Enter');
+   await p.locator(target+':focus').waitFor();
+   await expectPaneLocation(p,pane,before,target);
+  }
+  assert.equal(await settings.evaluate(node=>node.open),false);
+  await locate('定位全局缺项','[aria-label="settings.opes.mode"]');
+  assert.equal(await settings.evaluate(node=>node.open),true);
+  assert.equal(await p.locator('[data-setting="opes.mode"]').evaluate(node=>node.closest('details').open),true);
+  const torsion=p.locator('.pg-node-toggle').filter({has:p.locator('code').filter({hasText:/^torsion$/})});
+  if(await torsion.getAttribute('aria-expanded')==='true')await torsion.click();
+  assert.equal(await p.getByLabel('torsion.atom_idx [2]',{exact:true}).count(),0);
+  await locate('定位缺项 torsion','[aria-label="torsion.atom_idx [2]"]');
+  assert.equal(await p.evaluate(()=>window.ledger.changes.length),0);
+  await outerScrollRoom(p,null);
+ });
  await check('derived-structure-and-real-module-graph-reference',async p=>{await p.getByRole('button',{name:'定位缺项 coord',exact:true}).click();assert.equal(await p.locator('[data-param="coord.n_atoms"] input').count(),0);assert.equal(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),'coord.switch_func');await disclose(p.locator('.pg-node').filter({has:p.locator('.pg-node-heading code').filter({hasText:/^coord$/})}).locator('.pg-derived-parameters'));assert.equal(await p.locator('[data-param="coord.n_atoms"] output').innerText(),'4');await p.getByLabel('coord.switch_func',{exact:true}).selectOption(JSON.stringify({node:'switch',port:'switch'}));const graph=await p.evaluate(()=>window.ledger.changes.at(-1));assert.deepEqual(graph.edges.filter(edge=>edge.target.node==='coord'&&edge.target.port==='switch_func'),[{source:{node:'switch',port:'switch'},target:{node:'coord',port:'switch_func'}}]);assert.equal(graph.nodes.find(node=>node.id==='coord').params.switch_func,undefined);await checkCompleteNode(p,'coord');});
  await check('collector-order-and-explicit-scientific-reduction',async p=>{await expandNode(p,'reduce');await p.getByLabel('reduce.operation',{exact:true}).selectOption('first');assert.equal(await p.evaluate(()=>window.ledger.changes.at(-1).nodes.find(n=>n.id==='reduce').params.operation),'first');assert.match(await p.locator('[data-param="reduce.operation"]').innerText(),/改变科学含义/);await p.getByLabel('reduce.operation',{exact:true}).selectOption('mean');const collector=p.locator('.pg-node').filter({has:p.locator('.pg-node-heading code').filter({hasText:/^collect$/})});await collector.locator('.pg-node-toggle').click();await collector.locator('.pg-connections>summary').click();await p.getByRole('button',{name:'Move down collect 0',exact:true}).click();assert.deepEqual(await p.evaluate(()=>window.ledger.changes.at(-1).edges.filter(edge=>edge.target.node==='collect').map(edge=>edge.source.node)),['reduce','torsion-identity']);});
  await check('legacy-expression-never-becomes-editable-code',async p=>{await p.evaluate(()=>{const graph=structuredClone(window.fixture.graph);graph.nodes.find(node=>node.id==='wtmetad').params.sigma='torch.tensor([0.1, 0.2])';window.renderComposer({graph});});await p.getByRole('button',{name:'定位缺项 wtmetad',exact:true}).click();const field=p.locator('[data-param="wtmetad.sigma"]');assert.equal(await field.locator('input,textarea').count(),0);assert.match(await field.innerText(),/torch.tensor/);await field.getByRole('button',{name:'请求安全规范化',exact:true}).click();assert.deepEqual(await p.evaluate(()=>window.ledger.normalize),[['wtmetad','sigma']]);assert.equal(await p.evaluate(()=>window.ledger.changes.length),0);});

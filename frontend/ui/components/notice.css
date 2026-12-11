@@ -35,7 +35,7 @@
     gap: var(--space-2);
     font-size: var(--font-meta);
   }
-  .notice-surface[data-compact] .notice-level { align-self: start; min-height: 1.25em; }
+  .notice-surface[data-compact] .notice-level { position: relative; align-self: start; min-height: 1.25em; }
   .notice-surface[data-compact] .notice-level span {
     position: absolute;
     inline-size: 1px;

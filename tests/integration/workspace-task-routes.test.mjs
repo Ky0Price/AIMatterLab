@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import {registerWorkspaceTaskRoutes} from "../../backend/main/workspace/routes.mjs";
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {createRoadmapAttempts,roadmapExecutionId,roadmapIntentId} from '../../backend/main/workspace/roadmap-attempts.mjs';
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {snapshotIdentity} from "../../contracts/compute/deployment.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -160,6 +161,90 @@ test('pending draft project recovery uses the current SSH service, retains input
  assert.equal(records.conversation(task.provider,task.threadId).projectId,target.id);
  assert.equal((await status()).access,'authoring_only');
  assert.ok(!calls.some(route=>/submit|run\/start/.test(route)));
+});
+
+test('draft project recovery respects task-scoped roadmap history without a node run',async t=>{
+ const attempts='roadmap-submission-attempt',claims='roadmap-dispatch-claim',executions='roadmap-execution-index';
+ for(const [label,mode] of [
+  ['unresolved submission after preview','unknown'],['received submission after preview','received'],
+  ['native claim after preview','native'],['completed execution after preview','indexed'],
+  ['claim during input check','checking'],['claim just before the catalog write lock','committing'],
+  ['same-name draft with another task’s history','other'],
+ ])await t.test(label,async child=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-roadmap-recovery-'));
+  const catalog=new Catalog(directory),journal=new Catalog(directory);
+  child.after(()=>{journal.db.close();catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+  const records=new TaskRecords(catalog,()=>{}),draft={provider:'codex',threadId:'owner',planningMode:true,workflowVersion:2,
+   request:'Shared draft name',projectId:'original'};
+  const other=records.create(draft),task=records.create({...draft,newWorkflow:true});
+  assert.notEqual(task.id,other.id);
+  task.workspaceChoice='pending';task.parameters.files=['/inputs/train.xyz'];records.save(task);
+  const {provider,threadId,projectId,id:taskId}=mode==='other'?other:task;
+  const digest='a'.repeat(64),executionId=roadmapExecutionId(taskId,digest),id=roadmapIntentId({provider,threadId,requestId:'send'});
+  const {connectionId,...binding}={...sshWorkspaceIdentity,version:2};
+  const ledger=createRoadmapAttempts(journal),claim=()=>ledger.claimManual(taskId,executionId,undefined,()=>{},binding);
+  const index=()=>journal.put(executions,executionId,{id:executionId,task_id:taskId,snapshot_sha256:digest,
+   worker_binding:binding,confirmed_at:1000,observation:{status:'passed'}});
+  const attempt=status=>journal.put(attempts,id,{id,taskId,provider,threadId,projectId,executionId,snapshotSha256:digest,
+   status,source:{binding},...(status==='received'?{confirmedAt:1000}:{})});
+  const history=()=>[attempts,claims,executions].map(kind=>journal.list(kind));
+  const original=records.read(task.id),conversation=records.conversation(task.provider,task.threadId);
+  assert.equal(original.projectId,draft.projectId);assert.equal(conversation.projectId,draft.projectId);
+  assert.equal(original.execution,undefined);assert.deepEqual(original.artifacts,[]);
+  const {worker,workspace}=workspaceSource(sshWorkspaceIdentity,'Chosen workspace');
+  const target={id:workspace.id,name:workspace.name,authoring_only:true,studio_workspace:{asset_mode:'copy'}};
+  const {request}=worker,calls=[];let recorded,refreshed=0;
+  worker.request=async(method,route,body)=>{
+   calls.push(route);
+   if(method==='GET'&&route==='/api/projects')return [target];
+   if(route==='/api/workspace/read'){
+    assert.equal(method,'POST');assert.deepEqual(body,{project_id:target.id,name:task.parameters.files[0]});
+    if(mode==='checking'){claim();recorded=history();}
+    return {sha256:digest};
+   }
+   return request(method,route,body);
+  };
+  const owner={taskId:task.id,provider:task.provider,threadId:task.threadId,projectId:task.projectId};
+  const routes=mainRoutes({records,catalog,worker,selectedResource:()=>({kind:'ssh-connection',connectionId,
+   profileId:binding.profileId,profileVersion:binding.profileVersion}),workflowContext:{current:()=>owner,begin:()=>owner,synchronize:async()=>{refreshed++;}}});
+  const status=()=>routes.invoke('workspace.projectStatus',{taskId:task.id});
+  const review=await status(),recover=()=>routes.invoke('workspace.recoverProject',{taskId:task.id,projectId:target.id,epoch:review.epoch,revision:review.revision});
+  assert.deepEqual(review.targets.map(row=>row.id),[target.id]);
+  if(mode==='unknown'||mode==='received')attempt(mode);
+  if(mode==='indexed')index();
+  if(mode==='native')claim();
+  if(mode==='other'){
+   const delegated=ledger.start({id,taskId,provider,threadId,projectId,executionId,snapshotSha256:digest,
+    source:{binding,sourceId:'b'.repeat(64)},stepIds:['train'],goalIds:['model']},()=>{});
+   ledger.received(delegated.row,{id:executionId,task_id:taskId,snapshot_sha256:digest,
+    confirmed_at:1000,status:'passed',nodes:{train:{status:'passed'}},goals:[{resource:'model',status:'passed'}]},()=>{});
+   index();
+  }
+  if(mode==='committing'){
+   // A second desktop wins the write lock just before the recovery transaction starts.
+   const transaction=catalog.transaction.bind(catalog);
+   catalog.transaction=work=>{claim();recorded=history();return transaction(work);};
+  }else if(mode!=='checking')recorded=history();
+  if(mode==='other'){
+   assert.deepEqual((await status()).targets,review.targets);
+   assert.equal((await recover()).status,'recovered');
+   const saved=journal.get('agent-task',task.id);
+   assert.equal(saved.projectId,target.id);assert.deepEqual(saved.parameters,original.parameters);
+   assert.equal(journal.get('conversation',conversation.id).projectId,target.id);
+   assert.deepEqual(journal.get('agent-task',other.id),other);
+   assert.deepEqual(journal.list('workspace-index').map(row=>row.id),[target.id]);assert.equal(refreshed,1);
+   assert.deepEqual(calls.filter(route=>route!=='/api/projects'),['/api/workspace/read','/api/studio-workspace/read','/api/authoring/context']);
+  }else{
+   await assert.rejects(recover(),/项目|整图|恢复/);
+   const observed=await status();assert.equal(observed.access,'project_missing');assert.deepEqual(observed.targets,[]);
+   assert.deepEqual(journal.get('agent-task',task.id),original);
+   assert.deepEqual(journal.get('conversation',conversation.id),conversation);
+   assert.deepEqual(journal.list('workspace-index'),[]);assert.equal(refreshed,0);
+   if(mode!=='committing')assert.ok(!calls.includes('/api/authoring/context'));
+   if(mode!=='checking'&&mode!=='committing')assert.ok(calls.every(route=>route==='/api/projects'));
+  }
+  assert.ok(recorded?.some(rows=>rows.length));assert.deepEqual(history(),recorded);
+ });
 });
 
 test('a historical local draft stays read-only when the user opens SSH project recovery',async t=>{

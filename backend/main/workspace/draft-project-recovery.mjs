@@ -2,6 +2,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {observeManagedWorkerProject} from '../compute/managed-compute-services.mjs';
 import {actualAuthoringWorker,recoverableProjectDraft,sameSshWorkerData,taskWorkerSource,unavailableDesktopTaskSource} from '../../../contracts/compute/task-worker-binding.mjs';
 import {selectedInputs} from './task-authoring.mjs';
+import {hasRoadmapActivity} from './roadmap-attempts.mjs';
 const hasId=row=>typeof row?.id==='string'&&row.id.length>0;
 const usableProject=(project,task)=>!project.authoring_only||project.studio_workspace||project.authoring_task_id===task.id;
 
@@ -59,7 +60,8 @@ export function draftProjectRecovery({records,catalog,worker,selection,selectedR
   const saved=taskWorkerSource(task)?.binding;
   const differentConnection=access==='project_missing'&&draftUsedAnotherConnection({catalog,projectId:task.projectId,
    binding:saved,currentProfileId:binding.profileId,inputRoot:task.authoring?.inputRoot});
-  const canRecover=recoverableProjectDraft(task)&&(access==='project_missing'||!!saved&&!sameSshWorkerData(saved,binding));
+  const canRecover=recoverableProjectDraft(task)&&(access==='project_missing'||!!saved&&!sameSshWorkerData(saved,binding))&&
+   !hasRoadmapActivity(catalog,task.id);
   const targets=canRecover?projects.filter(row=>usableProject(row,task)).map(row=>({
    id:row.id,name:typeof row.name==='string'?row.name:row.id,authoringOnly:row.authoring_only===true,
   })):[];
@@ -81,6 +83,9 @@ export function draftProjectRecovery({records,catalog,worker,selection,selectedR
    if(observation.access==='service_unavailable')throw Error('当前作业服务暂不可用，恢复目标不可用，请重新读取项目。');
    const target=observation.targets?.find(row=>row.id===projectId);
    if(!target)throw Error('恢复目标不可用，请重新读取项目。');
+   const assertNoRoadmapActivity=()=>{
+    if(hasRoadmapActivity(catalog,task.id))throw Error('恢复目标不可用，请重新读取项目。');
+   };
    const inputs=[...new Set([...(task.parameters?.files||[]),...(task.authoring?.pendingInputs||[]),...selectedInputs(task).map(row=>row.source)])];
    const unreadable=[];
    for(const file of inputs){
@@ -101,6 +106,7 @@ export function draftProjectRecovery({records,catalog,worker,selection,selectedR
    if(!project||!usableProject(project,task)||!!project.authoring_only!==target.authoringOnly)
     throw Error('恢复目标已变化，请重新读取项目。');
    const workspace=project.studio_workspace?await request('POST','/api/studio-workspace/read',{project_id:projectId}):null;
+   assertNoRoadmapActivity();
    const prepared=await request('POST','/api/authoring/context',{workspace_id:task.id,project_id:projectId,name:task.name,structure_paths:[],selected_paths:[]});
    if(prepared?.project?.id!==projectId||!!prepared.project.authoring_only!==target.authoringOnly||
       typeof prepared.input_root!=='string'||workspace&&workspace.id!==projectId)throw Error('无法核对恢复目标。');
@@ -111,8 +117,10 @@ export function draftProjectRecovery({records,catalog,worker,selection,selectedR
    delete next.deployment;
    delete next.deploymentDraft;
    assertIdle();
-   guard();
-   const saved=records.recoverProject(next,workspace?()=>onBound(next.workspace):undefined);
+   const saved=records.recoverProject(next,workspace?()=>onBound(next.workspace):undefined,()=>{
+    guard();
+    assertNoRoadmapActivity();
+   });
    const contextRefreshed=await Promise.resolve().then(()=>refreshContext(saved)).then(()=>true,()=>false);
    return {status:'recovered',task:saved,authoringOnly:target.authoringOnly,contextRefreshed};
   },

@@ -2,6 +2,7 @@ import {useCallback,useLayoutEffect,useMemo,useRef,useState,type RefObject} from
 import ConversationTurnDirectory,{useConversationTurnDirectory} from './ConversationTurnDirectory';
 import type {ChatMessageValue} from './ChatMessage';
 import {conversationTurnTitle} from '../../../contracts/agent/conversation-history.mjs';
+import {scrollInPane} from '../../ui/scrollInPane';
 
 type Entry={turnId:string;title:string};
 type Props={
@@ -89,7 +90,7 @@ export default function ConversationOutline({conversationId,messages,scroll,onJu
   if(row){
    log.querySelector('[data-located]')?.removeAttribute('data-located');
    row.setAttribute('data-located','true');
-   row.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});sync();
+   scrollInPane(row,log,{block:'start',behavior:'instant'});sync();
   }else if(entry.turnId&&conversationId)onLocate(entry.turnId);
  }
  // Expose real IDs to consumers and accessibility tests whenever they exist.

@@ -2,7 +2,9 @@ import {selectFixtureConversation} from './fixtures/frontend-conversation.mjs';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {writeFile} from 'node:fs/promises';
 import {checkGenerated} from '../tests/helpers/historical-properties.mjs';
+import {expectPaneLocation,outerScrollRoom,panePosition} from './fixtures/pane-navigation.mjs';
 
 export async function frontendWorkflowExperienceCases({check,out}){
  const snapshot=(page,name)=>page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
@@ -165,7 +167,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'只看缺项 / 搜索流程参数',action:async()=>{
     await page.getByLabel('只看缺项').check();await page.getByLabel('搜索流程参数').fill('hidden by query');assert.equal(await page.locator('.visual-flow-step').count(),0);
   }});
-  const blocker=modules.getByRole('button',{name:/^定位缺项/});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点推荐参数',action:async()=>{
+  const blocker=modules.getByRole('button',{name:/^定位缺项/});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_secondary',button:'定位缺项',action:async()=>{
     await blocker.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='native.options');
   }});
@@ -285,6 +287,143 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await workflow.click();await page.getByTestId('workflow-plan').waitFor();
    assert(!await page.evaluate(()=>window.__test.calls.some(c=>['task.execute','tools.resource.start','tools.magus.environment','worker.connect'].includes(c.method)||c.method==='worker.request'&&c.data.method==='POST')));
   });
+ for(const [engine,pinned] of [['hotpp.train',false],['nep.train',true]])await check('workflow-experience-draft-management-on-demand-'+engine,async page=>{
+  const group={id:'fixture-training-tools',version:'a'.repeat(64)},id='draft-'+engine;
+  await page.evaluate(async({id,engine,group,pinned})=>{
+   const {default:Task}=await import('/frontend/features/workflows/AgentTaskPage.tsx');
+   const nodes=['prepare','train'].map(id=>({id,tool:engine,label:id,inputs:[],outputs:[]}));
+   let task={id,provider:'codex',threadId:'thread-'+id,name:engine,workflowVersion:2,updatedAt:100,parameterRevision:1,
+    parameters:{engine,epochs:8},steps:[{id:'train',title:'训练参数',tool:engine,fields:[{key:'epochs',label:'轮数',type:'integer',required:true}]}],artifacts:[],
+    ...(pinned?{roadmap:{schema_version:1,resources:[],inputs:[],outputs:[],steps:nodes,tool_group:group}}:{projectId:'original-project'})};
+   const props={runSourceScope:'fixture-service',projectSource:pinned?undefined:'fixture-ssh',worker:true,viewActive:true,key:id};
+   const calls=window.draftIpc=[];
+   window.studio.invoke=async(method,data)=>{
+    calls.push({method,data});
+    if(method==='tools.groups.read'&&data.id===group.id&&data.version===group.version){
+     const definition={steps:[{id:'prepare'},{id:'train',depends_on:['prepare']}]};
+     return {...group,has_frozen_version:true,definition,definition_text:JSON.stringify(definition)};
+    }
+    if(method==='task.toolDisplay'&&data.taskId===id)return {taskId:id,updatedAt:task.updatedAt,steps:[]};
+    if(method==='workspace.list'&&data.taskId===id)return {status:'ready',taskId:id,workspaces:[]};
+    if(method==='workspace.projectStatus'&&data.taskId===id)return {access:'project_missing',epoch:1,revision:task.updatedAt,targets:[{id:'another-project',name:'Fixture project',authoringOnly:true}]};
+    if(method==='task.edit'&&data.id===id){task={...task,parameters:{...task.parameters,...data.changes},parameterRevision:task.parameterRevision+1,updatedAt:task.updatedAt+1};return structuredClone(task);}
+    throw Error('Unexpected draft IPC '+method);
+   };
+   window.showDraft=patch=>{Object.assign(props,patch);window.renderWithProviders(React.createElement('div',{hidden:!props.viewActive},React.createElement(Task,{...props,task,environments:[],onError:error=>{throw error;},onRefresh(){}})));};
+   window.showDraft({});
+  },{id,engine,group,pinned});
+  const entry=page.getByTestId('workflow-workspace-entry'),summary=entry.locator(':scope > summary'),panel=page.getByTestId('workspace-choice');
+  const field=page.locator('[data-field="epochs"] input'),card=page.locator('[data-task-step="train"] .visual-step-heading');
+  const calls=()=>page.evaluate(()=>window.draftIpc),observations={};
+  async function phase(label){
+   // Wait for the retained renderer's effects as well as the native details toggle task.
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+   const log=await calls();observations[label]=log.map(({method})=>method);
+   return log.filter(({method})=>!['task.toolDisplay','task.edit','tools.groups.read'].includes(method));
+  }
+  await summary.waitFor();
+  const order=page.locator('path[data-edge-kind="order"][data-edge-from="step:prepare"][data-edge-to="step:train"]');
+  if(pinned)await order.waitFor({state:'attached'}); // This edge comes only from the frozen group reply.
+  assert.deepEqual(await phase('ordinary draft'),[]);
+  assert.equal(await panel.count(),0);
+  assert.deepEqual((await calls()).filter(c=>c.method==='tools.groups.read').map(c=>c.data),pinned?[group]:[]);
+  // Edit with the service offline, then remount from just the acknowledged synthetic draft.
+  await page.evaluate(()=>window.showDraft({worker:false}));await page.getByTestId('workflow-offline').waitFor();
+  await card.click();await field.fill('17');await page.waitForFunction(()=>window.draftIpc.some(c=>c.method==='task.edit'));
+  assert.deepEqual(await phase('offline field saved'),[]);
+  assert.equal(await field.evaluate(el=>el===document.activeElement),true);
+  await page.evaluate(()=>window.showDraft({worker:true,key:'reopened'}));await card.click();
+  assert.equal(await field.inputValue(),'17');
+  assert.deepEqual(await phase('reopened after edit'),[]);
+  await summary.press('Enter');await panel.waitFor();
+  await panel.getByTestId('workspace-list-state').filter({hasText:'工作区列表已读取'}).waitFor({state:'attached'});
+  if(!pinned){
+   await panel.getByLabel('恢复到当前服务的项目').selectOption('another-project');
+   await panel.getByRole('button',{name:'恢复草稿关联'}).click();
+   await panel.getByTestId('workspace-project-confirm').getByRole('button',{name:'取消'}).click();
+  }
+  const first=(pinned?['workspace.list']:['workspace.projectStatus','workspace.list']).map(method=>({method,data:{taskId:id}}));
+  const sorted=rows=>rows.slice().sort((a,b)=>a.method.localeCompare(b.method));
+  assert.deepEqual(sorted(await phase('explicit open')),sorted(first));
+  await summary.press('Enter');await panel.waitFor({state:'detached'});
+  await page.evaluate(()=>window.showDraft({projectSource:'changed-while-closed'}));
+  assert.deepEqual(sorted(await phase('closed after source change')),sorted(first));
+  await summary.press('Enter');await panel.waitFor();
+  await panel.getByTestId('workspace-list-state').filter({hasText:'工作区列表已读取'}).waitFor({state:'attached'});
+  await page.evaluate(()=>window.showDraft({viewActive:false}));await panel.waitFor({state:'detached'});
+  const beforeReturn=await phase('left while open');
+  await page.evaluate(()=>window.showDraft({viewActive:true}));await summary.waitFor();
+  assert.deepEqual(await phase('returned to retained draft'),beforeReturn);
+  assert.equal(await panel.count(),0);assert.equal(await entry.evaluate(el=>el.open),false);
+  assert.deepEqual(sorted(beforeReturn),sorted([...first,...first]));
+  assert.deepEqual((await calls()).filter(c=>c.method==='task.edit'),[{method:'task.edit',data:{id,changes:{epochs:17}}}]);
+  assert((await calls()).filter(c=>c.method==='tools.groups.read').every(c=>pinned&&c.data.id===group.id&&c.data.version===group.version));
+  await writeFile(path.join(out,'draft-ipc-'+engine+'.json'),JSON.stringify({engine,observations,calls:await calls()},null,2));
+ });
+ await check('workflow-experience-hotpp-pane-navigation',async page=>{
+  await page.setViewportSize({width:1366,height:768});
+  await page.evaluate(()=>{
+   const field=(key,label,type,advanced=false)=>({key:'training.'+key,label,type,required:true,display:{priority:50,advanced}});
+   const id='pane-hotpp',task={id,name:'HotPP · 训练参数定位夹具',workflowVersion:1,parameterRevision:1,updatedAt:1,
+    parameters:{engine:'hotpp.train',files:['/fixture/train/input.yaml'],training:{epochs:8,config:'/fixture/train/input.yaml'}},
+    artifacts:[],review:{status:'not_run'},missingFields:['核对拟用的计算队列。'],steps:[{id:'hotpp',title:'HotPP 训练',tool:'hotpp.train',fields:[
+     field('epochs','训练轮数','number'),field('config','训练配置','file'),field('batch_size','批量大小','integer',true),
+    ]}]};
+   const prior=window.studio.invoke;
+   window.studio.invoke=(method,data)=>method==='task.list'?Promise.resolve([task]):prior(method,data);
+   window.replacePaneTask=()=>window.__test.events.forEach(listener=>listener({method:'studio/taskUpdated',params:{task:{...task,updatedAt:2,parameters:{...task.parameters,training:{...task.parameters.training,batch_size:2}}}}}));
+   window.__test.settings.agentLayout='center';
+   localStorage.setItem('studio.section','agent-task:'+id);
+   localStorage.setItem('studio.terminalExpanded','false');
+   return window.renderTest('App');
+  });
+  await page.locator('.workspace-shell.agent-center').waitFor();
+  const terminal=page.getByTestId('toggle-bottom-panel');
+  assert.equal(await terminal.getAttribute('aria-expanded'),'false');
+  const pane='.workspace-content',card=page.locator('[data-task-step="hotpp"]'),summary=page.getByTestId('workflow-requirements');
+  const preview=card.getByTestId('module-field-preview');
+  // Lengthen the actual form, not the shell, so centering is not clamped to its initial position.
+  await card.evaluate(node=>{node.querySelector('.visual-step-body').style.minHeight='720px';});
+  async function locate(trigger,target,outer=null){
+   // Reveal and focus the trigger inside the fixture pane before sampling.
+   await outerScrollRoom(page,outer);
+   await trigger.evaluate(node=>{
+    const pane=node.closest('.workspace-content'),view=pane.getBoundingClientRect();
+    const sticky=pane.querySelector('.workflow-pinned-heading:not([data-roadmap-scroll="natural"])');
+    const top=Math.max(0,view.top+(sticky?.offsetHeight??0));
+    const bottom=Math.min(innerHeight,view.bottom),rect=node.getBoundingClientRect();
+    if(rect.top<top+4)pane.scrollTop+=rect.top-top-4;
+    else if(rect.bottom>bottom-4)pane.scrollTop+=rect.bottom-bottom+4;
+    node.focus({preventScroll:true});
+   });
+   const before=await panePosition(page,pane);
+   await page.keyboard.press('Enter');
+   await page.locator(target+':focus').waitFor();
+   await expectPaneLocation(page,pane,before,target);
+  }
+  await locate(preview.getByRole('button',{name:/训练轮数/}),'[data-field="training.epochs"] input');
+  const heading=card.locator('.visual-step-heading');
+  async function collapse(){
+   await heading.evaluate(node=>node.focus({preventScroll:true}));
+   await page.keyboard.press('Enter');
+   await preview.waitFor();
+  }
+  await collapse();
+  await locate(preview.getByRole('button',{name:/训练配置.*input\.yaml/}),'[data-field="training.config"] .aml-field-control button',80);
+  await collapse();
+  const missing=page.getByRole('button',{name:/^定位缺项/});
+  await locate(missing,'[data-field="training.batch_size"] input',80);
+  assert.equal(await card.locator('.advanced-field-group').evaluate(node=>node.open),true);
+  await page.evaluate(()=>window.replacePaneTask());
+  await page.waitForFunction(()=>document.querySelector('[data-field="training.batch_size"] input')?.value==='2');
+  assert.equal(await summary.evaluate(node=>node.parentElement.open),false);
+  await locate(missing,'[data-testid="workflow-requirements"]',80);
+  assert.match(await summary.locator('..').innerText(),/核对拟用的计算队列/);
+  assert.equal(await summary.evaluate(node=>node.parentElement.open),true);
+  assert.equal(await terminal.getAttribute('aria-expanded'),'false');
+  assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>['task.edit','task.execute'].includes(call.method))),false);
+  await outerScrollRoom(page,null);
+ });
  await check('workflow-experience-training-draft-file-roles-and-stable-labels',async page=>{
   await page.evaluate(async()=>{
    const {normalizeSteps,setParameter}=await import('/contracts/workflows/task-fields.mjs');

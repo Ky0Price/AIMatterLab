@@ -10,6 +10,14 @@ export const roadmapIntentId=({provider,threadId,requestId})=>roadmapDigest([pro
 export const roadmapTextHash=text=>createHash('sha256').update(text).digest('hex');
 const ownerMatches=(row,owner)=>row&&['provider','threadId','projectId','taskId'].every(key=>(row[key]??null)===(owner[key]??null));
 
+// Recovery must preserve the original source of any graph activity for this task,
+// regardless of the saved draft's current roadmap or revision.
+export function hasRoadmapActivity(catalog,taskId){
+ return catalog.list(kind).some(row=>row?.taskId===taskId)||
+  catalog.list(dispatches).some(row=>row?.taskId===taskId)||
+  (catalog.roadmapExecutionsForTask?.(taskId)??catalog.list(executions)).some(row=>row?.task_id===taskId);
+}
+
 export function createRoadmapAttempts(catalog){
  function forOwner(id,owner){const row=catalog.get(kind,id);return ownerMatches(row,owner)?row:null;}
  function start(data,guard){

@@ -52,6 +52,7 @@ export function reviseHistoricalToolWorkflows(graph) {
   });
   const header=anchor(panel,"'历史工具组流程'");
   const mount=anchor(taskPage,'const originalFocus=viewActive&&toolWorkflowFocus?.task_id===task.id');
+  const disclosure=anchor(taskPage,'data-testid="workflow-workspace-entry"');
   const execution=anchor(panel,'data-testid="tool-workflow-execution"');
   const error=anchor(panel,'data-testid="tool-workflow-error"');
   const retry=anchor(panel,"t('重试')");
@@ -186,6 +187,8 @@ export function reviseHistoricalToolWorkflows(graph) {
     link(from,failed,'action','核对原流程状态',identityFailure,
       '不再展示无法核对身份的执行快照，只显示错误。',refresh,[error,status]);
   }
+  for(const from of [entry,failed,steps,retained,tracking,receipt])link(from,'work.task','close','工作区与工具组',
+    '从原作业打开了历史工具组，用户收起外层入口。','离开本次只读定位，停止读取和轮询；再次从原作业定位才打开该历史记录。',disclosure,[mount]);
   link(steps,steps,'auto','自动状态读取','仍显示进行中的原作业，原连接可用且没有暂停；收到匹配的原状态。',
     '更新原记录的已知状态。不推进其他步骤。',status);
   link(steps,retained,'auto','自动状态读取','仍显示进行中的原作业；自动读取失败但末次上下文核对成功。',

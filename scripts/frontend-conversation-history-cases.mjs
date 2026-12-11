@@ -3,6 +3,7 @@ import {capturePendingCallback} from './fsm/pending-callback.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {expectPaneLocation,outerScrollRoom,panePosition} from './fixtures/pane-navigation.mjs';
 
 async function selectMessageText(page,body,excerpt){
  await body.scrollIntoViewIfNeeded();
@@ -386,7 +387,18 @@ export async function frontendConversationHistoryCases({check,out}){
   const directory=page.getByTestId('conversation-turn-directory');
   const marker=turn=>directory.locator('[data-directory-turn-id="'+turn+'"]');
   const focusOn=turn=>page.waitForFunction(turn=>document.activeElement?.getAttribute('data-directory-turn-id')===turn,turn);
-  const chatScroll=page.locator('.chat-scroll');
+  const pane='.chat-scroll',chatScroll=page.locator(pane);
+  async function checkLocation(before,align){
+   const selector='[data-located="true"]';
+   await expectPaneLocation(page,pane,before,selector);
+   const placement=await chatScroll.evaluate((node,selector)=>{
+    const view=node.getBoundingClientRect(),row=node.querySelector(selector).getBoundingClientRect();
+    const top=Math.max(0,view.top+node.clientTop),bottom=Math.min(innerHeight,view.top+node.clientTop+node.clientHeight);
+    return {start:row.top-top,center:(row.top+row.bottom-top-bottom)/2,
+     atEdge:node.scrollTop<=1||node.scrollHeight-node.clientHeight-node.scrollTop<=1};
+   },selector);
+   assert(placement.atEdge||Math.abs(placement[align])<=2,JSON.stringify({align,...placement}));
+  }
   const composer=page.locator('.agent-panel .composer textarea');
   const earlier=page.getByRole('button',{name:'加载更早消息',exact:true});
   await row('turn-2000').waitFor();
@@ -416,11 +428,22 @@ export async function frontendConversationHistoryCases({check,out}){
     await page.keyboard.press('ArrowUp');
     await focusOn('turn-1999');
   }});
+  await chatScroll.evaluate(node=>{node.scrollTop=0;});
+  await page.getByRole('button',{name:/回到底部/}).waitFor();
   await captureTransition(page,{from:'chat.history.directory',to:'chat.history.scrolled',button:'定位当前页回合',action:async()=>{
+    const before=await panePosition(page,pane);
     await page.keyboard.press('Enter');
     await located('turn-1999').waitFor();
+    await checkLocation(before,'start');
   }});
   await focusOn('turn-1999');
+  await outerScrollRoom(page,200);
+  await chatScroll.evaluate(node=>{node.scrollTop=0;});
+  const samePage=await panePosition(page,pane);
+  await page.keyboard.press('Enter');
+  await located('turn-1999').waitFor();
+  await checkLocation(samePage,'start');await focusOn('turn-1999');
+  await outerScrollRoom(page,null);
   assert.deepEqual(await page.evaluate(()=>window.__test.historyCalls.filter(call=>call.method==='conversation.history.locate')),[]);
   await chatScroll.evaluate(node=>{node.scrollTop=0;node.dispatchEvent(new Event('scroll'));});
   await captureTransition(page,{from:'chat.history.scrolled',to:'chat.history.paging',button:'加载更早消息',action:async()=>{
@@ -444,8 +467,14 @@ export async function frontendConversationHistoryCases({check,out}){
   assert(Math.abs(await top()-offset)<=2,'prepend and stream retain original reading anchor');
   assert.equal(await page.evaluate(()=>window.__test.historyCalls.filter(call=>call.method==='conversation.history.detail').length),0);
   assert.equal(await row('turn-1850').count(),0);
-  await marker('turn-1850').click();
+  await outerScrollRoom(page,200);
+  // Set up focus before measuring; locator.click/press may first scroll ancestors.
+  await marker('turn-1850').evaluate(node=>node.focus({preventScroll:true}));
+  const olderPage=await panePosition(page,pane);
+  await page.keyboard.press('Enter');
   await located('turn-1850').waitFor();
+  await checkLocation(olderPage,'start');await focusOn('turn-1850');
+  await outerScrollRoom(page,null);
   await page.waitForFunction(()=>{
    const log=document.querySelector('.chat-scroll')?.getBoundingClientRect();
    const target=document.querySelector('.message[data-turn-id="turn-1850"][data-located="true"]')?.getBoundingClientRect();
@@ -464,9 +493,18 @@ export async function frontendConversationHistoryCases({check,out}){
   await captureTransition(page,{from:'chat.history.latest',to:'chat.history.find',button:'在会话中查找',action:async()=>{
     await findTrigger.press('Enter');await find.waitFor();
   }});await find.fill('job-77099');
-  await page.getByRole('button',{name:/温度扫描.*job-77099/}).click();
+  const toolMatch=page.getByRole('button',{name:/温度扫描.*job-77099/});
+  await toolMatch.evaluate(node=>node.focus({preventScroll:true}));
+  await outerScrollRoom(page,80);
+  const toolSearch=await panePosition(page,pane);
+  await page.keyboard.press('Enter');
   const target=page.locator('[data-located="true"][data-item-id="job-details"]');
   await target.waitFor();
+  assert.equal(await target.evaluate(node=>node.closest('details.tool-group')?.open),true);
+  // Closing Find grows the transcript; its top edge is intentionally not fixed.
+  await checkLocation(toolSearch,'center');
+  assert.equal(await findTrigger.evaluate(node=>node===document.activeElement),true);
+  await outerScrollRoom(page,null);
   await captureState(page,'chat.message.toolsOpen');
   await target.getByText('查看工具详情',{exact:true}).click();
   await target.locator('pre').filter({hasText:'Saved tool receipt job-77099'}).waitFor();
@@ -552,6 +590,18 @@ export async function frontendConversationHistoryCases({check,out}){
   await sidebar.getByRole('button',{name:'温度扫描',exact:true}).press('Enter');
   await row('turn-2000').waitFor();
   assert.equal(await composer.inputValue(),expectedDraft);
+  await chatScroll.evaluate(node=>{node.scrollTop=0;});
+  await page.getByRole('button',{name:/回到底部/}).waitFor();
+  await findTrigger.press('Enter');await find.fill('350 K');
+  const answer=page.getByRole('button',{name:/温度扫描.*350 K/});
+  await answer.evaluate(node=>node.focus({preventScroll:true}));
+  await outerScrollRoom(page,80);
+  const answerSearch=await panePosition(page,pane);
+  await page.keyboard.press('Enter');
+  await row('turn-4').and(page.locator('[data-located="true"]')).waitFor();
+  await checkLocation(answerSearch,'center');
+  assert.equal(await findTrigger.evaluate(node=>node===document.activeElement),true);
+  await outerScrollRoom(page,null);
   const menu=page.getByRole('button',{name:'会话菜单 · 温度扫描',exact:true});
   await menu.click();
   const archiveItem=page.getByRole('menuitem',{name:'归档会话',exact:true});

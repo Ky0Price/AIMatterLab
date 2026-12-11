@@ -1,4 +1,4 @@
-import {frontendComponentLoader,loadFrontendI18n,fixtureTreeNodes} from '../helpers/frontend-component-loader.mjs';
+import {compileFixtureComponent,frontendComponentLoader,loadFrontendI18n,fixtureTreeNodes} from '../helpers/frontend-component-loader.mjs';
 import {agentTaskPage,agentTaskPageProps,workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 import {validateRoadmap} from '../../contracts/workflows/roadmap.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -11,6 +11,48 @@ const icon=()=>React.createElement('svg',{'aria-hidden':true});function evalNode
 const i18n={exports:loadFrontendI18n({getItem:()=>null,setItem:()=>{}})};
 const load=frontendComponentLoader();
 const all=n=>Array.isArray(n)?n.flatMap(all):React.isValidElement(n)?[n,...all(n.props.children)]:[];
+
+const paneHelperFile='frontend/ui/scrollInPane.ts';
+const paneHelperCode=compileFixtureComponent(fs.readFileSync(new URL('../../'+paneHelperFile,import.meta.url),'utf8'),paneHelperFile);
+
+function locateInPane(env,view,body){
+ const events=[],directScroll=()=>assert.fail('A field locator must not scroll ancestor viewports');
+ const pane={clientTop:0,clientHeight:400,scrollHeight:1400,scrollTop:120,
+  contains:node=>node===control||node===pinnedHeading||node===fieldElement,
+  getBoundingClientRect:()=>({top:60,bottom:460}),
+  scrollTo({top,behavior}){this.scrollTop=top;events.push(['pane scroll',behavior]);}};
+ const pinnedHeading={offsetHeight:80,contains:()=>false};
+ const bodyElement={querySelector:key=>key==='[data-field="temperature"]'&&!body().props.hidden?fieldElement:null};
+ const page={getClientRects:()=>[{}],querySelector(selector){
+  if(selector==='[data-task-step="step"] .visual-step-body')return bodyElement;
+  if(selector===':scope > .workflow-pinned-heading:not([data-roadmap-scroll="natural"])')return pinnedHeading;
+  return null;
+ }};
+ bodyElement.parentElement=page;
+ const closest=selector=>selector==='.workspace-content'?pane:selector==='.agent-task-page'?page:null;
+ const fieldElement={parentElement:bodyElement,closest,scrollIntoView:directScroll,
+  querySelector:selector=>selector==='.aml-field-control :is(input,textarea,select,button):enabled'?control:null,
+  getClientRects(){return [this.getBoundingClientRect()];},
+  getBoundingClientRect(){return {top:60+770-pane.scrollTop,bottom:60+860-pane.scrollTop};},
+ };
+ const control={parentElement:fieldElement,closest,scrollIntoView:directScroll,
+  getClientRects(){return [this.getBoundingClientRect()];},
+  getBoundingClientRect(){const top=60+810-pane.scrollTop;return {top,bottom:top+20};},
+  focus:options=>events.push(['control focus',options]),
+ };
+ view.id('agent-task-page').props.ref.current=page;
+ const module={exports:{}};
+ const computedStyle=node=>{
+  assert(node===pinnedHeading||node===control||node===fieldElement);
+  return {position:node===pinnedHeading?'sticky':'static',scrollMarginTop:'0px',scrollMarginBottom:'0px'};
+ };
+ new Function('module','exports','window','getComputedStyle',paneHelperCode)(module,module.exports,
+  {innerHeight:800,scrollTo:directScroll},computedStyle);
+ // The mounted page already holds this CommonJS export object. Supply the
+ // real helper with fixture layout globals, leaving the page's IPC realm alone.
+ Object.assign(env.load(paneHelperFile),module.exports);
+ return {events,pane,pinnedHeading,control,flushFrames(){while(env.frames.length)env.frames.shift()();}};
+}
 
 test('4eb8be49: saved workflow evidence retains order and exposes actions only for recognized run and setup records',()=>checkGenerated(({integer,pick,index})=>{
  const actions=new Map([['run','run'],['cluster-run','cluster'],['cluster-setup','setup']]);
@@ -77,25 +119,27 @@ for(const language of ['zh-CN','en']){
   const header=()=>fixtureTreeNodes(module('step')).find(n=>n.props?.className==='visual-step-header');
   const heading=(id='step')=>fixtureTreeNodes(module(id)).find(n=>n.props?.className==='visual-step-heading');
   const nodes=fixtureTreeNodes(header()),status=nodes.find(n=>n.props.className?.split(' ').includes('module-missing-action'));
+  const body=()=>fixtureTreeNodes(module('step')).find(n=>n.props?.className==='visual-step-body');
   const bodyId=heading().props['aria-controls'];
   assert.equal(heading().type,'button');assert.equal(heading().props.type,'button');assert.equal(heading().props['aria-expanded'],false);
-  assert.equal(fixtureTreeNodes(module('step')).find(n=>n.props?.className==='visual-step-body').props.id,bodyId);
+  assert.equal(body().props.id,bodyId);
   assert.equal(status.props['aria-label'].split(' · ')[0],language==='en'?(missing?'Locate missing module input':'Module parameters complete'):(missing?'定位模块缺项':'模块参数齐全'));
   assert.equal(nodes.find(n=>n.props.className==='flow-dot '+(missing?'missing':'ready')).props['aria-hidden'],'true');
   if(missing){
    assert.equal(status.type,'button');
-   const queries=[],fieldActions=[],control={focus:value=>fieldActions.push(['focus',value])};
-   const fieldElement={parentElement:null,querySelector:selector=>{
-    assert.equal(selector,'.aml-field-control :is(input,textarea,select,button):enabled');return control;
-   },scrollIntoView:value=>fieldActions.push(['scroll',value])};
-   h.id('agent-task-page').props.ref.current={getClientRects:()=>[{}],querySelector(selector){queries.push(selector);return {querySelector(key){queries.push(key);return fieldElement;}};}};
-   h.find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});await h.flush();
-   status.props.onClick();await h.flush();while(env.frames.length)env.frames.shift()();
-   assert.deepEqual(queries,['[data-task-step="step"] .visual-step-body','[data-field="temperature"]']);
+   const {events,pane,pinnedHeading,control,flushFrames}=locateInPane(env,h,body);
+   assert(control.getBoundingClientRect().top>pane.getBoundingClientRect().bottom);
+   const missingFilter=()=>h.find(n=>n.type==='input'&&n.props.type==='checkbox');
+   missingFilter().props.onChange({target:{checked:true}});await h.flush();
+   assert.equal(missingFilter().props.checked,true);
+   status.props.onClick();await h.flush();flushFrames();
    assert(fixtureTreeNodes(module('step')).some(n=>n.type?.name==='WorkflowInvocationEditor'&&n.props.invocation.id==='step'));
-   assert.deepEqual(fieldActions,[['scroll',{block:'center',behavior:'smooth'}],['focus',{preventScroll:true}]]);
+   assert.deepEqual(events,[['pane scroll','smooth'],['control focus',{preventScroll:true}]]);
+   const target=control.getBoundingClientRect(),viewport=pane.getBoundingClientRect();
+   assert.equal((target.top+target.bottom)/2,(viewport.top+pinnedHeading.offsetHeight+viewport.bottom)/2,
+    'center the control in the viewport below the pinned heading');
    assert.equal(heading('other').props['aria-expanded'],false);assert.equal(heading().props['aria-expanded'],true);
-   assert.equal(h.find(n=>n.type==='input'&&n.props.type==='checkbox').props.checked,false);
+   assert.equal(missingFilter().props.checked,false);
    heading().props.onClick();await h.flush();assert.equal(heading().props['aria-expanded'],false);
   }else{assert.equal(status.type,'span');assert.equal(status.props.onClick,undefined);assert.equal(status.props.tabIndex,undefined);}
   heading().props.onClick();await h.flush();assert.equal(heading().props['aria-expanded'],true);assert.equal(heading().props['aria-controls'],bodyId);

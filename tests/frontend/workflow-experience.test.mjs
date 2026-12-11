@@ -160,9 +160,15 @@ test('source-unavailable drafts retain stage input without borrowing the selecte
  const p=mountPage(env,missingSource,{projectSource:'other-fixture-ssh',onReconnect:()=>assert.fail('Must not switch sources')});
  await p.flush();
  const stage=()=>p.find(node=>node.type==='./TaskStageEditor').props;
- const workspace=()=>p.find(node=>node.type==='./WorkspacePanel').props;
+ const workspace=()=>p.nodes().find(node=>node.type==='./WorkspacePanel')?.props;
+ const details={open:true};
+ // This hook harness has no DOM: model membership of this outer disclosure only.
+ p.id('agent-task-page').props.ref.current={contains:node=>node===details};
+ const openWorkspace=async()=>{p.id('workflow-workspace-entry').props.onToggle({target:details,currentTarget:details});await p.flush();};
  assert.match(p.text(p.id('workflow-offline')),/缺少已核对的原作业服务/);
  assert.equal(stage().workerReady,false);
+ assert.equal(workspace(),undefined,'The selected SSH source is not a request to open project management');
+ await openWorkspace();
  assert.equal(workspace().projectSource,undefined);assert.equal(workspace().worker,false);
  assert(!p.nodes().some(node=>node.type==='button'&&p.text(node)==='重新连接'));
  const recovery=env.mount(build,stage());await recovery.flush();
@@ -174,6 +180,8 @@ test('source-unavailable drafts retain stage input without borrowing the selecte
  // A saved v2 project can still enter PR19's explicit recovery check without an old binding.
  p.props({task:{...missingSource,projectId:task.projectId},worker:false});
  await p.flush();
+ assert.equal(workspace(),undefined,'An old open panel must not follow the changed project');
+ await openWorkspace();
  assert.equal(workspace().projectSource,'other-fixture-ssh');
  assert.equal(stage().workerReady,false);
  assert.deepEqual(store.readSessionDraft(key).value,retained);

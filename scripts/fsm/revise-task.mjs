@@ -25,7 +25,7 @@ function reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskP
     can:'只读核对来源或关闭详情。标为待确认的输入或目标可向原会话草稿加入确认文字；只有可编辑的工具步骤提供依赖与组件编辑。',src:diagram('className="roadmap-detail-heading"')});
   dropCases((c,e)=>['流程图节点 / 查看流程图','收起计算流程图','展开计算流程图','点击节点','定位参数','在对话中确认','关闭节点详情'].includes(e.button)&&[task,roadmap,compact,node].includes(c.fromVariant));
   for(const [to,mode] of [[roadmap,'放大'],[compact,'紧凑']])link(task,to,'auto','显示计算流程图',
-    '打开已有节点的流程；按视口或上次选择显示'+mode+'视图。','图在模块列表上方；不编辑或执行。',diagramRoot);
+    '打开已有节点的流程；按视口或上次选择显示'+mode+'视图。','图在模块列表上方；绑定工具组时按指定标识和版本读取图依赖，不打开管理区、不编辑或执行。',diagramRoot,[page('toolGroups.read(groupId,groupVersion)')]);
   const size=diagram('data-testid="roadmap-size-toggle"'),resize=diagram('data-testid="roadmap-resize"');
   link(roadmap,compact,'input','收起计算流程图','当前图是放大视图。','减少图占用的高度，保留节点和组。',size);
   link(compact,roadmap,'input','展开计算流程图','当前图是紧凑视图。','放大同一张图。',size);
@@ -124,7 +124,7 @@ function reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskP
   link(group,group,'action','确认并保存所列字段','保存前的只读核对发现原草稿或所选字段已变化。',
     '完成 0 项，不尝试所列字段；核对后才可重新预览。',batchSave,[page('草稿已变化：已完成 0 项')]);
 
-  revise(task,{see:'流程图与模块列表共享两级调用参数。列表卡折叠时预览一级参数；选择图中工具或语义组后在图下展开。',
+  revise(task,{see:'流程图与模块列表共享两级调用参数。列表卡折叠时预览一级参数；选择图中工具或语义组后在图下展开。普通草稿不因项目来源或已绑定的工具组而读取管理区；可见流程图仍可读取绑定的准确组版本。',
     can:'编辑原字段、定位缺项或查看实际文件；复核是独立的可选操作，运行和历史核对各有入口。',src:page('className="workflow-modules"')});
   revise('work.task_inputs_needed',{see:'模块标出缺项或待确认事项；无法确认的输入来源不作推断。',
     can:'定位到实际字段，或展开步骤核对文件用途及参数。',src:page('function locateMissing(')});
@@ -164,16 +164,17 @@ function reviseInvocationViews({state,variant,revise,link,dropCases,anchor,taskP
     '点击关键参数 / 定位缺项 / 模块缺项','定位缺项 / 点关键参数','定位缺项 / 点推荐参数','推荐参数 / 定位模块缺项',
     '预览文件','完整路径','已手动修改',
   ].includes(e.button));
-  const locateField=page('function locateField('),locateMissing=page("onClick={()=>locateMissing()}>{t('定位缺项')"),fieldPreview=page('data-testid="module-field-preview"');
+  const locateField=page('function locateField('),findMissing=page('function locateMissing(');
+  const locateMissing=page('onClick={()=>locateMissing()}'),fieldPreview=page('onClick={()=>locateField(step.id,field.key)}');
   for(const from of [task,'work.task_inputs_needed']){
-    for(const [label,when,control] of [
-      ['点击一级参数预览','模块卡折叠，点击显示字段和值的预览条目。',fieldPreview],
-      ['定位模块缺项','模块标记待补充，选择该模块的缺项入口。',page("aria-label={t('定位模块缺项')")],
-      ['定位缺项','当前列表上方有缺项，点击「定位缺项」。',locateMissing],
-    ])for(const [to,tier] of [[first,'一级'],[second,'二级']])link(from,to,'nav',label,when+' 目标字段的实际控件在'+tier+'区。',
-      '定位模块与字段，按需展开二级参数；只读字段仍只读。',control,[locateField]);
-    link(from,from,'nav','定位缺项','没有可定位的字段，但流程仍有待确认事项。',
-      '展开并定位「待确认事项」，不替用户选择或填值。',locateMissing,[page('function locateRequirements(')]);
+    for(const [label,when,control,handlers] of [
+      ['点击一级参数预览','模块卡折叠，点击显示字段和值的预览条目。',fieldPreview,[locateField]],
+      ['定位模块缺项','模块标记待补充，选择该模块的缺项入口。',page('onClick={()=>locateMissing(step.id)}'),[findMissing,locateField]],
+      ['定位缺项','当前列表上方有缺项，点击「定位缺项」。',locateMissing,[findMissing,locateField]],
+    ])for(const [to,tier] of [[first,'一级'],[second,'二级']])link(from,to,'nav',label,when+' 当前页可在'+tier+'参数区定位目标字段。',
+      '展开模块卡，按需打开二级参数，只滚动工作区内容，标题栏和侧栏不动。聚焦可操作控件，无则聚焦字段；只读字段仍只读。定位不编辑、保存或执行。',control,handlers);
+    link(from,from,'nav','定位缺项','从列表上方发起定位，没有可定位的结构化字段，但流程仍有待确认事项。',
+      '展开「待确认事项」，仅在工作区内容中定位并聚焦其标题；不替用户选择、填值、保存或执行。',locateMissing,[findMissing,page('function locateRequirements(')]);
   }
   const file='work.task_file',previewFile=anchor(fieldForm,"aria-label={t('预览实际文件')"),fileRead=page('async function previewFile(');
   const filePanel=page('data-testid="task-input-preview"'),retryPreview=page('onClick={()=>void previewFile(filePreview.path)}');
@@ -292,10 +293,13 @@ export function reviseTask(graph) {
   link('work.run','work.run','action','核对原记录','本地提交仍待核对，当前是同一原记录和可连接的原服务。','只读原作业。仅确认仍未提交时恢复人工提交入口，须重新确认。',anchor(files.run,'function checkOriginalSubmission()'));
   const draft='chat.composer.draft', model='chat.composer.model', effort='chat.composer.effort',
     permission='chat.composer.approval', workspace='chat.composer.workspace',
-    latest='chat.history.latest', scrolled='chat.history.scrolled', directory='chat.history.directory',
+    latest='chat.history.latest', scrolled='chat.history.scrolled', directory='chat.history.directory', locating='chat.history.locating',
     message='chat.message.actions', selected='chat.message.selected';
+  const turnDirectory=marker=>anchor(files.directory,marker),outline=marker=>anchor(files.outline,marker);
+  const history=marker=>anchor(files.history,marker);
   revise('chat.options.open', {see:'服务商、账号、会话审批记录、上下文、回车行为及工具状态。',can:'按连接状态调整设置、查阅会话审批、导入会话或收起选项。'});
-  revise(latest,{see:'当前会话的正文、回合目录、来源及历史分页入口。',can:'查找正文、定位回合、加载历史或手动滚动阅读。',src:anchor(files.agent,'className="chat-scroll"')});
+  const chatScroll=agent('className="chat-scroll"');
+  revise(latest,{see:'当前会话的正文、回合目录、来源及历史分页入口。',can:'查找正文、定位回合、加载历史或手动滚动阅读。',src:chatScroll});
   revise(scrolled,{see:'当前页内的阅读位置；新内容抵达时仍可手动向上或向下滚动。',can:'在最新页滑到底部以恢复跟随；也可显式回到底部或从历史分页读回最新页。',src:agent('function observeScroll(')});
   link(scrolled,latest,'input','手动向下滚到底部','在最新一页，用户通过滚轮、卷动条或触控把正文滚到末尾附近。','恢复跟随最新消息，不需要点回到底部；不发送消息、不读取另一会话。',agent('function observeScroll('));
   dropCases((c,e)=>c.fromVariant==='chat.options.open'&&e.button==='恢复原作业服务');
@@ -326,7 +330,8 @@ export function reviseTask(graph) {
   revise(message,{label:'消息正文和附件',see:'当前会话可读的消息与附件。',can:'划选可见正文或预览附件。',src:src('selection',63)});
   state(message).mergeReason='消息正文与选区浮层共享同一段会话内容。';
   variant(message, selected, '已划选会话文字', '选区附近出现「添加到会话」。', '追加带引用符号的选区到草稿，或关闭。', src('selection',180));
-  variant(latest, directory,'浏览回合目录','纵向回合标记、当前位置和键盘焦点。','移动焦点、跳转到所选回合。',src('directory',119));
+  const directoryControl=turnDirectory('data-testid="conversation-turn-directory"');
+  variant(latest, directory,'浏览回合目录','纵向回合标记、当前位置和键盘焦点。','用方向键或 Home / End 浏览标记，按 Enter 或空格定位所选回合。',directoryControl);
   variant(model,model,'模型选择菜单','输入框底部模型按钮打开当前可用模型列表。','选择无强度模型或展开模型的推理等级。',src('model',249));
   variant(model,effort,'模型推理等级菜单','宽窗口并列显示等级；空间不足时用带返回入口的等级菜单。','选择等级或返回模型列表。',src('model',284));
   variant(permission,permission,'选择当前会话操作审批','工具栏弹出手动审批、自动审批和完全权限选项。','选择模式、进一步选择 SSH 工作区或退出。',src('approval',96));
@@ -352,10 +357,34 @@ export function reviseTask(graph) {
   link(message,selected,'input','划选消息文字','可见的选区在当前消息正文中','在选区附近显示追加入口。',src('selection',63));
   link(selected,draft,'action','添加到会话','选区、会话和草稿仍匹配','将选中段落作为引用追加，焦点移至草稿。',src('agent',403));
   link(selected,message,'close','Escape','选区浮层已打开','隐藏浮层，草稿保持现状。',src('selection',98));
-  link(latest,directory,'nav','聚焦对话目录','目录包含可读回合','方向键移动到不同回合标记。',src('directory',94));
-  link(directory,directory,'input','方向键 / Home / End','焦点在回合标记上','移动标记焦点；正文保持阅读位置。',src('directory',94));
-  link(directory,scrolled,'nav','定位当前页回合','用户激活目录条目且消息已加载','滚到当前页内的该轮正文。',src('outline',80));
-  link(directory,'chat.history.locating','nav','定位未加载的回合','用户激活未加载的回合','读取目标页并定位。',src('outline',91));
+  const directoryEntry=turnDirectory('data-testid="conversation-turn-directory-entry"');
+  const moveDirectory=turnDirectory('function move(');
+  const jump=outline('function jump('),locateTurn=outline('onLocate(entry.turnId)');
+  const readAnchor=agent("void loadHistoryPage('locate',");
+  link(latest,directory,'nav','聚焦对话目录','目录包含可读回合','焦点进入回合标记；不跳转正文。',directoryEntry,[directoryControl]);
+  link(directory,directory,'input','方向键 / Home / End','焦点在回合标记上','只移到相应目录标记，必要时滚动目录；正文保持读位。',moveDirectory,[directoryControl]);
+  link(directory,scrolled,'nav','定位当前页回合','用户激活目录条目且回合已在当前页。',
+    '只在 .chat-scroll 内定位并标记该回合，保持该处读位；键盘焦点不移入正文。',jump,[directoryEntry,chatScroll]);
+  link(directory,locating,'nav','定位未加载的回合','用户激活当前会话中尚未加载、有已保存标识的回合。',
+    '先读取目标页，等目标渲染后定位；键盘焦点不移入正文。',locateTurn,[directoryEntry,agent('onLocate={turnId=>'),readAnchor]);
+  const localHistoryHandler=agent('function openHistoryLocation('),historySelection=app('async function openHistoryLocation(');
+  const historyTarget=state(locating).id,searchResults='chat.history.searchResults';
+  const historyCases=(from,to,kind,button)=>state(from).edges
+    .find(e=>e.to===historyTarget&&e.kind===kind&&e.button===button).cases.filter(c=>c.fromVariant===from&&c.toVariant===to);
+  for(const entry of historyCases(latest,locating,'nav','返回来源'))Object.assign(entry,{
+    gain:'必要时先选择来源会话；按保存的消息锚点请求定位，未加载时先读目标页。',
+    src:history('className="text-button chat-original-source"'),otherSources:[localHistoryHandler,historySelection,readAnchor],
+  });
+  for(const entry of historyCases(searchResults,locating,'nav','打开命中片段'))Object.assign(entry,{
+    gain:'按选中的消息锚点发起定位；跨会话时先选择所属会话，未加载时读取目标页。定位未完成前不视为成功。',
+    src:history('onClick={()=>onOpen(anchor)}'),otherSources:[localHistoryHandler,historySelection,readAnchor],
+  });
+  for(const entry of historyCases(locating,scrolled,'auto','定位读取并渲染'))Object.assign(entry,{
+    when:'请求仍属于当前会话，目标回合或指定消息已渲染且存在。',
+    gain:'如目标在折叠的工具组内则展开；只在 .chat-scroll 内定位，标记目标并保留读位。不发送消息或重跑。',
+    src:agent("row.setAttribute('data-located','true')"),
+    otherSources:[agent('historyJump.conversationId!==historyConversationId)return;'),agent('if(!current()||operation!==historyOperation.current)return;'),agent('saveReadingPosition();setHistoryJump(undefined)'),chatScroll],
+  });
   link('chat.history.navError','chat.history.paging','action','重试读取最新记录','之前返回最新记录失败、会话匹配','沿原会话再次读取最新页。',src('agent',1304));
   for (const from of ['chat.history.find','chat.history.searchResults','chat.history.searchError','chat.history.searching']) {
     link(from,latest,'close','Escape','当前打开会话内查找，且不处于输入法组合','关闭查找并将焦点还给查找按钮。',anchor(files.history,"event.key==='Escape'"));
@@ -446,9 +475,14 @@ export function reviseTask(graph) {
   }
   for (const [oldLabel,newLabel,marker] of [['按流程图执行','执行整张流程图','<RoadmapExecutionPanel '],['本地人工复核 · 不发送模型','人工核对输入（不发给模型）','data-testid="open-local-review"'],['复核','让 Agent 复核','data-testid="review-workflow"'],['配置部署','配置当前任务运行','data-testid="open-deployment"'],['执行','执行当前任务','data-testid="execute-workflow"']]) rename('work.task',oldLabel,newLabel,anchor(files.task,marker));
   rename('work.local_receipt','配置部署','配置当前任务运行',anchor(files.task,'data-testid="open-deployment"'));
-  for(const [label,marker] of [['复核输入','data-testid="workflow-review-entry"'],['部署与运行','data-testid="workflow-run-entry"'],['工作区与工具组','data-testid="workflow-workspace-entry"']]){
+  for(const [label,marker] of [['复核输入','data-testid="workflow-review-entry"'],['部署与运行','data-testid="workflow-run-entry"']]){
     link('work.task','work.task','input',label,'当前流程提供对应的次级入口。','在参数卡之外按需展开或收起，不准备或运行计算。',anchor(files.task,marker));
   }
+  const workspaceEntry=anchor(files.task,'data-testid="workflow-workspace-entry"');
+  link('work.task','work.workspace','input','工作区与工具组','在当前流程草稿中手动展开该入口。',
+    '按原来源和连接状态读取项目状态及工作区列表；可在这里核对项目恢复，不自动改绑、导入或派发。',workspaceEntry,[anchor(files.task,'<WorkspacePanel ')]);
+  link('work.workspace','work.task','close','工作区与工具组','收起已打开的入口。',
+    '停止管理区读取，保留草稿。切页再返回不会仅因先前展开而重新读取。',workspaceEntry);
   rename('work.deploy','保存部署','仅保存运行设置',src('deploy',174));
   rename('work.deploy','准备提交草稿','准备输入快照',src('deploy',189));
   const save=state('work.deploy').edges.find(e=>e.button==='仅保存运行设置');
@@ -490,17 +524,20 @@ export function reviseTask(graph) {
     }
   }
   const filter='app.runs.status', planning='app.runs.planning';
+  const planningSummary=anchor(files.jobs,'id="planning-overview"');
   variant('app.runs',filter,'运行记录 · 已选状态筛选','状态卡片已选中，列表及计数应用全部筛选。','再次点击同一卡片可仅清除此状态，其他筛选不变。',src('jobs',48));
-  variant('app.runs',planning,'规划中的计算流程','规划列表展开，焦点在标题。','可收起或打开对应的流程会话。',src('jobs',49));
+  variant('app.runs',planning,'规划中的计算流程','规划列表展开；从计数卡定位时，焦点在列表标题。','可收起或打开对应的流程会话。',planningSummary);
   for(const button of ['运行中','排队中','待核对']) {
     link('app.runs',filter,'input',button,'状态卡片尚未选中','选中该状态，保留搜索和其他筛选。',src('jobs',48));
     link(filter,'app.runs','input',button,'再次激活已选中的状态卡片','仅清除状态筛选。',src('jobs',48));
     link(filter,filter,'input',button,'选择另一状态卡片','切换状态，保留其余条件。',src('jobs',48));
   }
   dropCases((c,e)=>c.fromVariant==='app.runs'&&['正在规划','规划中的计算流程卡片'].includes(e.button));
-  link('app.runs',planning,'nav','正在规划','规划计数卡可见','展开规划列表，将焦点移到其标题。',src('jobs',38));
-  link(planning,'app.runs','close','规划中的计算流程','规划标题已展开','收起列表并保留焦点。',src('jobs',49));
-  link(planning,'chat.select.existing','nav','规划中的计算流程卡片','所选任务有关联会话','选择对应会话。',src('jobs',49));
+  link('app.runs',planning,'nav','正在规划','规划计数卡可见。',
+    '展开规划列表，只在工作区内容中定位到列表标题并聚焦。不会自动打开流程或执行。',
+    anchor(files.jobs,'showPlanning(event.currentTarget)'),[anchor(files.jobs,'function showPlanning('),planningSummary]);
+  link(planning,'app.runs','close','规划中的计算流程','规划标题已展开','收起列表并保留焦点。',planningSummary);
+  link(planning,'chat.select.existing','nav','规划中的计算流程卡片','所选任务有关联会话','选择对应会话。',anchor(files.jobs,'onClick={()=>conversation&&onConversation(conversation)}'));
   link('app.runs','app.runs','input','作业服务','已登记的可选服务非空','选择要读取记录的服务。',src('jobs',40));
   for (const edge of state('app.runs').edges.filter(edge => edge.button === '返回会话')) {
     for (const entry of edge.cases.filter(entry => entry.fromVariant === 'app.runs')) {
