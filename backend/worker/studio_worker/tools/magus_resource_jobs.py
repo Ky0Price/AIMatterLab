@@ -102,9 +102,96 @@ def input_roots(service, project):
     return [*project['policy']['input_roots'], service.root / 'projects' / project['id'] / 'inputs']
 
 
+AUTHOR_LIMIT = 256 * 1024
+
+
+def check_project_input(service, workspace, project, source):
+    scoped = project.get('conversation_scope') or {}
+    if not scoped:
+        return
+    from studio_worker.workspace import resource_workspace
+    from .resource_tools import check_conversation_input
+    chat = scoped['conversation']
+    receipt = resource_workspace.session(service, {**chat, 'resource_id':workspace['resource_id']})
+    # A project-owned input need not create a conversation working directory.
+    current_dir = Path(receipt['path']) if receipt and receipt['workspace_id']==workspace['id'] else None
+    if source.is_relative_to(Path(workspace['root'])/'workfile') and current_dir is None:
+        raise PermissionError('Select an input from the current conversation workspace')
+    check_conversation_input(service, workspace, project, scoped, chat, current_dir, source)
+
+
+def _template_name(name):
+    import re
+    return len(name) <= 240 and re.fullmatch(r'(?:INCAR|KPOINTS|INPUT|pw\.(?:scf|relax)|in\.(?:scf|relax)|goption\.(?:scf|relax)|gpot|[A-Za-z0-9][A-Za-z0-9_.+-]*\.(?:ya?ml|ini|param|fdf|json|mdp))', name, re.I) and not re.search(r'(?:^|[._-])(?:secrets?|credentials?|passwords?|tokens?|private[-_]?keys?|api[-_]?keys?)(?:[._-]|$)', name, re.I)
+
+
+def read_template(service, data):
+    return read_yaml(service, data, template=True)
+
+
+def read_yaml(service, data, *, template=False):
+    fields(data, ('resource_id','workspace_id','project_id','conversation_owner','path'))
+    workspace = verified_workspace(service, data['resource_id'], data['workspace_id'])
+    project = service.store.get('project', data['project_id'])
+    scope = project.get('conversation_scope') or {}
+    if scope and (scope.get('owner') != data['conversation_owner'] or scope.get('workspaceId') != workspace['id']):
+        raise PermissionError('Use the current MAGUS project and workspace')
+    from .archive_guard import assert_guidance_read, guard_path_before_resolve
+    raw = absolute_path(data['path'])
+    guard_path_before_resolve(service, raw)
+    source = contained(raw, input_roots(service, project))
+    assert_guidance_read(service, source)
+    recognized = _template_name(raw.name) and _template_name(source.name) if template else source.suffix.lower() in ('.yaml','.yml')
+    if not recognized or not source.is_file():
+        raise ValueError('Choose a supported regular text template' if template else 'Choose a regular YAML file')
+    check_project_input(service, workspace, project, source)
+    from studio_worker.infrastructure.util import stable_file_snapshot
+    info, body = stable_file_snapshot(source, byte_range=(0, AUTHOR_LIMIT+1), max_bytes=AUTHOR_LIMIT)
+    text = body.decode('utf-8')
+    if info['size'] != len(body) or '\x00' in text or template and any(ord(char) < 32 and char not in '\r\n\t' or ord(char) == 127 for char in text):
+        raise ValueError('Choose UTF-8 text up to 256 KiB')
+    return {'text':text}
+
+
+def authored_files(service, project, data, ports):
+    if 'authored_files' not in data:
+        return {}
+    from hashlib import sha256
+    from studio_worker.workspace.workspace_io import write_input
+    # The service interpreter need not include MAGUS or PyYAML. Scientific
+    # parsing belongs to the registered engine, not to the job-service Python.
+    contents = fields(data['authored_files'], ('config.yaml',), ('inputFold/EMT/emt.yaml', 'native-models.yaml'))
+    if not set(contents) <= {name for name,_ in ports.values()}:
+        raise ValueError('Select a recipe that accepts these MAGUS inputs')
+    for name, text in contents.items():
+        if not isinstance(text,str) or '\x00' in text or not 0<len(text.encode('utf-8'))<=AUTHOR_LIMIT:
+            raise ValueError('Use UTF-8 YAML up to 256 KiB')
+        if name != 'config.yaml' and text != '{}\n':
+            raise ValueError('Built-in MAGUS auxiliary templates must be empty')
+        if not text.strip():
+            raise ValueError('Supply the reviewed MAGUS YAML')
+    result = {}
+    for name, text in contents.items():
+        digest = sha256(text.encode('utf-8')).hexdigest()
+        result[name] = write_input(service, {'project_id':project['id'],'name':f'magus-authoring/{digest}/{name}','content':text})['path']
+    return result
+
+
+def native_inline_ports(function, ports, bindings):
+    from .magus_native_plan import filenames
+    if not isinstance(bindings, dict):
+        raise ValueError('Bind native inputs as a mapping of project filenames')
+    base_names={name for name,_ in ports.values()}
+    extras=set(bindings)-ports.keys()
+    filenames(function,base_names|extras)
+    if extras & base_names:
+        raise ValueError('Use the registered port for each base MAGUS input')
+    return {**ports,**{name:(name,'data') for name in extras}}
+
+
 def prepare(service, data):
     fields(data, ('resource_id', 'workspace_id', 'activation_id', 'request_id', 'project_id', 'cluster_id',
-                  'environment_id', 'inputs', 'parameters', 'resources', 'max_seconds', 'name'), ('input_manifest','conversation_owner'))
+                  'environment_id', 'inputs', 'parameters', 'resources', 'max_seconds', 'name'), ('input_manifest','conversation_owner','authored_files'))
     workspace = verified_workspace(service, data['resource_id'], data['workspace_id'])
     work = checked_folder(Path(workspace['root']), 'workfile')
     request_id = match(data['request_id'], REQUEST_ID, 'Use a stable scientific run request ID')
@@ -226,6 +313,10 @@ def prepare(service, data):
         import json
         p=json.loads(tool['argv'][-1]);checked=native.operation(native_op[0],p)
         if checked['device']!=native_op[1] or tool['argv'][1:5]!=[str(Path(__file__).with_name(native.DRIVER).resolve()),'queue',*native_op]:raise ValueError('Native operation differs from this project activation')
+    if 'authored_files' in data and 'input_manifest' in data:
+        raise ValueError('Choose a project manifest or the edited YAML, not both')
+    if 'authored_files' in data and not active['manifest']['id'].startswith(('magus-generate','magus-search','magus-calculate','magus-native-search','magus-native-calculate')):
+        raise ValueError('Select a MAGUS generation, search, or calculation recipe for edited YAML')
     roots, inputs, remaining = input_roots(service, project), {}, TRANSFER_TOTAL
     # A scoped project may list an authorized external file, but not another chat's private work directory.
     scoped = project.get('conversation_scope') or {}
@@ -269,9 +360,16 @@ def prepare(service, data):
             ports = {name:(name, 'data') for name in mapped}
         files = {port: mapped[name] for port, (name, _) in ports.items()}
     else:
-        files = fields(data['inputs'], tuple(ports))
+        authored = data.get('authored_files', {})
+        if not isinstance(authored,dict):
+            raise ValueError('Supply the reviewed MAGUS YAML')
+        if native_op:
+            ports=native_inline_ports(native_op[0],ports,data['inputs'])
+        files = fields(data['inputs'], tuple(port for port,(name,_) in ports.items() if name not in authored))
     seed_budget=seeds.LIMIT if staged_search else 0
     for port, (name, _) in ports.items():
+        if port not in files:
+            continue
         path = contained(absolute_path(files[port]), roots)
         check_source(path)
         if not path.is_file():
@@ -281,6 +379,10 @@ def prepare(service, data):
         if is_seed:seed_budget-=snap['size']
         inputs[name] = snap
         remaining -= snap['size']
+    for name, source in authored_files(service, project, data, ports).items():
+        snap=file_receipt(Path(source),remaining)
+        inputs[name]=snap
+        remaining-=snap['size']
     base = checked_folder(work, '.aimatterlab-jobs', create=True)
     root = checked_folder(base, fingerprint([project['id'], workspace['id']]), create=True)
     owner = {'kind': 'magus-job', 'resource_id': data['resource_id'], 'workspace_id': workspace['id'], 'activation_id': active['id']}
@@ -337,6 +439,8 @@ def access(service, data):
         return resume(service, run, workspace)
     if data['action'] == 'cancel':
         return clusters.cancel(run_id, require_known=True)
+    if data['action'] == 'validate':
+        return clusters.validate(run_id)
     actions = {'read': clusters.run, 'submit': clusters.submit, 'status': clusters.poll, 'collect': clusters.collect}
     if data['action'] not in actions:
         raise ValueError('Unknown scientific job operation')

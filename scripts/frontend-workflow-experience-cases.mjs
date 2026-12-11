@@ -183,7 +183,70 @@ export async function frontendWorkflowExperienceCases({check,out}){
   assert.match(await modules.locator('.workflow-requirements[open]').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
  });
-  await check('workflow-experience-magus-directory-and-drafts',async page=>{
+  for(const existing of [false,true])await check('workflow-experience-magus-agent-'+(existing?'existing':'new'),async page=>{
+    await page.evaluate(existing=>{
+     const original=window.studio.invoke;
+     const chat={id:'codex:fixture-thread',provider:'codex',threadId:'fixture-thread',name:'Existing MAGUS test',projectId:null,taskId:null,updatedAt:1};
+     if(existing){localStorage.setItem('studio.conversation',chat.id);window.__test.conversation=chat;}
+     window.studio.invoke=async(method,data)=>{
+      if(existing&&method==='conversation.list')return [chat];
+      if(existing&&method==='conversation.select'&&data.id===chat.id)return chat;
+      if(method==='agent.rpc'&&['thread/read','thread/resume'].includes(data.method))return {thread:{id:'fixture-thread',turns:[]}};
+       if(method==='file.magusTemplate')return {text:'ENCUT = 520\nEDIFF = 1E-6\n'};
+       if(method==='agent.attachments.import'){window.__test.magusAttachment=data;return data.files.map(file=>({id:'65ce849c-3624-4d00-86d1-32fc0efb3c41',name:file.name,kind:'text',mimeType:file.mimeType,size:file.size}));}
+      return original(method,data);
+     };
+     return window.renderTest('App');
+    },existing);
+    const connect=page.getByTestId('agent-connect');
+    if(!existing)await connect.click();
+    await page.getByTestId('open-tool-magus').click();await page.getByTestId('magus-template-magus.calculate').click();
+    await page.getByTestId('magus-agent-prepare').locator(':scope > summary').click();
+    await page.getByLabel('能量计算方法（MainCalculator）',{exact:true}).selectOption('vasp');
+     await page.getByRole('button',{name:'编辑模板 inputFold/VASP/INCAR',exact:true}).click();
+     await page.getByTestId('magus-template-read-local').click();
+     await page.getByTestId('magus-template-text-editor').locator('.view-lines').getByText(/ENCUT/).waitFor();
+     await page.getByTestId('magus-template-save-draft').click();
+     await page.getByLabel('描述你的需求',{exact:true}).fill('为铝结构核对 VASP 单点计算和模板。');
+    if(existing){
+      const originalDraft='需要保留的未发送草稿';
+      await page.getByTestId('navigate-home').click();
+      const liveComposer=page.locator('.composer textarea');
+      await liveComposer.fill(originalDraft);
+      const reopen=async()=>{await page.getByTestId('open-tool-magus').click();const prepare=page.getByTestId('magus-agent-prepare');if(!await prepare.evaluate(e=>e.open))await prepare.locator(':scope > summary').click();};
+      await reopen();await page.getByTestId('magus-agent-send').click();
+      await page.getByTestId('agent-prompt-cancel').click();
+      assert.equal(await liveComposer.inputValue(),originalDraft);
+      assert.equal(await page.evaluate(()=>window.__test.magusAttachment),undefined);
+      await page.getByTestId('navigate-home').click();await reopen();
+      await page.getByTestId('magus-agent-send').click();await page.getByTestId('agent-prompt-append').click();
+     }else await page.getByTestId('magus-agent-send').click();
+    const composer=page.locator('.composer textarea');await composer.waitFor();
+    await page.waitForFunction(()=>document.querySelector('.composer textarea')?.value.includes('magus-draft:'));
+    const prompt=await composer.inputValue(),token=prompt.match(/magus-draft:([\da-f-]{36})/)?.[1];assert(token);
+     const attached=await page.evaluate(()=>window.__test.magusAttachment);
+     assert.equal(attached.threadId,existing?'fixture-thread':null);
+     const reviewed=JSON.parse(attached.files[0].text);
+     assert.deepEqual(reviewed.map(file=>file.name),['config.yaml','inputFold/VASP/INCAR']);
+     assert.match(reviewed[1].text,/ENCUT = 520/);
+     assert.match(prompt,/inputFold\/VASP\/KPOINTS/);
+    assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').length),0);
+    await page.getByRole('button',{name:'发送',exact:true}).click();
+    await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
+    assert.deepEqual(await page.evaluate(()=>window.__test.calls.find(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').data.params.studioAttachments),['65ce849c-3624-4d00-86d1-32fc0efb3c41']);
+     await page.evaluate(token=>{
+     const params={threadId:'fixture-thread',turnId:'fixture-turn',itemId:'magus-fixture'};
+     for(const f of window.__test.events){
+      f({provider:'codex',method:'item/agentMessage/delta',params:{...params,delta:'```yaml magus-draft:'+token+'\nMainCalculator: {calculator: emt}\n```'}});
+      f({provider:'codex',method:'turn/completed',params:{threadId:params.threadId,turn:{id:params.turnId,status:'completed'}}});
+     }
+    },token);
+    await page.getByTestId('magus-adopt-agent-yaml').press('Enter');
+     await page.getByRole('dialog').getByRole('button',{name:'在 MAGUS 编辑器中打开',exact:true}).click();
+    await page.getByTestId('magus-yaml-editor').getByText('calculator',{exact:true}).waitFor();
+    assert(!await page.evaluate(()=>window.__test.calls.some(c=>['task.execute','tools.resource.magusDraft','tools.resource.magusJob'].includes(c.method))));
+   });
+   await check('workflow-experience-magus-directory-and-drafts',async page=>{
    await page.evaluate(()=>window.renderTest('App'));
    const home=page.getByTestId('navigate-home'),entry=page.getByTestId('open-tool-magus');
    await entry.click();
@@ -195,10 +258,11 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await workflow.waitFor();await snapshot(page,'magus-tool-page');
    assert.equal(await actions.getByRole('button').count(),3);
    const op=id=>actions.getByTestId('magus-template-magus.'+id);
+    const openLegacy=async id=>{await op(id).click();const legacy=page.getByTestId('magus-legacy-templates');if(!await legacy.evaluate(el=>el.open))await legacy.locator(':scope > summary').click();};
    const json=async()=>JSON.parse(await editor.locator('.json-input').inputValue());
-   await op('generate').click();assert.equal((await json()).engine,'magus.generate');
+   await openLegacy('generate');assert.equal((await json()).engine,'magus.generate');
    assert.equal(await page.getByTestId('magus-calculator').count(),0);
-   await op('calculate').click();
+   await openLegacy('calculate');
    const calculator=page.getByTestId('magus-calculator'),load=page.getByTestId('magus-load-preset');
    assert.equal(await load.isDisabled(),true);
    await calculator.selectOption('dftb');await load.click();
@@ -207,8 +271,8 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await editor.getByLabel('inputFold/TB/C-H.skf',{exact:true}).fill('/project/C-H.skf');
    assert.equal((await json()).inputs['inputFold/TB/C-H.skf'],'/project/C-H.skf');
    assert.equal(await editor.locator('.json-input').isVisible(),false);
-   await op('generate').click();await op('calculate').click();assert.equal((await json()).inputs['inputFold/TB/C-H.skf'],'/project/C-H.skf');
-   await op('search').click();assert.equal(await calculator.locator('option[value="dftb"]').count(),0);
+   await openLegacy('generate');await openLegacy('calculate');assert.equal((await json()).inputs['inputFold/TB/C-H.skf'],'/project/C-H.skf');
+   await openLegacy('search');assert.equal(await calculator.locator('option[value="dftb"]').count(),0);
    await calculator.selectOption('qe-training-relax');await load.click();
    assert.deepEqual((await json()).parameters,{use_ml:true,train_nep:true});
    assert.deepEqual(Object.keys((await json()).inputs).sort(),['config.yaml','inputFold/ML/train.xyz','inputFold/QE/pw.relax','inputFold/QE/pw.scf','inputFold/QE/species.UPF']);

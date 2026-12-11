@@ -4,7 +4,17 @@ function harness(config){
  const receipt={schema_version:1,status:'running',version:config.version,scope:'Source Electron production UI, real preload and isolated fresh profile; no connection, provider or science',checks:[],network:[],errors:[]};
  const {save,finish,watch,evaluate,until,record,renderer}=nativeOfflineLifecycle({app,session,process,fs,assert,createHash},config,receipt,{timeout:'Offline MAGUS check timed out',network:'External traffic refused',window:'Unexpected window'});
  for(const [key,value] of Object.entries({appData:config.appData,userData:config.profile,sessionData:config.sessionData})){assert(!fs.existsSync(value));fs.mkdirSync(value);app.setPath(key,value);}
- let actionCount=0;const register=ipcMain.handle.bind(ipcMain);ipcMain.handle=(name,fn)=>register(name,async(...args)=>{
+ const fixturePath=config.receipt.replace(/receipt\.json$/,'authoring-input.yaml');
+  const fixtureYaml='# preserved header\r\nstructureType: bulk\r\nformulaType: fix\r\nsymbols: [Al]\r\nformula: [1]\r\nPlugin: {value: 012}\r\n';
+  fs.writeFileSync(fixturePath,fixtureYaml);
+  let pickerCount=0;
+  const examplesPath=process.env.MAGUS_EXAMPLES_CHECKOUT;
+   let folderCount=0;
+   const templateFixture=config.receipt.replace(/receipt\.json$/,'mace_setting.yaml');
+   const templateSource='device: cpu\r\n# isolated template file\r\n';fs.writeFileSync(templateFixture,templateSource);
+   dialog.showOpenDialog=async(_window,options)=>{if(options.properties.includes('openDirectory')){folderCount++;return examplesPath?{canceled:false,filePaths:[examplesPath]}:{canceled:true,filePaths:[]};}if(options.title==='mace_setting.yaml')return {canceled:false,filePaths:[templateFixture]};pickerCount++;return {canceled:false,filePaths:[fixturePath]};};
+  let actionCount=0,reviewPacket;const register=ipcMain.handle.bind(ipcMain);ipcMain.handle=(name,fn)=>register(name,async(...args)=>{
+   if(name==='studio:agent.attachments.import')reviewPacket=args[1];
   if(/(?:magusDraft|magusJob|magusResults|worker\.connect|agent\.connect|agent\.rpc|resource\.activate|resource\.plan|sshService\.connect|sshConnection\.open)$/.test(name)){actionCount++;throw Error('Unexpected online operation: '+name);}
   return fn(...args);
  });
@@ -20,7 +30,8 @@ function harness(config){
   const visible=selector=>evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node?.checkVisibility({visibilityProperty:true}))return false;for(let parent=node.parentElement;parent;parent=parent.parentElement){if(parent.matches('details:not([open])')&&!parent.querySelector(':scope > summary')?.contains(node))return false;}return true;})()`);
   const options=id=>evaluate(`Array.from(document.querySelector(${JSON.stringify(byId(id))}).options,o=>o.value).filter(Boolean)`);
   const editor=byId('magus-template-editor'),json=()=>evaluate(`document.querySelector('${editor} textarea.json-input')?.value`);
-  const operation=id=>click(byId('magus-template-magus.'+id));
+  const operation=async id=>{await click(byId('magus-template-magus.'+id));await until(id+' authoring',()=>visible(byId('magus-authoring')));};
+   const legacy=async id=>{await operation(id);if(!await evaluate(`document.querySelector('${byId('magus-legacy-templates')}').open`))await toggle('magus-legacy-templates');};
   const output=name=>config.receipt.replace(/receipt\.json$/,name);
   await until('first-run guide',()=>visible(byId('setup-assistant')));
   const guide=byId('setup-assistant');
@@ -39,9 +50,113 @@ function harness(config){
    record('Three standalone operations are visible and callable; the combined workflow is separate',{renderer:renderer(window)});
   assert.equal(await evaluate(`document.querySelectorAll('[data-testid="magus-draft-actions"] button').length`),3);
   assert.equal(await visible(byId('magus-calculator')),false);
-  await operation('generate');assert.equal(JSON.parse(await json()).engine,'magus.generate');
+  await legacy('generate');assert.equal(JSON.parse(await json()).engine,'magus.generate');
    const fill=(selector,value)=>evaluate(`(()=>{const field=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(field.constructor.prototype,'value').set.call(field,${JSON.stringify(value)});field.dispatchEvent(new InputEvent('input',{bubbles:true,data:${JSON.stringify(value)}}));})()`);
    const configInput=editor+' input[aria-label="config.yaml"]';
+   const author=byId('magus-authoring'),field=(label,tag='input')=>evaluate(`(()=>{const a=document.querySelector('${author}');const l=[...a.querySelectorAll('label[for]')].find(e=>e.textContent.trim()===${JSON.stringify(label)});return l?.control?.tagName.toLowerCase()===${JSON.stringify(tag)}&&l.htmlFor?${JSON.stringify(tag)}+'[id='+JSON.stringify(l.htmlFor)+']':null;})()`);
+   const select=async(label,value)=>{const target=await field(label,'select');assert(target,label);await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(target)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);};
+   const named=async(label,value)=>{const target=await field(label);assert(target,label);await fill(target,value);};
+   const yamlPage=byId('magus-yaml-editor'),yaml=()=>evaluate(`document.querySelector('${yamlPage} .view-lines')?.textContent?.replace(/\\u00a0/g,' ')`);
+   async function preview(fragment){await click(byId('magus-yaml-preview'));try{await until('YAML content '+fragment,async()=>(await yaml())?.includes(fragment));}catch(error){const actual=await yaml();throw Error(`${error.message}; rendered YAML: ${actual}`);}}
+   await click(byId('magus-add-element'));await named('元素 1 (symbols)','Al');await named('每个晶胞最小原子数 (min_n_atoms)','4');await named('每个晶胞最大原子数 (max_n_atoms)','8');
+   await select('组成类型 (formulaType)','var');await click(byId('magus-add-element'));await named('元素 2 (symbols)','Cu');await click(byId('magus-add-formula-unit'));
+   await named('Cu · 单元 2 (formula)','1');await preview('formulaType: var');
+   await evaluate(`document.querySelector('${yamlPage} .monaco-editor textarea, ${yamlPage} .native-edit-context')?.focus()`);
+   const debug=window.webContents.debugger;debug.attach('1.3');
+   try{
+    await debug.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35,modifiers:2});
+    await debug.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'End',code:'End',windowsVirtualKeyCode:35,modifiers:2});
+    await debug.sendCommand('Input.insertText',{text:'\n# preserve manually edited text\nextra: true\n'});
+    await until('manual editor text',async()=>(await yaml())?.includes('extra: true'));
+    const key=async (letter)=>{for(const type of ['rawKeyDown','keyUp'])await debug.sendCommand('Input.dispatchKeyEvent',{type,key:letter.toLowerCase(),code:'Key'+letter,windowsVirtualKeyCode:letter.charCodeAt(0),modifiers:2});};
+    await key('Z');await until('undo via Ctrl+Z',async()=>!(await yaml())?.includes('extra: true'));
+    await key('Y');await until('redo via Ctrl+Y',async()=>(await yaml())?.includes('extra: true'));
+   }finally{debug.detach();}
+   await click(byId('magus-yaml-save'));await named('每个晶胞最大原子数 (max_n_atoms)','12');await preview('extra: true');
+   assert((await yaml()).includes('max_n_atoms: 12'));await click(byId('magus-yaml-save'));
+   record('Generation creates variable composition and preserves manual YAML edits after form updates');
+   await operation('calculate');await named('待计算的结构文件（structures）','/fixture/frames.traj');await select('计算任务 (--mode)','relax');await select('能量计算方法（MainCalculator）','mace-noselect');
+   await preview('calculator: mace-noselect');await click(byId('magus-yaml-save'));assert.equal(await evaluate(`document.querySelector(${JSON.stringify(await field('计算任务 (--mode)','select'))}).value`),'relax');
+    assert(await field('inputFold/MACE/mace_setting.yaml'));
+    await click(byId('magus-add-chain-MainCalculator'));await select('阶段计算方法 2','mattersim-noselect');
+    await preview('calculator: [ mace-noselect, mattersim-noselect ]');await click(byId('magus-yaml-save'));
+    assert(await visible(byId('magus-stage-author-MainCalculator')));
+     const openTemplate='button[aria-label="编辑模板 inputFold/MACE/mace_setting.yaml"]';
+     await click(openTemplate);await click(byId('magus-template-read-local'));
+     const tpl=byId('magus-template-text-editor');const templateLoaded=()=>evaluate(`(()=>{const el=document.querySelector('${tpl}');const error=el?.querySelector('[role=alert]');if(error)throw new Error(error.textContent);return el?.querySelector('.view-lines')?.textContent?.replace(/\\u00a0/g,' ').includes('isolated template file');})()`);await until('picked template in editor',templateLoaded);
+     await evaluate(`document.querySelector('${tpl} .monaco-editor textarea, ${tpl} .native-edit-context')?.focus()`);
+     debug.attach('1.3');try{
+      for(const type of ['keyDown','keyUp'])await debug.sendCommand('Input.dispatchKeyEvent',{type,key:'End',code:'End',windowsVirtualKeyCode:35,modifiers:2});
+      await debug.sendCommand('Input.insertText',{text:'# edited in the stage editor'});
+     }finally{debug.detach();}
+     await until('edited stage template',()=>evaluate(`document.querySelector('${tpl} .view-lines')?.textContent?.replace(/\\u00a0/g,' ').includes('edited in the stage editor')`));
+     await click(byId('magus-template-save-draft'));assert.equal(fs.readFileSync(templateFixture,'utf8'),templateSource);
+     await click(openTemplate);await until('saved template reopens',templateLoaded);
+     await click(byId('magus-template-save-draft'));
+     await toggle('magus-agent-prepare');await toggle('magus-review-files');
+     assert(await evaluate(`document.querySelector('[data-testid="magus-review-files"]').textContent.includes('inputFold/MACE/mace_setting.yaml')`));
+     await click(byId('magus-agent-send'));
+     await until('review attachment staged to the composer',()=>!!reviewPacket);
+     const attachment=JSON.parse(reviewPacket.files[0].text);
+     assert.deepEqual(attachment.map(file=>file.name),['config.yaml','inputFold/MACE/mace_setting.yaml']);
+     assert.equal(attachment[1].text,templateSource+'# edited in the stage editor');
+     assert.equal(reviewPacket.threadId,null);
+     await until('visible review file in conversation',()=>evaluate(`document.body.textContent.includes('MAGUS-input-review.json')`));
+     await click(byId('navigate-home'));await click(byId('open-tool-magus'));
+     record('Stage-specific template and YAML enter the correct local composer as a reviewable attachment without sending or modifying the source');
+   record('Calculation prepares a structure file, explicit relaxation mode and calculator YAML');
+   await operation('search');await click(byId('magus-add-element'));await named('元素 1 (symbols)','Al');await named('搜索代数 (numGen)','3');await select('筛选目标 (Fitness)','Enthalpy');await select('能量计算方法（MainCalculator）','emt');await preview('numGen: 3');assert((await yaml()).includes('calculator: emt'));await click(byId('magus-yaml-save'));
+   const advanced='magus-author-advanced';if(!await evaluate(`document.querySelector('${byId(advanced)}').open`))await toggle(advanced);
+    const group=await field('允许的对称群 (spacegroup)');assert(group);
+    await evaluate(`document.querySelector(${JSON.stringify(group)}).focus()`);await fill(group,'1-230');
+    await evaluate(`document.querySelector(${JSON.stringify(group)}).blur()`);
+    await preview('spacegroup: 1-230');await click(byId('magus-yaml-save'));
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(await field('允许的对称群 (spacegroup)'))}).value`),'1-230');
+    await click(`${byId('magus-author-ml')} > button`);
+     const mlChooser=await field('机器学习方法（MLCalculator）','select');
+     assert.deepEqual(await evaluate(`Array.from(document.querySelector(${JSON.stringify(mlChooser)}).options,o=>o.value).filter(Boolean)`),['dp-otf','mace','mattersim','nep','mtp','mtp2','mtp-lammps']);
+     await select('机器学习方法（MLCalculator）','mattersim');
+    await preview('calculator: mattersim');assert((await yaml()).includes('MLCalculator:'));await click(byId('magus-yaml-save'));
+    record('Search exposes symmetry ranges, reference and active ML calculator inputs; YAML round-trips');
+   const importPanel='magus-yaml-import';
+   const approveImport=async()=>{
+    const confirmButton='[role="dialog"] button';
+    await until('replace draft confirmation',()=>evaluate(`Array.from(document.querySelectorAll('${confirmButton}')).some(b=>b.textContent.trim()==='打开新内容')`));
+    await evaluate(`Array.from(document.querySelectorAll('${confirmButton}')).find(b=>b.textContent.trim()==='打开新内容').click()`);
+   };
+   const showImport=async()=>{if(!await evaluate(`document.querySelector('${byId(importPanel)}').open`))await toggle(importPanel);};
+   if(examplesPath){
+     const examples='magus-load-author-example';await toggle(examples);
+     const searchExamples=await options('magus-example-choice');assert.equal(searchExamples.length,31);assert(searchExamples.includes('08--1-graphene/input.yaml')&&!searchExamples.includes('03--14-Al-EMT-VASP/input.yaml'));
+     await pick('magus-example-choice','08--1-graphene/input.yaml');await click(byId('magus-apply-example'));await approveImport();
+     await until('official layer YAML',async()=>(await yaml())?.includes('structureType: layer'));await click(byId('magus-yaml-save'));
+     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(await field('结构类型 (structureType)','select'))}).value`),'layer');
+     await operation('calculate');await toggle(examples);
+     assert.equal((await options('magus-example-choice')).length,5);
+     await pick('magus-example-choice','03--14-Al-EMT-VASP/input.yaml');await click(byId('magus-apply-example'));await approveImport();
+     await until('official multistage YAML',async()=>(await yaml())?.includes('preProcessing:'));await click(byId('magus-yaml-save'));
+     assert.equal(folderCount,1);
+     const second=`${byId('magus-stage-author-MainCalculator')} fieldset:nth-of-type(2) ${byId('magus-calculator-queue')}`;
+     await click(second+' > summary');
+     const stageMode=await evaluate(`document.querySelector(${JSON.stringify(second+' select')})?.value`);assert.equal(stageMode,'parallel');
+     const pre=second+' textarea';assert((await evaluate(`document.querySelector(${JSON.stringify(pre)})?.value`)).length>0);
+     await evaluate(`document.querySelector(${JSON.stringify(pre)}).focus()`);await fill(pre,'# isolated test\nmodule load vasp');await evaluate(`document.querySelector(${JSON.stringify(pre)}).blur()`);
+     await preview('module load vasp');await click(byId('magus-yaml-save'));
+     await operation('generate');await toggle(examples);assert.equal((await options('magus-example-choice')).length,7);
+     await operation('search');
+     record('Official examples are classified by task; layer and multistage YAML load through the real directory IPC, and the parallel-stage script round-trips');
+    }
+    await showImport();const pathInput=await field('YAML 路径');assert(pathInput);await fill(pathInput,fixturePath);
+   await click(byId('magus-yaml-path-open'));await approveImport();await until('local path import',async()=>(await yaml())?.includes('Plugin: {value: 012}'));
+   await click(byId('magus-yaml-save'));await named('搜索代数 (numGen)','4');await preview('numGen: 4');assert((await yaml()).includes('Plugin: {value: 012}'));await click(byId('magus-yaml-save'));
+   await showImport();await click(byId('magus-yaml-pick'));await approveImport();await until('native picker read',async()=>(await yaml())?.includes('# preserved header'));assert.equal(pickerCount,1);await click(byId('magus-yaml-save'));
+   await showImport();await evaluate(`(()=>{const dt=new DataTransfer();dt.items.add(new File(['symbols: [Si]\\nformula: [1]\\n'],'drop.yaml'));document.querySelector('${byId('magus-yaml-drop')}').dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));})()`);
+   await approveImport();await until('drag and drop',async()=>(await yaml())?.includes('symbols: [Si]'));await click(byId('magus-yaml-save'));
+   await showImport();await evaluate(`Array.from(document.querySelectorAll('${byId(importPanel)} button')).find(b=>b.textContent.trim()==='新建空白 YAML').click()`);
+   await approveImport();await until('blank editor',async()=>await visible(yamlPage)&&!(await yaml())?.includes('symbols:'));
+   await click(byId('magus-yaml-save'));assert.equal(fs.readFileSync(fixturePath,'utf8'),fixtureYaml);
+   record('Local path, picker dispatch, drag-and-drop and new blank YAML keep source files unchanged');
+   await legacy('generate');
   await fill(configInput,'/fixture/generate.yaml');assert.equal(JSON.parse(await json()).inputs['config.yaml'],'/fixture/generate.yaml');
   assert.equal(await visible(byId('magus-calculator')),false);
   await toggle('magus-extra-templates');
@@ -52,12 +167,12 @@ function harness(config){
   assert.equal(JSON.parse(await json()).engine,'magus.validate');
   await toggle('aimlab-sources-panel');await until('source declaration controls',()=>visible(byId('aimlab-source-choose')));
   await toggle('aimlab-sources-panel');await toggle('magus-extra-templates');
-  await operation('search');const search=await options('magus-calculator');assert.equal(search.length,11);assert(search.includes('qe-search')&&!search.includes('dftb'));
+  await legacy('search');const search=await options('magus-calculator');assert.equal(search.length,11);assert(search.includes('qe-search')&&!search.includes('dftb'));
   await pick('magus-calculator','qe-search');await click(byId('magus-load-preset'));
   assert('inputFold/QE/pw.relax' in JSON.parse(await json()).inputs);
   await operation('generate');assert.equal(JSON.parse(await json()).inputs['config.yaml'],'/fixture/generate.yaml');
-  await operation('search');assert('inputFold/QE/pw.relax' in JSON.parse(await json()).inputs);
-  await operation('calculate');const calculate=await options('magus-calculator');assert.equal(calculate.length,19);assert(calculate.includes('dftb')&&!calculate.includes('qe-search'));
+  await legacy('search');assert('inputFold/QE/pw.relax' in JSON.parse(await json()).inputs);
+  await legacy('calculate');const calculate=await options('magus-calculator');assert.equal(calculate.length,19);assert(calculate.includes('dftb')&&!calculate.includes('qe-search'));
   await pick('magus-calculator','dftb');await click(byId('magus-load-preset'));
   assert('inputFold/TB/C-H.skf' in JSON.parse(await json()).inputs);
   assert.equal(await visible(`${editor} textarea.json-input`),false);
@@ -79,5 +194,5 @@ function harness(config){
   assert.equal(actionCount,0);record('SSH resource button opens management; returning retains the draft without connecting or submitting');
  });save();return import(config.mainUrl).catch(finish);
 }
-export const prepareNativeMagusCheck=options=>finishNativeToolCheck(prepareNativeConversationCheck(options),harness,harnessSha256=>({scope:'Isolated MAGUS overview, authoring and export',harnessSha256}));
+export const prepareNativeMagusCheck=options=>finishNativeToolCheck(prepareNativeConversationCheck(options),harness,harnessSha256=>({scope:'Isolated MAGUS overview, authoring and export',harnessSha256}),{dialog:true});
 await nativeCheckMain(import.meta.url,()=>runNativeToolCheck(prepareNativeMagusCheck));

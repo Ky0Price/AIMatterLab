@@ -26,6 +26,8 @@ import {DftbInputs} from './MagusDftb';
 import {PressureOptions} from './MagusPressure';
 import MagusValidateOptions from './MagusValidateOptions';
 import MagusStructureOptions from './MagusStructureOptions';
+import MagusAuthoring,{type MagusAuthorProps} from './MagusAuthoring';
+import {isMagusAuthoringOperation} from './magus-authoring.mjs';
 
 
 type Calculator = 'nep-noselect'|'vasp'|'ml-nep'|'train-nep'|'qe'|'qe-relax'|'qe-training'|'qe-training-relax'|'tblite'|'xtb'|'binary-emt'|'mattersim-noselect'|'mattersim-relax'|'kim'|'chgnet'|'chgnet-relax'|'lammps'|'lammps-eam'|'ternary-summary'|'quip'|'gap'|'ani'|'pressure'|'dftb';
@@ -61,8 +63,7 @@ const presets:Record<'calculate'|'search',TemplatePreset[]>={
  ],
 };
 
-// The offline templates never access the filesystem, a worker or a scheduler.
-export default function MagusDraftTemplates({scope}:{scope:string}){
+export default function MagusDraftTemplates({scope,resource,onAgent}:{scope:string;resource?:MagusAuthorProps['resource'];onAgent?:MagusAuthorProps['onAgent']}){
  const tool=tools.find(row=>row.id==='magus')!;
  const [extraOperation,setExtraOperation]=useState('');
  const selectionKey=magusTemplateSelectionKey(scope);
@@ -81,7 +82,9 @@ export default function MagusDraftTemplates({scope}:{scope:string}){
     <ArrowRight size={16} aria-hidden="true"/>
    </button>)}
   </div>
-  {selected&&<MagusTemplateEditor key={selected} scope={scope} selection={selected} legacy={legacy}/>}
+  {selected&&(()=>{const op=selected.slice(6);const legacyEditor=<MagusTemplateEditor key={selected} scope={scope} selection={selected} legacy={legacy}/>;
+    return isMagusAuthoringOperation(op)?<><MagusAuthoring key={JSON.stringify([scope,op])} scope={scope} operation={op} resource={resource} onAgent={onAgent}/><Disclosure variant="section" summary={magusText('author.legacy')} data-testid="magus-legacy-templates">{legacyEditor}</Disclosure></>:legacyEditor;
+   })()}
 <Disclosure data-testid="magus-extra-templates" summary={magusText('editor.additional')}>
      <div className="magus-template-picker">
       <Field label={magusText('editor.operation')}>

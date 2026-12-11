@@ -29,14 +29,32 @@ function editorFontSize(){
  const style=getComputedStyle(document.documentElement);
  return pixelFontSize(parseFloat(style.getPropertyValue('--editor-font-size'))||18,10);
 }
-function CodeEditor({value,onChange,language='python',theme,height='100%',readOnly=false,onLineSelection}:{value:string;onChange:(v:string)=>void;language?:string;theme?:string;height?:string;readOnly?:boolean;onLineSelection?:(range:{firstLine:number;lastLine:number}|null)=>void}){
+function CodeEditor({value,onChange,language='python',theme,height='100%',readOnly=false,syncValue=true,onLineSelection}:{value:string;onChange:(v:string)=>void;language?:string;theme?:string;height?:string;readOnly?:boolean;syncValue?:boolean;onLineSelection?:(range:{firstLine:number;lastLine:number}|null)=>void}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null),changed=useRef(onChange);changed.current=onChange;
  const lineSelection=useRef(onLineSelection);lineSelection.current=onLineSelection;
  const themeRef=useRef(theme);themeRef.current=theme;
  useEffect(()=>{
   if(!host.current)return;
-  const instance=monaco.editor.create(host.current,{value,language,theme:editorTheme(themeRef.current),fontSize:editorFontSize(),fontFamily:'Cascadia Code, Consolas, monospace',minimap:{enabled:false},padding:{top:16},scrollBeyondLastLine:false,automaticLayout:true,tabSize:4,readOnly});editor.current=instance;
-  const subscription=instance.onDidChangeModelContent(()=>changed.current(instance.getValue()));
+  const instance=monaco.editor.create(host.current,{value,language,theme:editorTheme(themeRef.current),fontSize:editorFontSize(),fontFamily:'Cascadia Code, Consolas, monospace',minimap:{enabled:false},padding:{top:16},scrollBeyondLastLine:false,automaticLayout:true,tabSize:language==='yaml'?2:4,readOnly});editor.current=instance;
+  const history={past:[] as string[],future:[] as string[],last:instance.getValue(),applying:false};
+  const subscription=instance.onDidChangeModelContent(()=>{
+   const next=instance.getValue();
+   if(!syncValue&&instance.getModel()?.getLanguageId()==='yaml'&&!history.applying&&next!==history.last){
+    history.past.push(history.last);if(history.past.length>32)history.past.shift();history.future=[];
+   }
+   history.last=next;changed.current(next);
+  });
+  const element=host.current;
+  const draftUndo=(event:KeyboardEvent)=>{
+   const key=event.key.toLowerCase();
+   if(syncValue||instance.getModel()?.getLanguageId()!=='yaml'||instance.getOption(monaco.editor.EditorOption.readOnly)||!(event.ctrlKey||event.metaKey)||event.altKey||!['z','y'].includes(key))return;
+   const redo=key==='y'||event.shiftKey,from=redo?history.future:history.past,to=redo?history.past:history.future;
+   const next=from.pop();if(next===undefined)return;
+   event.preventDefault();event.stopPropagation();to.push(history.last);
+   history.applying=true;
+   try{const selection=instance.getSelection();instance.setValue(next);if(selection)instance.setSelection(selection);}finally{history.applying=false;}
+  };
+  element.addEventListener('keydown',draftUndo,true);
   const selection=instance.onDidChangeCursorSelection(({selection})=>{
    const firstLine=selection.startLineNumber;
    const lastLine=Math.max(firstLine,selection.endLineNumber-(selection.endColumn===1?1:0));
@@ -44,9 +62,9 @@ function CodeEditor({value,onChange,language='python',theme,height='100%',readOn
   });
   const appearance=()=>{instance.updateOptions({fontSize:editorFontSize()});monaco.editor.setTheme(editorTheme(themeRef.current));};
   window.addEventListener('studio:appearance',appearance);
-  return()=>{window.removeEventListener('studio:appearance',appearance);subscription.dispose();selection.dispose();const model=instance.getModel();instance.dispose();model?.dispose();editor.current=null;};
+  return()=>{window.removeEventListener('studio:appearance',appearance);subscription.dispose();selection.dispose();const model=instance.getModel();element.removeEventListener('keydown',draftUndo,true);instance.dispose();model?.dispose();editor.current=null;};
  },[]);
- useEffect(()=>{if(editor.current&&editor.current.getValue()!==value)editor.current.setValue(value);},[value]);
+ useEffect(()=>{if(syncValue&&editor.current&&editor.current.getValue()!==value)editor.current.setValue(value);},[value,syncValue]);
  useEffect(()=>{const model=editor.current?.getModel();if(model)monaco.editor.setModelLanguage(model,language);editor.current?.updateOptions({readOnly});},[language,readOnly]);
  useEffect(()=>{monaco.editor.setTheme(editorTheme(theme));},[theme]);
  return <div ref={host} style={{height,width:'100%',minHeight:0}}/>;

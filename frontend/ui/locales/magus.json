@@ -2,6 +2,10 @@
   "schemaVersion": 1,
   "review": "只修改 zh / en 值；保留消息 ID、变量占位符、命令、软件名和文件名。context 为使用位置。",
   "messages": {
+    "author.legacy": {"zh":"高级：原有模板与工作台 JSON","en":"Advanced: existing templates and workbench JSON","context":"MAGUS authoring"},
+    "author.agentOpen": {"zh":"在 MAGUS 编辑器中打开","en":"Open in MAGUS editor","context":"MAGUS authoring"},
+    "author.agentReplace": {"zh":"用 Agent 建议替换这份草稿，不修改原文件。","en":"Replace this draft with the Agent suggestion without modifying the original file.","context":"MAGUS authoring"},
+    "author.agentInvalid": {"zh":"未能导入 Agent 的 YAML。请在对话中请它核对配置，或复制到编辑器手动修改。","en":"The Agent YAML could not be imported. Ask the Agent to check it, or copy it into the editor for manual changes.","context":"MAGUS authoring"},
     "editor.additional": {
       "zh": "其他操作：结构分析、输入检查与维护",
       "en": "Other operations: structure analysis, input checks and maintenance",

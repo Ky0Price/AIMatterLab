@@ -1,4 +1,20 @@
 {
+  "magus.preflight-job": {"from":"app.resourceTool","kind":"action","button":"预检作业输入与资源","to":"app.resourceTool"},
+  "magus.template-read": [
+    {"from":"app.tool.detail","kind":"action","button":"打开本机模板","to":"app.tool.detail"},
+    {"from":"app.tool.detail","kind":"action","button":"读取已绑定的项目文件","to":"app.tool.detail"},
+    {"from":"app.tool.detail","kind":"action","button":"读取已绑定的阶段模板","to":"app.tool.detail"}
+  ],
+  "magus.template-save": {"from":"app.tool.detail","kind":"action","button":"另存模板文件","to":"app.tool.detail"},
+  "magus.example-load": [
+    {"from":"app.tool.detail","kind":"action","button":"载入到 YAML 草稿","to":"app.tool.detail"},
+    {"from":"app.tool.detail","kind":"action","button":"改选示例目录并载入","to":"app.tool.detail"}
+  ],
+  "magus.yaml-import": [
+    {"from":"app.tool.detail","kind":"action","button":"选择 YAML 文件","to":"app.tool.detail"},
+    {"from":"app.tool.detail","kind":"action","button":"拖入 YAML 文件","to":"app.tool.detail"},
+    {"from":"app.tool.detail","kind":"action","button":"按路径打开","to":"app.tool.detail"}
+  ],
   "work.workspace-project-recover": {"from":"work.workspace","kind":"action","button":"确认恢复","to":"work.workspace"},
   "chat.approval-decision": {"from":"chat.decision.input","kind":"action","button":"允许一次／会话内允许／拒绝","to":"chat.decision.input"},
   "chat.approval-elicitation": {"from":"chat.decision.input","kind":"action","button":"接受／拒绝","to":"chat.decision.input"},

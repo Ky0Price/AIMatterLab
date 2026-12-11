@@ -1,5 +1,6 @@
 import {magusText,magusOperations,magusTemplateSelectionKey,type MagusOperation} from '../../ui/magus-text';
 import MagusDraftTemplates from '../tools/MagusDraftTemplates';
+import type {MagusAuthorProps,MagusTextResource} from '../tools/MagusAuthoring';
 import ActionBar from '../../ui/ActionBar';
 import Field from '../../ui/Field';
 import Button from '../../ui/Button';
@@ -21,7 +22,7 @@ export function TaskCards({onOpen}:{onOpen:(id:string)=>void}){
 export function Relations({onTool,onTask}:{onTool:(id:string)=>void;onTask:(id:string)=>void}){
  return <div className="relations"><div className="relation-flow"><span>{t('任务目标 / 用户提供的输入')}</span><ArrowUpRight/><span>{t('Agent 编排与参数草稿')}</span><ArrowUpRight/><span>{t('用户审阅 → 验证 → 执行')}</span></div><div className="relation-tools">{tools.map(tool=><button data-control="row" key={tool.id} onClick={()=>onTool(tool.id)}><strong>{tool.id==='magus'?magusText('overview.title'):t(tool.name)}</strong><small>{tool.id==='magus'?magusOperations.map(op=>magusText('operation.'+op)).join(' · '):tool.capabilities.map(value=>t(value)).join(' · ')}</small></button>)}</div><div className="relation-flow"><span>{t('数据资产与来源记录')}</span><ArrowUpRight/><span>{t('分析 / DFT 复核请求 / 复训')}</span><ArrowUpRight/><span>{t('回到下一轮任务')}</span></div><TaskCards onOpen={onTask}/></div>;
 }
-export function ToolPage({id,onTask,onNavigate,onPrepare,magusScope,remoteResource,prepareUnavailable,pinned=false,onTogglePin}:{id:string;magusScope?:string;remoteResource?:{name:string;open:(operation?:MagusOperation)=>void};pinned?:boolean;onTogglePin?:(id:string)=>void;onTask:(id:string)=>void;onNavigate:(id:string)=>void;onPrepare:(engine:string)=>void;prepareUnavailable?:string}){
+export function ToolPage({id,onTask,onNavigate,onPrepare,magusScope,remoteResource,onMagusAgent,prepareUnavailable,pinned=false,onTogglePin}:{id:string;magusScope?:string;remoteResource?:{name:string;ref:MagusTextResource;open:(operation?:MagusOperation)=>void};onMagusAgent?:MagusAuthorProps['onAgent'];pinned?:boolean;onTogglePin?:(id:string)=>void;onTask:(id:string)=>void;onNavigate:(id:string)=>void;onPrepare:(engine:string)=>void;prepareUnavailable?:string}){
   const selectedOperation=useSessionDraft<string>(magusTemplateSelectionKey(magusScope||'scratch'))?.value;
   const magusOperation=magusOperations.find(operation=>'magus.'+operation===selectedOperation);
   const tool=tools.find(v=>v.id===id)!;if(!tool)return null;
@@ -36,7 +37,7 @@ export function ToolPage({id,onTask,onNavigate,onPrepare,magusScope,remoteResour
       ? <Button variant="primary" data-testid="magus-open-selected-resource" onClick={()=>remoteResource.open(magusOperation??undefined)}>{magusText('ssh.selected')} · {remoteResource.name}</Button>
       : <Button variant="primary" data-testid="magus-select-resource" onClick={()=>onNavigate('compute-resources')}>{magusText('ssh.select')}</Button>}
     </div>
-    <MagusDraftTemplates key={magusScope} scope={magusScope||'scratch'}/>
+    <MagusDraftTemplates key={magusScope} scope={magusScope||'scratch'} resource={remoteResource?.ref} onAgent={onMagusAgent}/>
    </>:<>
    <Notice compact announce={false}>{t(id==='hamiltonian'?'在任务草稿中选择输入文件。训练、评估、重构的 prediction 分别为 0、1、2。':tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice>
   {id!=='hamiltonian'&&<div className="tool-capabilities">{tool.capabilities.map(value=><span className="tag" key={value}>{t(value)}</span>)}</div>}

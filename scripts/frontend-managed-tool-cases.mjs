@@ -66,7 +66,62 @@ const openAdvancedJson=panel=>panel.getByTestId('resource-tool-advanced-json').c
 const planCalls=page=>page.evaluate(()=>window.__test.manualToolCalls.filter(call=>call.method!=='tools.resource.list'));
 
 export async function frontendManagedToolCases({check,out}){
- if(process.env.STUDIO_MAGUS_MOLECULE_QUEUE)for(const file of process.env.STUDIO_MAGUS_MOLECULE_QUEUE.split(';')){
+ for(const op of ['generate','calculate','search'])await check('experience-resource-tool-magus-edited-'+op,async page=>{
+  const text='# reviewed\r\nstructureType: bulk\r\n'+(op==='generate'?'symbols: [Al]\r\nformula: [1]\r\n':'MainCalculator: {calculator: emt, jobPrefix: EMT, mode: serial}\r\n');
+  const recipe={...resourceTestManifest,id:'magus-'+op,name:'MAGUS '+op,parameters:op==='generate'?{number:3}:op==='calculate'?{mode:'scf'}:{},inputs:{config:{filename:'config.yaml',format:'yaml'},...op==='calculate'?{structures:{filename:'structures.traj',format:'ase-traj'}}:{},...op==='generate'?{}:{template:{filename:'inputFold/EMT/emt.yaml',format:'yaml'}}}};
+  const choice={...resourceTestTarget,activation_id:'b'.repeat(64),recipe_id:recipe.id,project_id:'fixture-project',project_name:'Fixture',required_gpus:0};
+  await page.evaluate(({op,text,recipe,choice})=>{
+   const standard=window.studio.invoke;
+   const resource={resource_id:'ssh:fixture',profile_version:1,workspace_id:'c'.repeat(64)};
+   const run={id:'a'.repeat(24),name:recipe.name,project_id:choice.project_id,cluster_id:choice.cluster_id,cluster:{scheduler:'slurm'},engine:'private.'+recipe.id,status:'draft',resources:{queue:'fixture',cpus:1,gpus:0,memory_mb:512},max_seconds:null,snapshots:[],script:'fixture script'};
+   window.__test.magusAuthorCalls=[];
+   window.studio.invoke=async(method,data)=>{
+    if(!method.startsWith('tools.resource.'))return standard(method,data);
+    window.__test.magusAuthorCalls.push({method,data});
+    if(method==='tools.resource.magusDraft')return run;
+    if(method==='tools.resource.magusJob'&&data.action==='validate')return {...run,status:'ready',validation:{status:'passed'}};
+    throw Error('Unexpected dispatch: '+method);
+   };
+   return window.renderTest('MagusResourceJobs',{resource,library:{magus_recipes:[recipe],magus_jobs:[choice],magus_authored_input:true},initialOperation:op,suspended:false,authorInput:{text,paths:op==='calculate'?{'structures.traj':'/fixture/input.traj'}:{},mode:op==='calculate'?'relax':undefined,number:op==='generate'?8:undefined,calculator:op==='generate'?undefined:'emt',pool:false}});
+  },{op,text,recipe,choice});
+  const panel=page.getByTestId('magus-science-jobs');await panel.getByTestId('magus-science-target').selectOption({index:1});
+  assert.equal(await panel.getByLabel('config.yaml',{exact:true}).count(),0);
+  await panel.getByText('核对本次使用的 YAML',{exact:true}).click();assert.equal(await panel.getByTestId('magus-job-yaml').textContent(),text);
+  await panel.getByTestId('magus-science-draft').click();await panel.getByTestId('magus-science-review').waitFor();
+  await panel.getByTestId('magus-science-preflight').click();await panel.getByText('已核对冻结输入和队列资源；未运行 MAGUS 科学计算。',{exact:true}).waitFor();
+  const [draft,preflight,...extra]=await page.evaluate(()=>window.__test.magusAuthorCalls);
+  assert.equal(draft.method,'tools.resource.magusDraft');assert.equal(draft.data.authored_files['config.yaml'],text);assert.equal(preflight.data.action,'validate');assert.equal(extra.length,0);
+  assert.deepEqual(draft.data.inputs,op==='calculate'?{structures:'/fixture/input.traj'}:{});
+  assert.deepEqual(draft.data.parameters,op==='generate'?{number:8}:op==='calculate'?{mode:'relax'}:{});
+ });
+ for(const native of [true,false])await check('experience-resource-tool-magus-advanced-'+(native?'native':'stages'),async page=>{
+   const op=native?'search':'calculate';
+   const text=native?'MainCalculator: {calculator: emt, jobPrefix: EMT, mode: serial}\nMLCalculator: {calculator: mace-noselect, jobPrefix: ML, mode: serial}\n':'MainCalculator: {connect: naive, calculator: [lj, emt], jobPrefix: [Coarse, Final], mode: serial}\n';
+   const paths=native?{'inputFold/ML/mace_setting.yaml':'/fixture/settings.yaml'}:{'inputFold/Coarse/lj.yaml':'/fixture/lj.yaml','inputFold/Final/emt.yaml':'/fixture/emt.yaml','structures.traj':'/fixture/structures.traj'};
+   const port=filename=>({filename,format:'yaml'});
+   const recipe={...resourceTestManifest,id:native?'magus-native-search-cuda':'magus-calculate-stages',name:'MAGUS',parameters:native?{options:'{}'}:{stage_chain:'EMT:emt,LJ:lj',mode:'relax'},inputs:{config:port('config.yaml'),...native?{models:port('native-models.yaml')}:{structures:port('structures.traj'),'stage-1':port('inputFold/EMT/emt.yaml'),'stage-2':port('inputFold/LJ/lj.yaml')}}};
+   const choice={...resourceTestTarget,activation_id:'b'.repeat(64),recipe_id:recipe.id,project_id:'fixture-project',project_name:'Fixture',required_gpus:Number(native)};
+   await page.evaluate(({op,text,paths,recipe,choice})=>{
+    const standard=window.studio.invoke;
+    const resource={resource_id:'ssh:fixture',profile_version:1,workspace_id:'c'.repeat(64)};
+    window.__test.magusAdvancedCalls=[];
+    window.studio.invoke=async(method,data)=>{
+     if(!method.startsWith('tools.resource.'))return standard(method,data);
+     window.__test.magusAdvancedCalls.push({method,data});
+     if(method!=='tools.resource.magusDraft')throw Error('Unexpected dispatch: '+method);
+     return {id:'a'.repeat(24),name:recipe.name,project_id:choice.project_id,cluster_id:choice.cluster_id,cluster:{scheduler:'slurm'},engine:'private.'+recipe.id,status:'draft',resources:{queue:'fixture',cpus:1,gpus:choice.required_gpus,memory_mb:512},max_seconds:null,snapshots:[],script:'fixture script'};
+    };
+    return window.renderTest('MagusResourceJobs',{resource,library:{magus_recipes:[recipe],magus_jobs:[choice],magus_authored_input:true,magus_native_inline:true},initialOperation:op,suspended:false,authorInput:{text,paths,mode:op==='calculate'?'scf':undefined,pool:false}});
+   },{op,text,paths,recipe,choice});
+   const panel=page.getByTestId('magus-science-jobs');await panel.getByTestId('magus-science-target').selectOption({index:1});
+   await panel.getByTestId(native?'magus-job-native-route':'magus-job-stage-route').waitFor();
+   await panel.getByTestId('magus-science-draft').click();await panel.getByTestId('magus-science-review').waitFor();
+   const [draft,...extra]=await page.evaluate(()=>window.__test.magusAdvancedCalls);
+   assert.equal(extra.length,0);assert.equal(draft.data.authored_files['config.yaml'],text);
+   if(native){assert.equal(draft.data.authored_files['native-models.yaml'],'{}\n');assert.deepEqual(draft.data.inputs,paths);assert.deepEqual(JSON.parse(draft.data.parameters.options),{native_plugin:'mace-noselect',native_ml:true,model_device:'cuda',mode:'relax'});}
+   else{assert.deepEqual(draft.data.inputs,{structures:'/fixture/structures.traj','stage-1':'/fixture/lj.yaml','stage-2':'/fixture/emt.yaml'});assert.deepEqual(draft.data.parameters,{stage_chain:'Coarse:lj,Final:emt',mode:'scf'});}
+  });
+  if(process.env.STUDIO_MAGUS_MOLECULE_QUEUE)for(const file of process.env.STUDIO_MAGUS_MOLECULE_QUEUE.split(';')){
   const e=JSON.parse(await fs.readFile(file,'utf8')),text=e.previews['simulation/magus-receipt.json'].text,q=JSON.parse(text).output_validation.molecular_geometry;
   await check('experience-queue-molecular-'+e.submitted.job_id,async page=>{
    const dialog=await openResourceToolForm(page,'zh-CN',[e.recipe],e),p=dialog.getByTestId('magus-science-jobs');await p.getByTestId('magus-science-target').selectOption({index:1});await p.getByTestId('molecular-tested-runtime').getByText(e.choice.magus_molecular.sha256,{exact:true}).waitFor();for(const s of e.draft.snapshots)await p.getByLabel(s.name,{exact:true}).fill(s.source);

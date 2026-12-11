@@ -9,7 +9,9 @@ Generic calculate/search: see [native route](references/native-route.md) for plu
 
 `resume_run`: key, generation, hashes. No QE/trainer/hull restart.
 
-0.3.7: edit/export inputs offline; execute only on the selected SSH resource. Do not start or rebind historical WSL jobs. CPU template: `gpu:0`. PaMagus: `use_parallel:true`, `num_para_generator`, `num_para_calc` (1–2), `rand_ratio`; no ML/queue.
+Edit YAML in generate/calculate/search; run only on the selected SSH resource. Keep WSL bindings. Agent drafts: ask about missing science, return `yaml magus-draft:<token>`, do not run. CPU: `gpu:0`. PaMagus: `use_parallel:true`, `num_para_generator`, `num_para_calc` (1–2), `rand_ratio`; no ML/queue.
+
+Forms accept `spacegroup: 1-230`, MLCalculator and multistage optimization. See the native route above.
 
 | Function | Inputs and options | Check |
 | --- | --- | --- |
@@ -30,4 +32,4 @@ Stages: distinct `jobPrefix`, `mode: serial`. `inputFold/<jobPrefix>/`: `emt.yam
 
 **Execution:** Review; `submit_run` if delegated. `run_status`, `collect_artifacts`, `read_log`: same ID; no replay. Graph: `magus.generate.structures → magus.calculate.structures`; separate configs, `template-<jobPrefix>-<emt|lj|tblite|xtb>` or `model-<jobPrefix>-nep`. Verify producer and digest.
 
-**SSH:** Run a MAGUS job → authorized project/queue → bind files, review, submit. Recent MAGUS jobs → interrupted search → review new restart draft. `generate-workers[-pool]`, `search-pa[-nep]`: one allocation. `search-queue[-ml-nep]`: separate generation jobs; review fanout/total, same queue, 1 CPU per child. Fixed NEP: `private.magus-search-nep`, `private.magus-calculate-nep`. ML: `private.magus-search-ml-nep`. Training: `search-train-nep` or `search-queue-train-nep` (CPU mlpool); register `nep`, one parent GPU, reference model and labeled `train-ML-xyz`. Include pool chunks in the total. Collect `magus_training`, loss and data. Distinguish actual site results from setup tests and simulated queues.
+**SSH:** Select an authorized project and queue; bind files, review, preflight, then submit. Restart from the original interrupted search. `generate-workers[-pool]` and `search-pa[-nep]` use one allocation. `search-queue[-ml-nep]` uses one CPU per child on the same queue; count pool chunks. NEP: `private.magus-{search,calculate}-nep`; ML: `private.magus-search-ml-nep`. `search[-queue]-train-nep`: one parent GPU, registered `nep`, reference model and labeled `train-ML-xyz`; collect `magus_training`, loss and data. Distinguish site results from setup tests and simulations.

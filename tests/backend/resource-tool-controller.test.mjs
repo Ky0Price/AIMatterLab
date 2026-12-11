@@ -78,7 +78,7 @@ test('plan_resource_tool_setup propagates declared parameter_specs and enforces 
 });
 
 async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>null,developerCompute,reportedHome,discover=()=>[],
- resolveSelectedDefinition,ownedResources,magusRecipes,magusRequest,requestApproval,resolveLease,schedulerProfile,startError,commandResources=[],workerAvailable=true}={}){
+ resolveSelectedDefinition,ownedResources,magusRecipes,magusRequest,requestApproval,resolveLease,schedulerProfile,startError,commandResources=[],workerAvailable=true,magusAuthoring=false,magusNativeInline=false,magusTemplateText=false}={}){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'aimlab-resource-tools-'));
  t.after(()=>fs.rm(temp,{recursive:true,force:true}));
  const scope={provider:'codex',threadId:'setup-chat',projectId:'project1',checkCurrent:()=>true};
@@ -104,7 +104,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
   },
   listSources:()=>!workerAvailable?[]:registry.map((registration,index)=>({
    profileId:registration.profileId,kind:'ssh',id:'service-'+index,generation:'generation-'+index,
-   binding:bindings[index],health:{hostIdentity:registration.hostIdentity,resource_tool_schema:1,resource_tool_definition_schema:1,resource_tool_conversation_inputs_schema:1,magus_project_actions_schema:1},
+   binding:bindings[index],health:{hostIdentity:registration.hostIdentity,resource_tool_schema:1,resource_tool_definition_schema:1,resource_tool_conversation_inputs_schema:1,magus_project_actions_schema:1,...magusAuthoring?{magus_authored_input_schema:1}:{},...magusNativeInline?{magus_native_inline_schema:1}:{},...magusTemplateText?{magus_template_text_schema:1}:{}},
    async request(method,route,data,options){
     options.beforeDispatch?.();
     calls.push({method,route,data});
@@ -119,7 +119,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
      return projects.get(data.project_id);
     }
     if(route==='/api/health')return {home:reportedHome};
-     if(magusRequest&&route.startsWith('/api/resource-tools/magus-job'))return magusRequest({index,route,data,registration});
+     if(magusRequest&&(route.startsWith('/api/resource-tools/magus-job')||route==='/api/resource-tools/magus-input'||route==='/api/resource-tools/magus-template'))return magusRequest({index,route,data,registration});
     if(route==='/api/resource-tools/discover'){
      if(!path.posix.isAbsolute(data.directory))throw Error('Use an absolute path on the selected SSH resource');
      return {directory:data.directory,candidates:await discover(data.directory),truncated:false};
@@ -179,6 +179,57 @@ test('science drafts bind the exact resource, and only an explicit operation sub
  await assert.rejects(f.controller.magusJob({...f.ref(1),run_id:id,action:'other'}),/original scientific run/);
  const sent=await f.controller.magusJob({...f.ref(1),run_id:id,action:'submit'});assert.equal(sent.status,'queued');assert.deepEqual(calls.map(c=>c.data.action),[undefined,'read','submit']);
  assert.deepEqual(calls[2].data,{workspace_id:'4'.repeat(64),resource_id:'2'.repeat(64),project_id:'project1',conversation_owner:calls[0].data.conversation_owner,run_id:id,action:'submit'});
+});
+
+test('import, exact authored YAML and preflight share the original project identity without submission',async t=>{
+ const text='# preserve\r\nformula: [1]\r\n',id='ab'.repeat(12),activation=sha('authoring');
+ const f=await fixture(t,{magusAuthoring:true,magusRequest({route,data,registration}){
+  if(route.endsWith('/magus-input'))return {text};
+  return {id,status:data.action==='validate'?'ready':'draft',project_id:'project1',cluster_id:'slurm1',bound_invocation:{owner:{kind:'magus-job',activation_id:activation,conversation_owner:data.conversation_owner,workspace_id:registration.workspaceId,resource_id:registration.resourceId}}};
+ }});
+ const ref={...f.ref(),workspace_id:f.registry[0].workspaceId};
+ const imported=await f.controller.magusInput({...ref,path:'/fixture/input.yaml'});assert.deepEqual(imported,{text});
+ const payload={...ref,activation_id:activation,request_id:'authored-123',project_id:'project1',cluster_id:'slurm1',environment_id:'cluster:slurm1',inputs:{},parameters:{number:8},resources:{cpus:1,gpus:0,memory_mb:512},max_seconds:null,name:'Generate',authored_files:{'config.yaml':text}};
+ await assert.rejects(f.controller.magusDraft({...payload,input_manifest:'/fixture/manifest.yaml'}),/not both/);
+ assert.equal((await f.controller.magusDraft(payload)).status,'draft');
+ assert.equal((await f.controller.magusJob({...ref,run_id:id,action:'validate'})).status,'ready');
+ const calls=f.calls.filter(c=>c.route.includes('/magus-'));
+ assert.deepEqual(calls.map(c=>c.route),['/api/resource-tools/magus-input','/api/resource-tools/magus-job','/api/resource-tools/magus-job-action']);
+ assert(calls.every(c=>c.data.project_id==='project1'&&c.data.workspace_id===ref.workspace_id&&c.data.conversation_owner===calls[0].data.conversation_owner));
+ assert.equal(calls[1].data.authored_files['config.yaml'],text);assert.equal(calls[2].data.action,'validate');
+});
+
+test('template text reads require the original project and an advertised read capability',async t=>{
+ for(const supported of [true,false]){
+  const f=await fixture(t,{magusTemplateText:supported,magusRequest:()=>({text:'ENCUT = 520\r\n'})});
+  const ref={...f.ref(),path:'/project/VaspCoarse/INCAR'};
+  await assert.rejects(f.controller.magusTemplate({...ref,path:'/project/VaspCoarse/POTCAR'}),/supported text/);
+  if(supported)assert.deepEqual(await f.controller.magusTemplate(ref),{text:'ENCUT = 520\r\n'});
+  else await assert.rejects(f.controller.magusTemplate(ref),/Select a local copy/);
+  const calls=f.calls.filter(c=>c.route.includes('/magus-'));
+  assert.equal(calls.length,Number(supported));
+  if(supported){assert.equal(calls[0].route,'/api/resource-tools/magus-template');assert.equal(calls[0].data.project_id,'project1');assert.equal(calls[0].data.workspace_id,f.registry[0].workspaceId);assert.match(calls[0].data.conversation_owner,/^[a-f0-9]{64}$/);}
+ }
+});
+
+test('native inline attachments use the service capability; older services can use a project manifest',async t=>{
+ const id='ab'.repeat(12),activation=sha('native-inline');
+ for(const supported of [true,false]){
+  const f=await fixture(t,{magusAuthoring:true,magusNativeInline:supported,magusRequest({data,registration}){
+   return {id,status:'draft',project_id:'project1',cluster_id:'slurm1',bound_invocation:{owner:{kind:'magus-job',activation_id:activation,conversation_owner:data.conversation_owner,workspace_id:registration.workspaceId,resource_id:registration.resourceId}}};
+  }});
+  const payload={...f.ref(),activation_id:activation,request_id:'native-attach-1',project_id:'project1',cluster_id:'slurm1',environment_id:'cluster:slurm1',inputs:{'inputFold/ML/mace_setting.yaml':'/fixture/settings.yaml'},parameters:{options:'{}'},resources:{cpus:1,gpus:0,memory_mb:512},max_seconds:null,name:'Native'};
+  const authored_files={'config.yaml':'a: 1\n','native-models.yaml':'{}\n'};
+  if(supported){
+   assert.equal((await f.controller.magusDraft({...payload,authored_files})).status,'draft');
+   assert.deepEqual(f.calls.find(c=>c.route.endsWith('/magus-job')).data.authored_files,authored_files);
+   await assert.rejects(f.controller.magusDraft({...payload,authored_files:{...authored_files,'native-models.yaml':'x: 1\n'}}),/nonempty native model/);
+  }else{
+   await assert.rejects(f.controller.magusDraft({...payload,authored_files}));
+   assert.equal((await f.controller.magusDraft({...payload,inputs:{},input_manifest:'/fixture/project.json'})).status,'draft');
+   assert.equal(f.calls.find(c=>c.route.endsWith('/magus-job')).data.input_manifest,'/fixture/project.json');
+  }
+ }
 });
 
 test('MAGUS operations reject a captured workspace after the same profile switches directories, even for the same run ID',async t=>{

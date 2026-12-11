@@ -118,7 +118,7 @@ function sshResourceReady(resource:ComputeResourceState|null|undefined,tools:Age
  const workflow=resource.workflowReady===true&&resource.managedRuns===true&&resource.authentication==='verified';
  return workflow?tools.scope!=='terminal-only':tools.scope==='terminal-only';
 }
-export default function Agent({onPrepareConversationApproval,approvalControl,terminalDraft,historyTarget,onOpenHistoryLocation,activity,attentionTarget,setupProviderChoice,onSetupReply,onOpenHistory,onCollapse,conversationGroupId,onOpenAccounts,planningMode,onPlanningModeChange,context,onError,skill:selectedSkill,width,onOpenRun,intent,projectId,onOpenTask,sessionSelection,selectedLocalConversation,isLocalConversationCurrent,onConversation,onBusyChange,onNewConversation,hidden,visibleWorkflowId,onProviderChange,onAttachmentConsumed,onAttachmentClear,computeConnected,onConnectCompute,showComputeConnectionAction=true,onReviewWorker,onReviewWorkerUpdate,onOpenCluster,onOpenOriginalRun,computeResource,planningPending,planningPreference,workspaceProfileId,onComputeResource,onReviewResourceTool,missingWorkflowToolQuestion}:{onPrepareConversationApproval?:(chat:Conversation)=>Promise<void>;approvalControl?:ReactNode;terminalDraft?:RefObject<((provider:AgentProvider)=>string|undefined)|null>;historyTarget?:ConversationHistoryTarget;onOpenHistoryLocation?:(target:ConversationAnchor)=>void;activity?:ConversationActivity;attentionTarget?:ConversationAttentionTarget;setupProviderChoice?:{provider:AgentProvider;nonce:string};onSetupReply?:(reply:{provider:AgentProvider;model:string}|null)=>void;onComputeResource?:(state:ComputeResourceState)=>void;onOpenHistory?:()=>void;onReviewResourceTool?:()=>void;missingWorkflowToolQuestion?:MissingWorkflowToolQuestion;planningPending?:boolean;planningPreference?:boolean;workspaceProfileId?:string;onCollapse?:()=>void;computeResource?:ComputeResourceState|null;onOpenOriginalRun?:(runId:string,ref?:OriginalToolRun,verifiedSourceId?:string)=>void;onOpenCluster?:()=>void;computeConnected?:boolean;onConnectCompute?:()=>void|Promise<void>;showComputeConnectionAction?:boolean;onReviewWorker?:()=>void|Promise<void>;onReviewWorkerUpdate?:()=>void|Promise<void>;conversationGroupId?:string|null;onOpenAccounts?:(provider:AgentProvider)=>void;planningMode:boolean;onPlanningModeChange:(value:boolean)=>void;projectId?:string;onOpenTask?:(id:string)=>void;intent?:AgentIntent;width?:number;context:string;onError:(e:unknown)=>void;skill?:SkillAttachment;onProviderChange?:(provider:AgentProvider)=>void;onAttachmentConsumed?:(attachmentId:string)=>void;onAttachmentClear?:()=>void;onOpenRun?:(id:string)=>void;sessionSelection?:SessionSelection;selectedLocalConversation?:Pick<Conversation,'provider'|'threadId'>|null;isLocalConversationCurrent?:()=>boolean;onConversation?:(value:Conversation|null,selectionNonce?:string)=>void;onBusyChange?:(busy:boolean)=>void;onNewConversation?:()=>void;hidden?:boolean;visibleWorkflowId?:string|null}){
+export default function Agent({onPrepareConversationApproval,approvalControl,terminalDraft,historyTarget,onOpenHistoryLocation,activity,attentionTarget,setupProviderChoice,onSetupReply,onOpenHistory,onCollapse,conversationGroupId,onOpenAccounts,planningMode,onPlanningModeChange,context,onError,skill:selectedSkill,width,onOpenRun,intent,projectId,onOpenTask,sessionSelection,selectedLocalConversation,isLocalConversationCurrent,onConversation,onBusyChange,onNewConversation,hidden,visibleWorkflowId,onProviderChange,onAttachmentConsumed,onAttachmentClear,computeConnected,onConnectCompute,showComputeConnectionAction=true,onReviewWorker,onReviewWorkerUpdate,onOpenCluster,onOpenOriginalRun,computeResource,planningPending,planningPreference,workspaceProfileId,onComputeResource,onReviewResourceTool,missingWorkflowToolQuestion}:{onPrepareConversationApproval?:(chat:Conversation)=>Promise<void>;approvalControl?:ReactNode;terminalDraft?:RefObject<((provider:AgentProvider)=>string|undefined)|null>;historyTarget?:ConversationHistoryTarget;onOpenHistoryLocation?:(target:ConversationAnchor)=>void;activity?:ConversationActivity;attentionTarget?:ConversationAttentionTarget;setupProviderChoice?:{provider:AgentProvider;nonce:string};onSetupReply?:(reply:{provider:AgentProvider;model:string}|null)=>void;onComputeResource?:(state:ComputeResourceState)=>void;onOpenHistory?:()=>void;onReviewResourceTool?:()=>void;missingWorkflowToolQuestion?:MissingWorkflowToolQuestion;planningPending?:boolean;planningPreference?:boolean;workspaceProfileId?:string;onCollapse?:()=>void;computeResource?:ComputeResourceState|null;onOpenOriginalRun?:(runId:string,ref?:OriginalToolRun,verifiedSourceId?:string)=>void;onOpenCluster?:()=>void;computeConnected?:boolean;onConnectCompute?:()=>void|Promise<void>;showComputeConnectionAction?:boolean;onReviewWorker?:()=>void|Promise<void>;onReviewWorkerUpdate?:()=>void|Promise<void>;conversationGroupId?:string|null;onOpenAccounts?:(provider:AgentProvider)=>void;planningMode:boolean;onPlanningModeChange:(value:boolean)=>void;projectId?:string;onOpenTask?:(id:string)=>void;intent?:AgentIntent;width?:number;context:string;onError:(e:unknown)=>void;skill?:SkillAttachment;onProviderChange?:(provider:AgentProvider)=>void;onAttachmentConsumed?:(attachmentId:string)=>void;onAttachmentClear?:()=>void;onOpenRun?:(id:string)=>void;sessionSelection?:SessionSelection;selectedLocalConversation?:Pick<Conversation,'provider'|'threadId'>|null;isLocalConversationCurrent?:()=>boolean;onConversation?:(value:Conversation|null,selectionNonce?:string,sentText?:string)=>void;onBusyChange?:(busy:boolean)=>void;onNewConversation?:()=>void;hidden?:boolean;visibleWorkflowId?:string|null}){
  const {show:showToast}=useToast();
  const draftsRef=useRef<ReturnType<typeof createComposerDrafts>|null>(null);if(!draftsRef.current){draftsRef.current=createComposerDrafts(()=>localStorage);const selected=sessionSelection?.conversation;if(selected)draftsRef.current.activate(selected.provider,selected.threadId);else if(sessionSelection?.new)draftsRef.current.activate(draftsRef.current.owner().provider,null,true);}const drafts=draftsRef.current;
  const draftGuide=useSyncExternalStore(drafts.subscribe,drafts.guide),skill=selectedSkill??draftGuide;
@@ -204,7 +204,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
  const jumpRead=useRef(''),historyTargetHandled=useRef(''),historyDetails=useRef(new Set<string>());
  const messageDetail=useRef(loadMessageDetail);messageDetail.current=loadMessageDetail;
  const [retrying,setRetrying]=useState<{threadId:string;turnId:string}|null>(null);
- const [promptProposal,setPromptProposal]=useState<{provider:string;threadId:string|null;text:string;skill?:AgentIntent['skill'];diagnosticAttachment?:DiagnosticAttachmentTag}|null>(null);
+ const [promptProposal,setPromptProposal]=useState<{provider:string;threadId:string|null;text:string;skill?:AgentIntent['skill'];diagnosticAttachment?:DiagnosticAttachmentTag;files?:AgentIntent['files']}|null>(null);
  const [stagedDiagnostic,setStagedDiagnostic]=useState<DiagnosticAttachmentTag|null>(null);
  const messageCallbacks=useRef({onOpenTask,onOpenRun,onOpenOriginalRun,onOpenCluster,onReviewWorker,onReviewWorkerUpdate,onConnectCompute,onError});messageCallbacks.current={onOpenTask,onOpenRun,onOpenOriginalRun,onOpenCluster,onReviewWorker,onReviewWorkerUpdate,onConnectCompute,onError};
  const originalRunReads=useRef(new Map<string,symbol>());
@@ -257,16 +257,33 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
   if(result.attachmentReview)setSendNotice(t('对话已变化。请重新选取附件。'));
  }
  function selectDraft(value:AgentProvider,id:string|null=null,fresh=false){const old=drafts.owner();if(fresh||old.provider!==value||old.threadId!==id){saveReadingPosition();readingOwner.current=readingKey(value,id);readingReady.current=false;prependReading.current=null;wheelEnd.current=null;setPromptProposal(null);setStagedDiagnostic(null);}drafts.activate(value,id,fresh);}
- function proposePrompt(text:string,draftSkill?:AgentIntent['skill'],diagnosticAttachment?:DiagnosticAttachmentTag){
-  if(drafts.text()&&drafts.text()!==text){setPromptProposal({...drafts.owner(),text,skill:draftSkill,diagnosticAttachment});return;}
+ function proposePrompt(text:string,draftSkill?:AgentIntent['skill'],diagnosticAttachment?:DiagnosticAttachmentTag,files?:AgentIntent['files']){
+  if(drafts.text()&&drafts.text()!==text){setPromptProposal({...drafts.owner(),text,skill:draftSkill,diagnosticAttachment,files});return;}
+   if(files?.length){void stagePromptFiles(text,files,draftSkill);return;}
   setPromptProposal(null);updatePrompt(text);
   setStagedDiagnostic(diagnosticAttachment??null);
   if(draftSkill){drafts.setGuide(draftSkill);if(selectedSkill)attachmentClearRef.current?.();}
  }
- function resolvePromptProposal(choice:'append'|'replace'|'cancel'){
+ async function stagePromptFiles(text:string,files:NonNullable<AgentIntent['files']>,skill?:AgentIntent['skill']){
+   const snapshot=drafts.capture(),scope=drafts.attachmentOwner();
+   if(readingFiles.current.has(snapshot.entry))return setSendNotice(t('请等待当前附件读取完成后重试。'));
+   if(snapshot.files.length+files.length>attachmentLimits.count)return setSendNotice(t('每条消息最多添加 8 个附件。'));
+   readingFiles.current.add(snapshot.entry);refreshFiles();
+   const current=()=>{const now=drafts.capture();return mounted.current&&drafts.attachmentOwner()===scope&&now.key===snapshot.key&&now.revision===snapshot.revision;};
+   try{
+    const refs=await invoke<ChatAttachmentRef[]>('agent.attachments.import',{...scope,files});
+    if(!current()||!drafts.addToSnapshot(snapshot,refs))return;
+    updatePrompt(text);setStagedDiagnostic(null);
+    if(skill){drafts.setGuide(skill);if(selectedSkill)attachmentClearRef.current?.();}
+   }catch(error){if(current())setSendNotice(operationErrorMessage('chat.attachment-import',error));}
+   finally{readingFiles.current.delete(snapshot.entry);if(mounted.current)refreshFiles();}
+  }
+  function resolvePromptProposal(choice:'append'|'replace'|'cancel'){
   const proposal=promptProposal,owner=drafts.owner();setPromptProposal(null);
   if(!proposal||choice==='cancel'||proposal.provider!==owner.provider||proposal.threadId!==owner.threadId)return;
-  updatePrompt(choice==='append'?[drafts.text(),proposal.text].filter(Boolean).join('\n\n'):proposal.text);
+  const text=choice==='append'?[drafts.text(),proposal.text].filter(Boolean).join('\n\n'):proposal.text;
+   if(proposal.files?.length){void stagePromptFiles(text,proposal.files,proposal.skill);return;}
+   updatePrompt(text);
   if(proposal.diagnosticAttachment)setStagedDiagnostic(proposal.diagnosticAttachment);
   else if(choice==='replace')setStagedDiagnostic(null);
   if(proposal.skill){drafts.setGuide(proposal.skill);if(selectedSkill)attachmentClearRef.current?.();}
@@ -968,7 +985,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
   const owner=drafts.owner();
   if(intent.provider&&intent.provider!==owner.provider||intent.threadId!==undefined&&intent.threadId!==owner.threadId){const selected=sessionSelection?.conversation;if(!selected||intent.provider&&intent.provider!==selected.provider||intent.threadId!==undefined&&intent.threadId!==selected.threadId)handledDraftIntents.current.add(intent.id);return;}
   handledDraftIntents.current.add(intent.id);
-  proposePrompt(intent.text,intent.skill,intent.diagnosticAttachment);
+  proposePrompt(intent.text,intent.skill,intent.diagnosticAttachment,intent.files);
  },[intent?.id,sessionSelection?.nonce,thread,provider,busy,applying]);
  useEffect(()=>{if(pendingDefaults||planningPending||!intent?.autoSend||consumedIntent.current===intent.id||busy||queueComposer||requestsRef.current.some(isUserInputRequest)||applying||connecting||!localApiThread&&(!connected||!models.length)||terminalSelected&&!terminalReady&&!canAcquireTerminal||(intent.threadId&&thread!==intent.threadId)||(intent.provider&&providerRef.current!==intent.provider))return;consumedIntent.current=intent.id;void send(intent.text,{reviewMode:intent.reviewMode,taskId:intent.taskId});},[intent?.id,connected,busy,applying,connecting,thread,localApiThread,models.length,terminalReady,canAcquireTerminal,pendingDefaults,planningPending,requests.length,followUpQueues]);
  async function send(textOverride?:string,action:{reviewMode?:boolean;taskId?:string}={}){
@@ -1036,7 +1053,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
     if(!sshResourceReady(state,toolsState)){setSendNotice(t(terminalNotice));return;}
     resourceRef.current=state;onComputeResource?.(state);toolsRef.current=toolsState;route=toolsState.scope;resourceRoute=routeState(state);acquiring=false;setTools(toolsState);
    }
-   const conversation=await invoke<Conversation>('conversation.remember',{provider:selectedProvider,threadId:id,projectId:projectId||null,groupId:conversationGroupId||null,intent:text,...(planningPreference!==undefined||turnPlanning)?{planningMode:turnPlanning}:{}});if(!preparing())return;viewMetadata.current=conversation;conversationRef.current?.(conversation,nonce);drafts.rebind(draft,id!);setThread(id);threadRef.current=id;setThreads(old=>[{id,name:conversation.name},...old.filter(value=>value.id!==id)]);
+   const conversation=await invoke<Conversation>('conversation.remember',{provider:selectedProvider,threadId:id,projectId:projectId||null,groupId:conversationGroupId||null,intent:text,...(planningPreference!==undefined||turnPlanning)?{planningMode:turnPlanning}:{}});if(!preparing())return;viewMetadata.current=conversation;conversationRef.current?.(conversation,nonce,text);drafts.rebind(draft,id!);setThread(id);threadRef.current=id;setThreads(old=>[{id,name:conversation.name},...old.filter(value=>value.id!==id)]);
    await onPrepareConversationApproval?.(conversation);if(!preparing())return;
    if(turnTerminal&&!sshResourceReady(resourceRef.current,toolsRef.current)){setSendNotice(t(terminalNotice));return;}
    let taskId=action.taskId||conversation.taskId;

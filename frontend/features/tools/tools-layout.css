@@ -172,6 +172,50 @@
     padding-block: var(--space-3);
   }
 
+  .magus-authoring, .magus-author-form, .magus-yaml-page, .magus-units {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  .magus-author-row, .magus-author-grid {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-3);
+  }
+
+  .magus-author-grid > .aml-field, .magus-author-row > .aml-field {
+    flex: 1 1 12em;
+    min-width: min(100%, 8em);
+  }
+
+  .magus-author-plain {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .magus-author-check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .magus-yaml-text {
+    height: clamp(20rem, 57vh, 50rem);
+    min-width: 0;
+    border: 1px solid var(--line);
+  }
+
+  .magus-yaml-drop {
+    margin-block: var(--space-3);
+    padding: var(--space-4);
+    border: 1px dashed var(--line);
+    text-align: center;
+    color: var(--muted);
+  }
+
   .magus-template-picker {
     display: flex;
     flex-wrap: wrap;

@@ -124,9 +124,9 @@ def dispatch(service, method, path, data, admin=False):
         routes = {'list':controller.list, 'discover':controller.discover, 'plan':controller.plan,
                   'start':controller.start, 'status':controller.status, 'skill':controller.skill,
                   'desktop-failed':controller.desktop_failed, 'supply-remote':controller.supply_remote}
-        if action in ('magus-job','magus-job-action'):
+        if action in ('magus-job','magus-job-action','magus-input','magus-template'):
             from studio_worker.tools import magus_resource_jobs as jobs
-            return (jobs.prepare if action=='magus-job' else jobs.access)(service,data)
+            return {'magus-job':jobs.prepare,'magus-job-action':jobs.access,'magus-input':jobs.read_yaml,'magus-template':jobs.read_template}[action](service,data)
         if action in ('upload-offset','upload-chunk','upload-finish'):
             return controller.transfer(data, action.removeprefix('upload-'))
         if action not in routes:
@@ -209,6 +209,9 @@ def dispatch(service, method, path, data, admin=False):
                 value["resource_tool_definition_schema"] = 1
                 value["resource_tool_conversation_inputs_schema"] = 1
                 value["magus_project_actions_schema"] = 1
+                value["magus_authored_input_schema"] = 1
+                value["magus_native_inline_schema"] = 1
+                 value["magus_template_text_schema"] = 1
                 if migrated is not None:
                     value['job_migration_schema'] = 1
                 from studio_worker.compute.ssh_service import identity

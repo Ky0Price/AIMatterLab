@@ -51,7 +51,7 @@ export function messageMarkup(raw){
    const first=i,marker=opening[1];i++;const start=i;
    const closing=new RegExp('^ {0,3}'+marker[0]+'{'+marker.length+',}\\s*$');
    while(i<lines.length&&!closing.test(lines[i]))i++;
-   const closed=i<lines.length;blocks.push({type:'code',text:closed?lines.slice(start,i).join('\n')+(i>start?'\n':''):lines.slice(first,i).join('\n'),closed});if(closed)i++;continue;
+   const closed=i<lines.length, tag=opening[2].trim().match(/^ya?ml magus-draft:([a-f0-9-]{36})$/i)?.[1];blocks.push({type:'code',text:closed?lines.slice(start,i).join('\n')+(i>start?'\n':''):lines.slice(first,i).join('\n'),closed,...tag&&{magusDraft:tag}});if(closed)i++;continue;
   }
   const title=heading(lines[i]);
   if(title){blocks.push({type:'heading',level:title[1].length,text:(title[2]||'').replace(/[ \t]+#+[ \t]*$/,'').trim()});i++;continue;}

@@ -1,3 +1,4 @@
+import {isMagusTemplateName,isMagusTemplateText} from '../../../contracts/tools/magus-template-text.mjs';
 import {scienceTarget,approveScienceSubmit,matchesScienceResource} from './magus-resource-access.mjs';
 import {managedComputeSetupNames} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import path from 'node:path';
@@ -292,15 +293,42 @@ export function createResourceToolController({resources,workspaces,skills,develo
    }
    const targets=publicToolTargets(await resourceToolTargets(selected,data.schedulers??[]));
    const inProject=row=>!!scope?.threadId&&!!scienceProject&&row.project_id===scienceProject&&(!scienceProject.startsWith('workflow-scope-')||!!science?.taskId&&selected.origin.health.magus_project_actions_schema===1);
-   selected.check();return {workspace_id:selected.registration.workspaceId,...(Array.isArray(data.magus_recipes)?{magus_recipes:data.magus_recipes}:{}),...(Array.isArray(data.magus_jobs)?{magus_jobs:data.magus_jobs.filter(inProject),magus_recent:(data.magus_recent||[]).filter(inProject)}:{}),setups:published,summaries,installations:data.installations??[],targets,schedulers:data.schedulers,workfile_root:data.workfile_root};
+   selected.check();return {workspace_id:selected.registration.workspaceId,...(Array.isArray(data.magus_recipes)?{magus_recipes:data.magus_recipes}:{}),...(Array.isArray(data.magus_jobs)?{magus_jobs:data.magus_jobs.filter(inProject),magus_recent:(data.magus_recent||[]).filter(inProject),magus_authored_input:selected.origin.health.magus_authored_input_schema===1,magus_native_inline:selected.origin.health.magus_native_inline_schema===1}:{}),setups:published,summaries,installations:data.installations??[],targets,schedulers:data.schedulers,workfile_root:data.workfile_root};
   },
-  async magusDraft(ref){
+  async magusTemplate(ref){
+    fields(ref,['resource_id','profile_version','path'],['workspace_id']);
+    if(typeof ref.path!=='string'||ref.path.length>4096||!path.posix.isAbsolute(ref.path)||ref.path.includes('\0')||!isMagusTemplateName(path.posix.basename(ref.path)))throw Error('Choose an absolute project path to a supported text template');
+    const {selected,scope,project}=scienceTarget(ref,{target,current,currentConversation:currentScienceConversation});
+    if(selected.origin.health.magus_template_text_schema!==1)throw Error('This job service does not support reading stage templates. Select a local copy or paste the contents.');
+    const result=await selected.call('magus-template',{workspace_id:selected.registration.workspaceId,project_id:project,conversation_owner:toolSetupOwner(scope),path:ref.path});
+    if(!isMagusTemplateText(result?.text))throw Error('The service did not return bounded template text');
+    return {text:result.text};
+   },
+   async magusInput(ref){
+    fields(ref,['resource_id','profile_version','path'],['workspace_id']);
+    if(typeof ref.path!=='string'||ref.path.length>4096||!ref.path.startsWith('/')||!(/\.ya?ml$/i).test(ref.path)||ref.path.includes('\0'))throw Error('Choose an absolute .yaml or .yml project input path');
+    const {selected,scope,project}=scienceTarget(ref,{target,current,currentConversation:currentScienceConversation});
+    if(selected.origin.health.magus_authored_input_schema!==1)throw Error('Update the original job service to open YAML from the project; local import is still available');
+    const result=await selected.call('magus-input',{workspace_id:selected.registration.workspaceId,project_id:project,conversation_owner:toolSetupOwner(scope),path:ref.path});
+    if(typeof result?.text!=='string'||Buffer.byteLength(result.text)>256*1024||result.text.includes('\0'))throw Error('The service did not return a bounded UTF-8 YAML file');
+    return {text:result.text};
+   },
+   async magusDraft(ref){
    const keys=['activation_id','request_id','project_id','cluster_id','environment_id','inputs','parameters','resources','max_seconds','name'];
    if(Object.hasOwn(ref,'input_manifest'))keys.push('input_manifest');
+    if(Object.hasOwn(ref,'authored_files'))keys.push('authored_files');
    fields(ref,['resource_id','profile_version',...keys],['workspace_id']);
    if(!sha256.test(ref.activation_id)||typeof ref.request_id!=='string'||!/^[A-Za-z0-9_-]{8,120}$/.test(ref.request_id))throw Error('Select the tested MAGUS activation and a scientific run identity');
    const {selected,scope}=scienceTarget(ref,{target,current,currentConversation:currentScienceConversation});
-   const args=Object.fromEntries(keys.map(k=>[k,ref[k]]));
+   if(Object.hasOwn(ref,'authored_files')){
+     if(selected.origin.health.magus_authored_input_schema!==1)throw Error('Update the original job service to use edited YAML, or select an existing project file');
+     if(ref.input_manifest!==undefined)throw Error('Choose the edited YAML or a project manifest, not both');
+     const nativeInline=selected.origin.health.magus_native_inline_schema===1;
+      fields(ref.authored_files,['config.yaml'],['inputFold/EMT/emt.yaml',...(nativeInline?['native-models.yaml']:[])]);
+      if(Object.hasOwn(ref.authored_files,'native-models.yaml')&&ref.authored_files['native-models.yaml']!=='{}\n')throw Error('Bind a project file for nonempty native model selections');
+     if(Object.values(ref.authored_files).some(text=>typeof text!=='string'||!text.trim()||Buffer.byteLength(text)>256*1024||text.includes('\0')))throw Error('Use nonempty UTF-8 YAML up to 256 KiB');
+    }
+    const args=Object.fromEntries(keys.map(k=>[k,ref[k]]));
    const stamp=selected.origin.health.magus_project_actions_schema===1?{conversation_owner:toolSetupOwner(scope)}:{};
    const run=await selected.call('magus-job',{...args,...stamp,workspace_id:selected.registration.workspaceId},90000);
    const owner=run?.bound_invocation?.owner;
@@ -309,10 +337,11 @@ export function createResourceToolController({resources,workspaces,skills,develo
   },
   async magusJob(ref){
    fields(ref,['resource_id','profile_version','run_id','action'],['workspace_id']);
-   if(!/^[a-f0-9]{24}$/.test(ref.run_id)||!['read','submit','status','cancel','restart'].includes(ref.action))throw Error('Select the original scientific run');
+   if(!/^[a-f0-9]{24}$/.test(ref.run_id)||!['read','validate','submit','status','cancel','restart'].includes(ref.action))throw Error('Select the original scientific run');
    const {selected,scope,project}=scienceTarget(ref,{target,current,currentConversation:currentScienceConversation});
    const request={workspace_id:selected.registration.workspaceId,run_id:ref.run_id};
    const scoped=selected.origin.health.magus_project_actions_schema===1;
+   if(ref.action==='validate'&&selected.origin.health.magus_authored_input_schema!==1)throw Error('The original job service does not support draft preflight');
    if(scoped)Object.assign(request,{project_id:project,conversation_owner:toolSetupOwner(scope)});
    if(ref.action==='submit'||!scoped&&ref.action!=='read'){
     const original=await selected.call('magus-job-action',{...request,action:'read'},90000);
@@ -710,7 +739,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
 }
 
 export function registerResourceToolRoutes(handle,controller){
- for(const name of ['list','magusDraft','magusJob','magusResults','discover','plan','chooseSource','status','start','supplyFile','supplyRemote','saveSkill']){
+ for(const name of ['list','magusInput','magusTemplate','magusDraft','magusJob','magusResults','discover','plan','chooseSource','status','start','supplyFile','supplyRemote','saveSkill']){
   handle('tools.resource.'+name,(data,event)=>controller[name](data,event));
  }
 }

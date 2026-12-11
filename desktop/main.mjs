@@ -1,3 +1,6 @@
+import {exampleSource,readMagusExample,resolveExamplesDirectory} from './platform/magus-examples.mjs';
+import {readMagusTemplateFile} from './platform/magus-template-text.mjs';
+import {isMagusTemplatePath,isMagusTemplateText} from '../contracts/tools/magus-template-text.mjs';
 import {networkProxy,configureNetworkSession} from './platform/network-proxy.mjs';
 import {billingSummary} from '../contracts/compute/billing-summary.mjs';
 import {PRODUCT_NAME} from '../contracts/product.mjs';
@@ -1376,7 +1379,54 @@ handle('agent.login.open',async({provider})=>{
 });
 handle('skills.catalog',async()=>{const policy=await scientificSkills.resolvePolicy(skillGuidanceScope(agents.active));const result=[...localSkills(studioSkillRoots(),{policy,projectSkills,bundledRoot:bundledSkillRoot}),...managedSkillEntries(policy)];await policy.revalidate();return result;});
 handle('scientific.skills',({provider})=>{providerId(provider);return scientificSkills.catalog(provider,skillGuidanceScope(provider));});
-handle('file.open',async() => {
+handle('file.magusExample',async(value,event)=>{
+    if(Object.keys(value).some(key=>!['id','file','choose'].includes(key))||value.choose!==undefined&&typeof value.choose!=='boolean')throw Error('Invalid MAGUS example request');
+    const selection=exampleSource(value);
+    const saved=catalog.get('settings','magus-examples');
+    let directory=saved?.directory;
+    if(value.choose||!directory){
+     const picked=await dialog.showOpenDialog(window,{title:'MAGUS examples',properties:['openDirectory']});
+     if(picked.canceled)return null;
+     trusted(event);directory=await resolveExamplesDirectory(picked.filePaths[0]);
+    }
+    const result=await readMagusExample(directory,selection);
+    trusted(event);
+    if(directory!==saved?.directory)catalog.put('settings','magus-examples',{directory});
+    return result;
+ });
+ handle('file.magusTemplate',async(value,event)=>{
+    if(Object.keys(value).length!==1||!isMagusTemplatePath(value.destination))throw Error('Choose a MAGUS stage text template');
+    const picked=await dialog.showOpenDialog(window,{title:path.posix.basename(value.destination),properties:['openFile']});
+    if(picked.canceled)return null;
+    trusted(event);const result=await readMagusTemplateFile(picked.filePaths[0]);trusted(event);return result;
+ });
+ handle('file.saveMagusTemplate',async(value,event)=>{
+    if(Object.keys(value).length!==2||!isMagusTemplatePath(value.destination)||!isMagusTemplateText(value.text))throw Error('Choose a UTF-8 MAGUS stage text template');
+    const result=await createWindowsSaveAs({grants:new Map(),choose:options=>dialog.showSaveDialog(window,options),write:(file,content)=>{trusted(event);return fs.promises.writeFile(file,content,'utf8');}})({name:path.posix.basename(value.destination),content:value.text});
+    return result?{saved:true}:null;
+ });
+ handle('file.magusYaml',async(value,event)=>{
+   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>key!=='path'))throw Error('Invalid YAML import request');
+   let file=value.path;
+   if(file===undefined){
+    const chosen=await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'YAML',extensions:['yaml','yml']}]});
+    if(chosen.canceled)return null;
+    trusted(event);file=chosen.filePaths[0];
+   }
+   if(typeof file!=='string'||file.length>4096||!path.isAbsolute(file)||!(/\.ya?ml$/i).test(file)||file.includes('\0'))throw Error('Choose an absolute .yaml or .yml file path');
+   const stat=await fs.promises.stat(file),limit=256*1024;
+   if(!stat.isFile()||stat.size>limit)throw Error('Select UTF-8 YAML up to 256 KiB');
+   const fd=await fs.promises.open(file,'r');
+   try{
+    if(!(await fd.stat()).isFile())throw Error('Select a regular YAML file');
+    const buffer=Buffer.alloc(limit+1),{bytesRead}=await fd.read(buffer,0,buffer.length,0);
+    if(bytesRead>limit)throw Error('Select UTF-8 YAML up to 256 KiB');
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(buffer.subarray(0,bytesRead));
+    if(text.includes('\0'))throw Error('Select UTF-8 YAML text');
+    trusted(event);return {text};
+   }finally{await fd.close();}
+ });
+ handle('file.open',async() => {
   const response=await dialog.showOpenDialog(window,{properties:['openFile']});
   if(response.canceled) return null;
   const file=response.filePaths[0], stat=fs.statSync(file);

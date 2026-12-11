@@ -12,6 +12,7 @@ import {t} from '../../ui/i18n';
 import {editJsonDraft,inspectJsonDraft,isJsonObject,jsonDraftIssue} from '../../ui/json-draft.mjs';
 import ResourceToolInterfaceEditor,{type InterfaceJsonField} from './ResourceToolInterfaceEditor';
 import MagusResourceJobs from './MagusResourceJobs';
+import type {JobInput} from './magus-authoring.mjs';
 import MagusResourceInputs from './MagusResourceInputs';
 import './resource-tool-setup.css';
 
@@ -68,13 +69,13 @@ function assemble(form:Form):ResourceToolManifest{
 
 type SelectedSource=ResourceToolSourcePick;
 export type ResourceToolDiscussion={route:ResourceToolRoute;tool?:string;directory?:string;candidate?:{path:string;sha256:string};target?:ResourceToolTarget;paidConditions?:string;description?:string;source?:Omit<SelectedSource,'local_source'>;setupIds:string[]};
-type Props={initialMagusOperation?:MagusOperation;temporary?:{description:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
+type Props={initialMagusOperation?:MagusOperation;magusInput?:JobInput;temporary?:{description:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
 type SetupLifetime={busy:boolean;actionVersion:number;listRequest:symbol|null;refreshAfterAction:boolean;suspended:boolean};
 export default function ResourceToolSetup(props:Props){
  // Drafts, file selections and receipts belong to one saved resource version.
  return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion,props.conversationId,props.initialMagusOperation,props.temporary?.clusterId,props.temporary?.description])} {...props}/>;
 }
-function ResourceToolSetupPanel({conversationId,initialMagusOperation,temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
+function ResourceToolSetupPanel({conversationId,initialMagusOperation,magusInput,temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
  const [manualExpanded,setManualExpanded]=useState(false);
  const [route,setRoute]=useState(initialRoute),[form,setForm]=useState(()=>startForm(initialRoute||'fresh',missingTool));
  const [library,setLibrary]=useState<ResourceToolLibrary|null>(null),[selected,setSelected]=useState(''),[target,setTarget]=useState(''),[paidConditions,setPaidConditions]=useState('');
@@ -241,7 +242,7 @@ function ResourceToolSetupPanel({conversationId,initialMagusOperation,temporary,
  return <section className="resource-tool-setup" data-testid="resource-tool-setup" data-guide-target="resource-tool-setup">
   <p className="resource-tool-scope"><strong>{resourceName}</strong><code title={resourceId}>{resourceId}</code>{missingTool&&<span>{t('流程缺少工具')} · {missingTool}</span>}</p>
   {temporary&&<Notice compact><p>{temporary.description}</p>{t('此入口登记独立读取上游文件并写出新产物的脚本。请提供真实程序、具名端口和最小测试。')}</Notice>}
-  {library?.magus_jobs!==undefined&&<MagusResourceJobs initialOperation={initialMagusOperation} key={JSON.stringify([conversationId,resourceId,profileVersion,library.workspace_id,initialMagusOperation])} resource={{resource_id:resourceId,profile_version:profileVersion,...library.workspace_id?{workspace_id:library.workspace_id}:{}}} library={library} suspended={suspended||!!pending}/>}
+  {library?.magus_jobs!==undefined&&<MagusResourceJobs initialOperation={initialMagusOperation} authorInput={magusInput} key={JSON.stringify([conversationId,resourceId,profileVersion,library.workspace_id,initialMagusOperation])} resource={{resource_id:resourceId,profile_version:profileVersion,...library.workspace_id?{workspace_id:library.workspace_id}:{}}} library={library} suspended={suspended||!!pending}/>}
    {!receipt&&(Boolean(library?.magus_recipes?.length)||initialMagusOperation||magusRecipe)&&<Disclosure className="card" data-testid="resource-built-in-magus" summary={magusText('ssh.testPanel')} forceOpen={!!magusRecipe}>
     {library?.magus_recipes?.length?<label>{magusText('ssh.testMethod')}<select data-testid="magus-queue-recipe" value={magusRecipe} disabled={!!pending} onChange={e=>chooseMagus(e.currentTarget.value)}><option value="" disabled>{magusText('copy.da590a8fe3ce')}</option>{(['generate','calculate','search','other'] as const).map(operation=>{
      const rows=library.magus_recipes!.filter(item=>magusRecipeOperation(item.id)===operation);

@@ -20,7 +20,7 @@ export default memo(function ChatMessage({message:m,actions,disabled,canOriginal
   {m.role==='tool'?<><ToolActivity message={m} onWorkflow={actions.workflow} onRun={actions.run} onExpand={m.deferredDetail&&actions.detail?()=>actions.detail?.(m):undefined}/>{original&&canOriginalRun&&<Button  data-testid="agent-open-original-run" disabled={disabled} onClick={()=>actions.originalRun(original,m.activity?.originalRun)}>{t('打开原作业')}</Button>}{!original&&connection==='cluster'&&canCluster&&<Button  data-testid="agent-open-cluster" disabled={disabled} onClick={actions.cluster}>{t('打开集群连接')}</Button>}{connection==='compute'&&canCompute&&<Button  data-testid="agent-open-compute" disabled={disabled} onClick={actions.compute}>{t('核对作业服务更新')}</Button>}</>:<>
    <div className="message-role">{tr(m.role==='user'?'你':m.role==='service'?'服务通知':m.role==='plan'?'本轮计划':product.name)}</div>
    <div className="message-text" data-chat-selectable-text={selectable||undefined}>
-    {(m.role==='agent'||m.role==='plan')?<MessageText text={m.text}/>:m.role==='compaction'?t(m.text):m.text}
+    {(m.role==='agent'||m.role==='plan')?<MessageText text={m.text} allowDraft={m.role==='agent'&&!disabled}/>:m.role==='compaction'?t(m.text):m.text}
    </div>
   </>}
   {m.files?.length&&actions.previewFile?<ChatFiles files={m.files} preview={actions.previewFile}/>:null}{m.diff&&<pre className="diff-text">{m.diff}</pre>}
